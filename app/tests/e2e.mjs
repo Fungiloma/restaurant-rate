@@ -124,9 +124,20 @@ try {
     await ana.waitForSelector('text=Otra persona ha cambiado esta visita');
     await a11y(ana, 'conflicto');
     await ana.click('text=Guardar la mía');
-    await ana.waitForSelector('text=No se ha podido subir', { state: 'detached' });
+    await ana.waitForSelector('main .notice', { state: 'detached' });
     const { visits } = await (await fetch(`${BASE}/api/groups/biblia`)).json();
     assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').note, 'Versión A');
+  });
+
+  await step('guardar mientras otra sincronización está en marcha', async () => {
+    await ana.route('**/api/groups/biblia', async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue().catch(() => {}); });
+    await ana.evaluate(() => { dispatchEvent(new Event('online')); });
+    await edit(ana, 'Versión C');
+    await ana.waitForSelector('main .notice');
+    await ana.waitForSelector('main .notice', { state: 'detached' });
+    await ana.unroute('**/api/groups/biblia');
+    const { visits } = await (await fetch(`${BASE}/api/groups/biblia`)).json();
+    assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').note, 'Versión C');
   });
 
   await step('grupo privado: enlace, visibilidad y permisos', async () => {

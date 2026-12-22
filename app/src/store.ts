@@ -81,26 +81,38 @@ export async function loadGroup(gid: string) {
 
 let running: Promise<void> | null = null;
 /** Sube lo pendiente y después baja lo nuevo. Un fallo en una visita no bloquea a las demás. */
-export const sync = () => (running ??= run().finally(() => { running = null; }));
-async function run() {
+export const sync = (): Promise<void> => (running ??= (async () => {
+  try {
+    // Lo que se guarde durante una pasada se recoge en la siguiente.
+    while (await run() && nextPending());
+  } finally { running = null; }
+})());
+const nextPending = () => state.pending.find((p) => !p.error);
+
+/** Devuelve false si no tiene sentido seguir intentándolo ahora (sin red o sin sesión). */
+async function run(): Promise<boolean> {
   set({ syncing: true });
   try {
     await refreshMe();
-    for (const p of state.pending.filter((x) => !x.error)) {
+    // Cada vuelta retira la visita de la cola, la marca con error o la deja sobre una versión nueva.
+    for (let p; (p = nextPending());) {
+      const sent = p;
       try {
         const v = await api<Visit>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit: p.visit, baseVersion: p.baseVersion });
         // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
-        set({ data: putVisit(p.gid, v), pending: state.pending.flatMap((x) => (x === p ? [] : x.visit.id === v.id ? [{ ...x, baseVersion: v.version }] : [x])) });
+        set({ data: putVisit(p.gid, v), pending: state.pending.flatMap((x) => (x === sent ? [] : x.visit.id === v.id ? [{ ...x, baseVersion: v.version }] : [x])) });
       } catch (e) {
         if (!(e instanceof ApiError) || e.status === 0 || e.status === 401 || e.status >= 500) throw e;
-        set({ pending: state.pending.map((x) => (x === p ? { ...x, error: e.message, status: e.status } : x)) });
+        set({ pending: state.pending.map((x) => (x === sent ? { ...x, error: e.message, status: e.status } : x)) });
       }
     }
     await loadGroup(state.gid);
     set({ online: true });
+    return true;
   } catch (e) {
     if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) set({ online: false });
     else if (!(e instanceof ApiError && e.status === 401)) throw e;
+    return false;
   } finally {
     set({ syncing: false });
   }
