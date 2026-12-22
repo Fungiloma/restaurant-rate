@@ -190,7 +190,7 @@ try {
   });
 
   await step('países, ciudades y vuelta atrás', async () => {
-    await ana.click('text=Países y ciudades');
+    await ana.click('text=GeoRanking');
     await a11y(ana, 'países');
     await ana.click('.board >> text=España');
     await ana.click('.board >> text=Valencia');
@@ -208,7 +208,7 @@ try {
     await luis.route('**/api/groups/fundadores', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
     await login(luis, 'Luis');
     await luis.click('[aria-label="Puntuar un restaurante"]');
-    await luis.waitForSelector('text=En El Veredicto solo puntúan los fundadores');
+    await luis.waitForSelector('text=En La Ley solo puntúan los fundadores');
     await luis.click('.switcher');
     await a11y(luis, 'grupos');
     await luis.fill('text=Crear un grupo privado >> input', 'Los martes');

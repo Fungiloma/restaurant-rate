@@ -35,7 +35,7 @@ export function Ranking({ data }: { data: GroupData }) {
     </select>
   );
   const show = (t: Tab) => { setTab(t); setCountry(''); setF(NONE); setQ(''); scrollTo(0, 0); };
-  const top = <Segmented label="Ver el ranking por" value={tab} options={[['places', 'Restaurantes'], ['areas', 'Países y ciudades']]} onChange={show} />;
+  const top = <Segmented label="Ver el ranking por" value={tab} options={[['places', 'Restaurantes'], ['areas', 'GeoRanking']]} onChange={show} />;
 
   if (tab === 'areas') {
     // Medias por visita, como en la v3: un sitio con dos visitas pesa el doble.

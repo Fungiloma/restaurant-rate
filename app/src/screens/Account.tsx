@@ -49,7 +49,7 @@ export function Join({ token }: { token: string }) {
   const accept = () => attempt(async () => { await api('POST', `/invites/${token}`, who ? { personId: who } : {}); await refreshMe(); enter(); });
   return (
     <div className="join">
-      <img src="/icons/logo.svg" alt="" width="72" height="72" />
+      <img src="/icons/icon-192.png" alt="" width="72" height="72" />
       <h1>{info.groupName}</h1>
       {info.alreadyMember ? <><p>Ya estás en este grupo.</p><button className="btn primary wide" onClick={enter}>Entrar</button></>
         : !user ? <><p>{info.person ? `Hola, ${info.person}. ` : ''}Te han invitado a puntuar restaurantes en este grupo.</p><SignIn /></>
