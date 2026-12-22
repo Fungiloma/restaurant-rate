@@ -47,7 +47,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
 
   return (
     <>
-      <div className={`banner ${zone.pattern}`} style={zoneStyle(zone)}>
+      <div className="banner" style={zoneStyle(zone)}>
       <header className="topbar">
         <button className="icon-btn" onClick={() => back()} aria-label="Volver"><Icon name="back" /></button>
         <button className="icon-btn" onClick={share} aria-label="Compartir"><Icon name="share" /></button>

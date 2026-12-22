@@ -140,6 +140,25 @@ try {
     assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').note, 'Versión C');
   });
 
+  await step('ranking: por nota de entrada y con filtros que se combinan', async () => {
+    await ana.click('nav >> text=Ranking');
+    const names = () => ana.locator('.board strong').allTextContents();
+    assert.deepEqual(await names(), ['Bar "El Ñu"', 'Casa Prueba']);
+    await ana.selectOption('[aria-label=Zona]', 'Comunitat Valenciana');
+    await ana.selectOption('[aria-label=Ciudad]', 'Valencia');
+    await ana.selectOption('[aria-label=Cocina]', 'Española');
+    assert.deepEqual(await names(), ['Casa Prueba']);
+    await a11y(ana, 'ranking filtrado');
+    await ana.click('text=Quitar filtros');
+    await ana.fill('[aria-label=Buscar]', 'nu');
+    assert.deepEqual(await names(), ['Bar "El Ñu"']);
+    await ana.fill('[aria-label=Buscar]', 'xyz');
+    await ana.waitForSelector('text=Nada con esos filtros');
+    await ana.click('text=Quitar filtros');
+    await ana.click('text=Casa Prueba');
+    await ana.waitForSelector('text=Editar visita');
+  });
+
   await step('grupo privado: enlace, visibilidad y permisos', async () => {
     const luis = await device(), mar = await device();
     await login(luis, 'Luis');
@@ -171,7 +190,8 @@ try {
 
   await step('borrar y restaurar desde la papelera', async () => {
     await ana.click('text=Borrar'); await ana.click('text=Borrar visita');
-    await ana.waitForSelector('text=1 restaurante');
+    await ana.waitForSelector('text=Casa Prueba', { state: 'detached' });
+    await ana.waitForSelector('text=Bar "El Ñu"');
     await ana.click('nav >> text=Grupo'); await ana.click('text=Papelera'); await ana.click('text=Restaurar');
     await ana.waitForSelector('text=Visita restaurada');
   });
