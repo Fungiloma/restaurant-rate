@@ -12,6 +12,7 @@ export function Group({ data }: { data: GroupData }) {
   const [share, shareSheet] = useShare('Invitación copiada. Caduca en 14 días.', 'Invitación enviada. Caduca en 14 días.');
   const [editing, setEditing] = useState<Person | null>(null);
   const [rename, setRename] = useState('');
+  const [title, setTitle] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [busy, run] = useAction();
   const reload = async () => { await loadGroup(group.id); };
@@ -40,7 +41,10 @@ export function Group({ data }: { data: GroupData }) {
         ))}</ul>
       </section>
 
-      {member && !group.isPublic && <div className="actions end"><button className="btn danger" onClick={() => setLeaving(true)}>{owner ? 'Borrar grupo' : 'Salir del grupo'}</button></div>}
+      {(owner || (member && !group.isPublic)) && <div className="actions end">
+        {owner && <button className="btn" onClick={() => setTitle(group.name)}>Cambiar nombre</button>}
+        {!group.isPublic && <button className="btn danger" onClick={() => setLeaving(true)}>{owner ? 'Borrar grupo' : 'Salir del grupo'}</button>}
+      </div>}
 
       {shareSheet}
       {editing && <Sheet title={editing.name} onClose={() => setEditing(null)}>
@@ -51,6 +55,9 @@ export function Group({ data }: { data: GroupData }) {
           <button className="btn" disabled={busy} onClick={() => run(async () => { await api('PUT', `${base}/people/${editing.id}/active`, { active: !editing.active }); await reload(); setEditing(null); })}>{editing.active ? 'Ocultar al elegir mesa' : 'Volver a mostrar'}</button>
           {!editing.linked && !used(editing.id) && <button className="btn danger" disabled={busy} onClick={() => run(async () => { await api('DELETE', `${base}/people/${editing.id}`); await reload(); setEditing(null); })}>Eliminar</button>}
         </div><p className="hint">Sus notas se conservan siempre.</p></Sheet>}
+      {title !== null && <Sheet title="Nombre del grupo" onClose={() => setTitle(null)}>
+        <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', base, { name: title }); await refreshMe(); await reload(); setTitle(null); }); }}>
+          <label>Nombre<input value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} /></label><button className="btn" disabled={busy || !title.trim()}>Guardar</button></form></Sheet>}
       {leaving && <Sheet title={owner ? `¿Borrar ${group.name}?` : `¿Salir de ${group.name}?`} onClose={() => setLeaving(false)}><p>{owner ? 'Dejará de estar disponible para todos sus miembros.' : 'Tus notas se quedan en el grupo. Para volver necesitarás otra invitación.'}</p><div className="actions"><button className="btn danger" disabled={busy} onClick={exit}>{owner ? 'Borrar grupo' : 'Salir'}</button><button className="btn" onClick={() => setLeaving(false)}>Cancelar</button></div></Sheet>}
     </>
   );
