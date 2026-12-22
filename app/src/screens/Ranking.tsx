@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
 import { byScore, fmt, groupBy, mean, norm, places, plural } from '../lib.ts';
 import { link } from '../router.ts';
@@ -20,11 +20,14 @@ const Board = ({ items }: { items: Entry[] }) => (
 const NONE = { zone: '', city: '', category: '' };
 
 export function Ranking({ data }: { data: GroupData }) {
-  const [tab, setTab] = useState<Tab>('places');
-  const [country, setCountry] = useState('');
-  const [q, setQ] = useState('');
-  const [f, setF] = useState(NONE);
-  const [open, setOpen] = useState(false);
+  // Lo elegido se guarda en esta entrada del historial: se recupera al volver de una ficha y no al entrar desde el menú.
+  const [saved] = useState(() => (history.state?.ranking?.gid === data.group.id ? history.state.ranking : {}));
+  const [tab, setTab] = useState<Tab>(saved.tab ?? 'places');
+  const [country, setCountry] = useState<string>(saved.country ?? '');
+  const [q, setQ] = useState<string>(saved.q ?? '');
+  const [f, setF] = useState<typeof NONE>(saved.f ?? NONE);
+  const [open, setOpen] = useState<boolean>(saved.open ?? false);
+  useEffect(() => history.replaceState({ ...history.state, ranking: { gid: data.group.id, tab, country, q, f, open } }, ''), [tab, country, q, f, open]);
   if (!data.visits.length) return <Empty title="Todavía no hay ranking"><p>Aparecerá con el primer restaurante puntuado.</p></Empty>;
 
   const inZone = (v: Visit, zone = f.zone) => !zone || norm(v.country) === norm(zone) || zoneOf(v.country, v.city).name === zone;

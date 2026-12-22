@@ -4,7 +4,12 @@ const emit = () => listeners.forEach((f) => f());
 addEventListener('popstate', emit);
 export const usePath = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => location.pathname);
 export function go(path: string, replace = false) {
-  history[replace ? 'replaceState' : 'pushState']({ inApp: true }, '', path);
+  const from = location.pathname;
+  if (replace) {
+    history.replaceState(history.state, '', path);
+    // Si se vuelve justo a la pantalla de la que se venía, no se deja dos veces: el siguiente «Volver» no haría nada.
+    if (history.state?.from === path) history.back();
+  } else if (path !== from) history.pushState({ inApp: true, from }, '', path);
   scrollTo(0, 0);
   emit();
 }
