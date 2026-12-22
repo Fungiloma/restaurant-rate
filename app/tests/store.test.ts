@@ -29,7 +29,7 @@ beforeEach(() => {
     if (down) throw new TypeError('sin red');
     if (path === '/api/me') return reply(200, { user: me, groups: groups.map((id) => ({ id, name: id, isPublic: id === 'g1', role: 'member' })), devLogin: false });
     const [, , , gid = '', , vid = ''] = path.split('/');
-    if (!groups.includes(gid)) return reply(404, { error: 'No existe ese grupo' });
+    if (!groups.includes(gid)) return reply(404, { error: 'Ese grupo no existe o ya no estás en él' });
     if (init.method === 'POST') return clash ? reply(409, { error: 'Ya existe esa persona' }) : reply(201, {});
     if (init.method === 'PUT') {
       if (busy) return reply(429, { error: 'Demasiadas peticiones' });
@@ -176,7 +176,7 @@ test('lo guardado con el formato anterior se lee, aunque su grupo ya no esté', 
   disk.set(KEY, JSON.stringify({ me: null, gid: 'g1', data: {}, pending: [{ gid: 'fuera', visit: visit('v1', 'vieja'), baseVersion: 0 }], draft: { gid: 'fuera', visit: visit('v2'), baseVersion: 0, step: 1 } }));
   const a = await tab();
   await a.sync();
-  expect(a.get().pending).toMatchObject([{ status: 404, error: 'No existe ese grupo' }]);
+  expect(a.get().pending).toMatchObject([{ status: 404, error: 'Ese grupo no existe o ya no estás en él' }]);
   expect(a.get().draft!.visit.id).toBe('v2');
   const view = a.orphanView(a.get(), 'fuera')!;
   expect(view.visits.map((v) => v.id)).toEqual(['v1']);

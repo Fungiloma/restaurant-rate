@@ -480,3 +480,38 @@ test('anular invitaciones: solo quien administra, solo en su grupo y sin afectar
   expect((await guest('GET', `/api/invites/${personal}`)).status).toBe(410);
   expect((await founder<InviteInfo>('GET', '/api/invites/t-p2')).body.alreadyMember).toBe(true);
 });
+
+test('si la invitación se anula mientras se acepta, no se entra y se dice que ya no vale', async () => {
+  const { gid } = await newGroup(ana);
+  const pid = crypto.randomUUID();
+  await ana('POST', `/api/groups/${gid}/people`, { id: pid, name: 'Zoe' });
+  const real = db;
+  // Se anula después de leerla y justo antes de escribir.
+  const during = async (f: () => Promise<{ status: number; body: any }>) => {
+    let pending = true;
+    db = new Proxy(real, { get: (t, k) => (k === 'batch' && pending ? async (s: D1PreparedStatement[]) => { pending = false; await t.prepare('DELETE FROM invites WHERE group_id = ?').bind(gid).run(); return t.batch(s); } : (t as any)[k].bind(t)) });
+    try { return await f(); } finally { db = real; }
+  };
+  for (const body of [{}, { personId: pid }]) {
+    const token = await link(ana, gid);
+    const r = await during(() => bea('POST', `/api/invites/${token}`, body));
+    expect([body, r.status]).toEqual([body, 410]);
+    expect(r.body.error).toMatch(/^Esta invitación ya no vale/);
+  }
+  expect((await bea('GET', `/api/groups/${gid}`)).status).toBe(404);
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => [p.name, p.linked])).toEqual([['Ana', true], ['Zoe', false]]);
+  // Un doble toque sin elegir nombre entra una vez, sin error ni comensal repetido.
+  const token = await link(ana, gid);
+  expect((await Promise.all([0, 1].map(() => bea('POST', `/api/invites/${token}`, {})))).map((r) => r.status)).toEqual([200, 200]);
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.name)).toEqual(['Ana', 'Bea', 'Zoe']);
+});
+
+test('a quien se expulsa, un grupo ajeno y uno inexistente le responden exactamente igual', async () => {
+  const { gid } = await newGroup(ana), { gid: foreign } = await newGroup(ana);
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  const pid = (await bea<GroupData>('GET', `/api/groups/${gid}`)).body.people.find((p) => p.isMe)!.id;
+  await ana('POST', `/api/groups/${gid}/people/${pid}/expel`);
+  for (const g of [gid, foreign, 'no-existe']) for (const r of [await bea('GET', `/api/groups/${g}`), await save(bea, g, visit([pid])), await guest('GET', `/api/groups/${g}`)]) {
+    expect([r.status, r.body]).toEqual([404, { error: 'Ese grupo no existe o ya no estás en él' }]);
+  }
+});

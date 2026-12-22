@@ -70,7 +70,7 @@ async function access(db: D1Database, user: User | null, groupId: string) {
     FROM groups g WHERE g.id = ?2 AND g.deleted_at IS NULL`)
     .bind(user?.id ?? '', groupId).first<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number }>();
   const role: Role | null = g?.role ?? (g?.founder ? 'founder' : g?.is_public ? 'guest' : null);
-  if (!g || !role) return stop(404, 'No existe ese grupo');
+  if (!g || !role) return stop(404, 'Ese grupo no existe o ya no estás en él');
   const group: GroupSummary = { id: g.id, name: g.name, isPublic: !!g.is_public, role };
   return { group, member: role === 'owner' || role === 'member', owner: role === 'owner' };
 }
@@ -360,12 +360,16 @@ app.post('/api/invites/:token', async (c) => {
   if (i.used_at) stop(410, USED);
 
   const target = i.person_id ?? personId;
+  // Se comprueba en la misma escritura que la invitación no se ha anulado ni usado mientras tanto.
+  const valid = 'EXISTS (SELECT 1 FROM invites WHERE token_hash = ?5 AND used_at IS NULL)';
   const join = 'INSERT INTO memberships (group_id, user_id, role, created_at) SELECT ?1, ?2, ?3, ?4';
   if (!target) {
-    await db.batch([
-      db.prepare(`${join} WHERE true ON CONFLICT DO NOTHING`).bind(i.group_id, user.id, i.role, now),
-      db.prepare('INSERT INTO people (id, group_id, name, user_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(crypto.randomUUID(), i.group_id, user.name, user.id, now),
+    const [joined] = await db.batch([
+      db.prepare(`${join} WHERE ${valid} ON CONFLICT DO NOTHING`).bind(i.group_id, user.id, i.role, now, i.token_hash),
+      db.prepare(`INSERT INTO people (id, group_id, name, user_id, created_at) SELECT ?1, ?2, ?3, ?4, ?6 WHERE ${valid} ON CONFLICT DO NOTHING`).bind(crypto.randomUUID(), i.group_id, user.name, user.id, i.token_hash, now),
     ]);
+    // Un doble toque llega aquí ya dentro del grupo.
+    if (!joined!.meta.changes && !(await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first())) stop(410, USED);
     return c.json({ groupId: i.group_id });
   }
   // Todo o nada: la invitación personal solo se gasta si quien la usa queda vinculado y dentro del grupo.
@@ -378,6 +382,7 @@ app.post('/api/invites/:token', async (c) => {
   if (!linked!.meta.changes) {
     const p = await db.prepare('SELECT user_id, deleted_at FROM people WHERE id = ? AND group_id = ?').bind(target, i.group_id).first<{ user_id: string | null; deleted_at: number | null }>();
     // Un doble toque llega aquí con la persona ya vinculada a quien la pide.
+    if (p?.user_id !== user.id && !(await db.prepare('SELECT 1 FROM invites WHERE token_hash = ? AND used_at IS NULL').bind(i.token_hash).first())) stop(410, USED);
     if (p?.user_id !== user.id) stop(409, !p ? 'No existe esa persona' : p.user_id ? 'Esa persona ya está vinculada a otra cuenta' : 'Esa persona está oculta en el grupo. Pide que la vuelvan a mostrar y abre otra vez la invitación');
   }
   return c.json({ groupId: i.group_id });
