@@ -10,7 +10,7 @@ const visit = (id: string, note = ''): VisitInput => ({
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 /** Servidor mínimo. `hold` deja las peticiones que coincidan esperando hasta que se suelten. */
-let down: boolean, user: object | null, puts: string[], groups: string[], saved: Map<string, { visit: VisitInput; version: number }>, hold: { match: string; go: Promise<void> } | null;
+let down: boolean, user: object | null, puts: string[], groups: string[], saved: Map<string, { visit: VisitInput; version: number; mine?: boolean }>, hold: { match: string; go: Promise<void> } | null;
 /** `busy`: responde 429 a las subidas. `clash`: ya hay un comensal con ese nombre. */
 let busy: boolean, clash: boolean;
 /** Las próximas subidas llegan al servidor, pero su respuesta se pierde. */
@@ -38,9 +38,9 @@ beforeEach(() => {
       puts.push(v.note);
       const old = saved.get(vid);
       if (old && JSON.stringify(old.visit) !== JSON.stringify(v) && old.version !== baseVersion) return reply(409, { error: 'Otra persona ha cambiado esta visita' });
-      if (!old || JSON.stringify(old.visit) !== JSON.stringify(v)) saved.set(vid, { visit: v, version: (old?.version ?? 0) + 1 });
+      if (!old || JSON.stringify(old.visit) !== JSON.stringify(v)) saved.set(vid, { visit: v, version: (old?.version ?? 0) + 1, mine: true });
       if (lost && lost--) throw new TypeError('respuesta perdida');
-      return reply(200, { ...v, score: 7, version: saved.get(vid)!.version, createdBy: 'u', canEdit: true });
+      return reply(200, { ...v, score: 7, version: saved.get(vid)!.version, createdBy: 'u', canEdit: true, mine: saved.get(vid)!.mine });
     }
     return reply(200, { group: { id: gid, name: gid, isPublic: false, role: 'member' }, people: [person('a')], visits: [...saved.values()].map((s) => ({ ...s.visit, score: 7, version: s.version, createdBy: 'u', canEdit: true })) } satisfies GroupData);
   });
@@ -326,6 +326,24 @@ test('en una edición, que otra persona haya guardado lo mismo que una versión 
   down = false;
   await a.sync();
   expect(a.get().pending).toMatchObject([{ status: 409, visit: { note: 'mía' } }]);
+});
+
+test('una edición vuelta a editar tras perderse la respuesta de su subida no choca consigo misma', async () => {
+  const a = await tab();
+  await a.sync();
+  saved.set('v1', { visit: visit('v1', 'original'), version: 4 });
+  lost = 1;
+  a.saveVisit('g1', visit('v1', 'primera'), 4); await a.sync();
+  expect(saved.get('v1')).toMatchObject({ version: 5, visit: { note: 'primera' } });
+  down = true;
+  a.saveVisit('g1', visit('v1', 'segunda'), 4); await a.sync();
+  a.saveVisit('g1', visit('v1', 'tercera'), 4); await a.sync();
+  down = false;
+  await a.sync();
+  expect(a.get().pending).toEqual([]);
+  expect(saved.get('v1')).toMatchObject({ version: 6, visit: { note: 'tercera' } });
+  // Lo que solo sirve para aclarar el choque no se queda en los datos de la visita.
+  expect(a.get().data.g1!.visits.every((v) => !('mine' in v))).toBe(true);
 });
 
 test('lo rechazado se puede reintentar cuando se arregla la causa', async () => {

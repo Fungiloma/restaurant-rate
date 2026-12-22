@@ -424,7 +424,11 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
     if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
     if (old.deleted_at) stop(410, 'Esta visita está en la papelera');
     const same = [old.restaurant, old.category, old.city, old.country, old.visited_at, old.score, old.data].every((x, i) => x === fields[i]);
-    if (same) return c.json(toVisit(old, a.user, a));
+    if (same) {
+      // Quién guardó esta versión: así el móvil distingue su propia subida, si perdió la respuesta, de un cambio ajeno que coincide.
+      const mine = await db.prepare('SELECT 1 FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ?').bind(v.id, old.version, a.user.id).first();
+      return c.json({ ...toVisit(old, a.user, a), mine: !!mine });
+    }
     if (!toVisit(old, a.user, a).canEdit) stop(403, 'Solo puede editarla quien la creó o quien administra el grupo');
     if (old.version !== body.baseVersion) stop(409, 'Otra persona ha cambiado esta visita');
     const [r] = await db.batch([

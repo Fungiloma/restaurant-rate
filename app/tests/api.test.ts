@@ -515,3 +515,60 @@ test('a quien se expulsa, un grupo ajeno y uno inexistente le responden exactame
     expect([r.status, r.body]).toEqual([404, { error: 'Ese grupo no existe o ya no estás en él' }]);
   }
 });
+
+// ── El móvil contra el servidor real: una edición cuya respuesta se pierde ──
+type Input = ReturnType<typeof visit>;
+/** El móvil de Ana edita dos veces la visita. `arrives`: la primera subida llega aunque se pierda la respuesta. `meanwhile`: lo que pasa antes de volver a tener red. */
+const editTwice = async (arrives: boolean, meanwhile: (o: { gid: string; v: Input; first: Input; other: Client }) => Promise<unknown>) => {
+  const { gid, me } = await newGroup(ana);
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  // Bea administra, así que puede cambiar la visita de Ana.
+  await db.prepare("UPDATE memberships SET role = 'owner' WHERE group_id = ?").bind(gid).run();
+  const v = visit([me]), first = { ...v, note: 'Primera' }, second = { ...v, note: 'Segunda' };
+  await save(ana, gid, v);
+  const base = (await save(ana, gid, { ...v, note: 'Con historia' }, 1)).body.version;
+
+  let net: 'ok' | 'lost' | 'down' = 'ok';
+  const disk = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, x: string) => disk.set(k, x), removeItem: (k: string) => disk.delete(k) });
+  vi.stubGlobal('document', { visibilityState: 'hidden' });
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (net === 'down') throw new TypeError('sin red');
+    const r = await ana(init.method!, path, init.body ? JSON.parse(init.body as string) : undefined);
+    if (net === 'lost' && init.method === 'PUT') throw new TypeError('respuesta perdida');
+    return Response.json(r.body, { status: r.status });
+  });
+  vi.resetModules();
+  const phone = await import('../src/store.ts');
+  await phone.sync();
+  net = arrives ? 'lost' : 'down';
+  phone.saveVisit(gid, first, base); await phone.sync();
+  net = 'down';
+  phone.saveVisit(gid, second, base); await phone.sync();
+  await meanwhile({ gid, v, first, other: bea });
+  net = 'ok';
+  await phone.sync();
+  const row = await db.prepare('SELECT data, version FROM visits WHERE id = ?').bind(v.id).first<{ data: string; version: number }>();
+  return { base, version: row!.version, note: JSON.parse(row!.data).note, pending: phone.get().pending.map((p) => [p.status, p.visit.note]) };
+};
+
+test('volver a editar una visita tras perderse la respuesta la sube sin avisar de un conflicto', async () => {
+  const r = await editTwice(true, async () => {});
+  expect(r).toEqual({ base: 2, version: 4, note: 'Segunda', pending: [] });
+});
+
+test.each<[string, boolean, number, (o: { gid: string; v: Input; first: Input; other: Client }) => Promise<unknown>]>([
+  ['lo cambia después de mi subida', true, 409, ({ gid, first, other }) => save(other, gid, { ...first, note: 'Ajena' }, 3)],
+  ['lo cambia y lo deja como estaba', true, 409, async ({ gid, first, other }) => { await save(other, gid, { ...first, note: 'Ajena' }, 3); await save(other, gid, first, 4); }],
+  ['lo cambia sin que mi subida llegara', false, 409, ({ gid, v, other }) => save(other, gid, { ...v, note: 'Ajena' }, 2)],
+  ['guarda justo lo mismo que yo, sin que mi subida llegara', false, 409, ({ gid, first, other }) => save(other, gid, first, 2)],
+  ['la manda a la papelera', true, 410, ({ gid, v, other }) => other('DELETE', `/api/groups/${gid}/visits/${v.id}`)],
+  ['la manda a la papelera sin que mi subida llegara', false, 410, ({ gid, v, other }) => other('DELETE', `/api/groups/${gid}/visits/${v.id}`)],
+  ['la borra y la restaura', true, 409, async ({ gid, v, other }) => { await other('DELETE', `/api/groups/${gid}/visits/${v.id}`); await other('POST', `/api/groups/${gid}/visits/${v.id}/restore`); }],
+])('si otra persona %s, se avisa siempre y no se pisa nada', async (_, arrives, status, meanwhile) => {
+  let before = '';
+  const r = await editTwice(arrives, async (o) => { await meanwhile(o); before = JSON.stringify(await db.prepare('SELECT * FROM visits WHERE id = ?').bind(o.v.id).first()); });
+  expect(r.pending).toEqual([[status, 'Segunda']]);
+  expect(before).toContain(`"version":${r.version}`);
+  expect(r.note).not.toBe('Segunda');
+});

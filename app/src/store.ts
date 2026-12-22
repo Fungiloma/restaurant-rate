@@ -6,7 +6,7 @@ import type { GroupData, Me, Person, Plate, Visit, VisitInput } from '../shared/
 /** Visita guardada en el móvil y aún no confirmada por el servidor. */
 export interface Pending {
   gid: string; visit: VisitInput; baseVersion: number; error?: string; status?: number;
-  /** En una visita nueva, versiones anteriores que quizá se subieron sin que llegara la respuesta. */
+  /** Lo guardado antes sobre la misma versión, que quizá se subió sin que llegara la respuesta. */
   previous?: VisitInput[];
 }
 export interface Draft {
@@ -183,14 +183,18 @@ const transient = (e: unknown) => e instanceof ApiError && (e.status <= 0 || e.s
 
 /** Sube una visita. Devuelve también qué versión era la que ha aceptado el servidor. */
 async function upload(p: Pending): Promise<[Pending, Visit]> {
-  const put = (visit: VisitInput) => api<Visit>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion });
-  try { return [p, await put(p.visit)]; } catch (e) {
+  const put = async (visit: VisitInput) => {
+    const { mine, ...v } = await api<Visit & { mine?: boolean }>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion });
+    return { v, mine };
+  };
+  try { return [p, (await put(p.visit)).v]; } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 409) throw e;
-    // El choque puede ser con la creación de esta misma visita, si se perdió la respuesta. Repetirla lo aclara sin cambiar nada:
-    // el servidor solo la acepta si es justo lo que tiene guardado. En la versión 1 nadie más la ha tocado; en otra, el conflicto es real.
+    // El choque puede ser con una subida anterior de este móvil, si se perdió la respuesta. Repetirla lo aclara sin cambiar nada: el servidor
+    // solo la acepta si es justo lo que tiene guardado. Es la propia si es la versión siguiente a la de partida (nadie más la ha tocado) y la
+    // guardó esta misma cuenta. Si no, el conflicto es real. Una visita nueva solo ha podido crearla quien tiene su identificador.
     for (const visit of p.previous ?? []) {
-      const v = await put(visit).catch((x: unknown) => { if (x instanceof ApiError && [400, 409].includes(x.status)) return null; throw x; });
-      if (v?.version === 1) return [{ ...p, visit }, v];
+      const r = await put(visit).catch((x: unknown) => { if (x instanceof ApiError && [400, 409].includes(x.status)) return null; throw x; });
+      if (r?.v.version === p.baseVersion + 1 && (r.mine || !p.baseVersion)) return [{ ...p, visit }, r.v];
     }
     throw e;
   }
@@ -235,7 +239,7 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
 
 export function saveVisit(gid: string, visit: VisitInput, baseVersion: number) {
   set((s) => {
-    const old = baseVersion ? undefined : s.pending.find((p) => p.visit.id === visit.id && !p.baseVersion);
+    const old = s.pending.find((p) => p.visit.id === visit.id && p.baseVersion === baseVersion);
     return { pending: [...s.pending.filter((p) => p.visit.id !== visit.id), { gid, visit, baseVersion, ...(old && { previous: [...old.previous ?? [], old.visit] }) }], draft: null };
   });
   syncNow();
