@@ -28,7 +28,7 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 
 ## Migración desde Firebase
 
-`node scripts/import-legacy.ts copia.json biblia.import.sql --owner=… --founders=… --base-url=…` genera el SQL y se detiene si cambia alguna nota. La salida contiene datos personales e invitaciones: está en `.gitignore` y no se sube.
+`node scripts/import-legacy.ts copia.json fundadores.import.sql --owner=… --founders=… --base-url=…` genera el SQL y se detiene si cambia alguna nota. La salida contiene datos personales e invitaciones: está en `.gitignore` y no se sube.
 
 ## Despliegue
 
@@ -36,3 +36,5 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 2. `wrangler d1 migrations apply DB --remote` e importar el SQL.
 3. Cliente OAuth de Google con la redirección `https://<host>/auth/callback`; `wrangler secret put GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`.
 4. `npm run check && wrangler deploy`.
+
+Si la subida de assets devuelve 401 (pasa detrás de un proxy que sustituye `Authorization`): `npm run build && node scripts/inline.mjs && npx wrangler deploy -c .inline/wrangler.json`.
