@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
 import { byScore, fmt, placeKey, places } from '../lib.ts';
+import { Toast } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -34,6 +35,7 @@ export function Reveal({ data, visit, onClose }: { data: GroupData; visit: Visit
       </div>
       <p className="reveal-line" role="status">{done ? <><span className="sr">Nota final: {fmt(visit.score)}. </span>{pos === 1 ? 'Número 1' : `Puesto ${pos} de ${all.length}`} en {data.group.name}</> : LINES[line]}</p>
       <button className="btn" data-hidden={!done} disabled={!done} onClick={(e) => { e.stopPropagation(); onClose(); }}>Ver el detalle</button>
+      <Toast />
     </dialog>
   );
 }

@@ -3,9 +3,9 @@ import { DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
 import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts';
 import { CATEGORIES } from '../../shared/visit.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
-import { fmt, fmtDelta, places, plural, tone } from '../lib.ts';
+import { fmt, fmtDelta, norm, places, plural, tone } from '../lib.ts';
 import { go } from '../router.ts';
-import { api, attempt, get, loadGroup, saveVisit, set, toast, useStore, type Draft } from '../store.ts';
+import { api, get, loadGroup, saveVisit, set, toast, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
@@ -42,21 +42,31 @@ export function Rate({ data }: { data: GroupData }) {
   const [leave, setLeave] = useState(false);
   const [untouched, setUntouched] = useState(0);
   const [adding, setAdding] = useState('');
+  const [busy, run] = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   const step = draft?.step ?? 0;
   useEffect(() => { scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
   if (!draft) return null;
 
   const v = draft.visit;
-  const patch = (p: Partial<VisitInput>) => set({ draft: { ...get().draft!, visit: { ...get().draft!.visit, ...p } } });
-  const rework = (f: (w: Work) => Work) => set({ draft: { ...get().draft!, ...f(get().draft!) } });
+  // Sobre el borrador más reciente, y solo si sigue siendo este: otra pestaña puede haberlo cambiado.
+  const change = (f: (d: Draft) => Partial<Draft>) => set((s) => (s.draft?.visit.id === v.id ? { draft: { ...s.draft, ...f(s.draft) } } : {}));
+  const patch = (p: Partial<VisitInput> | ((v: VisitInput) => Partial<VisitInput>)) => change((d) => ({ visit: { ...d.visit, ...(typeof p === 'function' ? p(d.visit) : p) } }));
+  const rework = (f: (w: Work) => Work) => change(f);
   const person = (id: string) => data.people.find((p) => p.id === id);
   const name = (id: string) => person(id)?.name ?? 'Alguien';
   const table = v.diners.map(person).filter((p) => !!p).sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const isNew = !data.visits.some((x) => x.id === v.id);
   const known = places(data.visits);
 
+  /** Al terminar de escribir un restaurante ya conocido, rellena lo que siga vacío. Hacerlo antes confundiría «Casa Paco» con «Casa». */
+  const complete = () => patch((d) => {
+    const hit = known.find((p) => norm(p.latest.restaurant) === norm(d.restaurant))?.latest;
+    return hit ? Object.fromEntries((['category', 'city', 'country'] as const).filter((k) => !d[k].trim()).map((k) => [k, hit[k]])) : {};
+  });
+
   const move = (to: number) => {
+    const v = get().draft?.visit ?? draft.visit;
     if (to > step) {
       if (step === 0) {
         const missing = ([['restaurant', 'el nombre'], ['category', 'la cocina'], ['city', 'la ciudad'], ['country', 'el país']] as const).find(([k]) => !v[k].trim());
@@ -64,7 +74,7 @@ export function Rate({ data }: { data: GroupData }) {
       }
       if (step === 1 && !v.diners.length) return toast('Elige al menos a una persona');
     }
-    set({ draft: { ...draft, visit: { ...v, mains: v.mainShared ? (v.mains.length ? v.mains : [newPlate('Principal 1')]) : individual(v, name) }, step: to } });
+    change((d) => ({ visit: { ...d.visit, mains: d.visit.mainShared ? (d.visit.mains.length ? d.visit.mains : [newPlate('Principal 1')]) : individual(d.visit, name) }, step: to }));
   };
   const fill = (): [VisitInput, number] => {
     const w = finished(v, name);
@@ -83,10 +93,10 @@ export function Rate({ data }: { data: GroupData }) {
     saveVisit(draft.gid, visit, draft.baseVersion);
     go(`/visita/${draft.gid}/${visit.id}`, true);
   };
-  const addPerson = () => attempt(async () => {
+  const addPerson = () => run(async () => {
     const p = await api<Person>('POST', `/groups/${draft.gid}/people`, { id: uid(), name: adding });
     await loadGroup(draft.gid);
-    patch({ diners: [...get().draft!.visit.diners, p.id] });
+    patch((d) => ({ diners: [...d.diners, p.id] }));
     setAdding('');
   });
 
@@ -95,11 +105,11 @@ export function Rate({ data }: { data: GroupData }) {
       <Segmented label={label} value={v[key].length > 0} options={[[true, yes], [false, no]]} onChange={(on) => rework((w) => toggleCourse(w, key, on, label))} />
       <p className="hint">Peso en la nota: {weights(v.starters.length > 0, v.desserts.length > 0)}.</p>
       {v[key].length > 0 && <Stepper label="Platos" value={v[key].length} onChange={(n) => rework((w) => resize(w, key, n, label))} />}
-      {v[key].map((p) => <PlateEditor key={p.id} plate={p} people={table} onChange={(np) => patch({ [key]: get().draft!.visit[key].map((x) => (x.id === np.id ? np : x)) })} />)}
+      {v[key].map((p) => <PlateEditor key={p.id} plate={p} people={table} onChange={(np) => patch((d) => ({ [key]: d[key].map((x) => (x.id === np.id ? np : x)) }))} />)}
     </>
   );
-  const setMain = (np: Plate) => patch({ mains: get().draft!.visit.mains.map((x) => (x.id === np.id ? np : x)) });
-  const adjust = (id: string, k: 'service' | 'price', n: number) => patch({ adjustments: { ...v.adjustments, [id]: { service: 0, price: 0, ...v.adjustments[id], [k]: n } } });
+  const setMain = (np: Plate) => patch((d) => ({ mains: d.mains.map((x) => (x.id === np.id ? np : x)) }));
+  const adjust = (id: string, k: 'service' | 'price', n: number) => patch((d) => ({ adjustments: { ...d.adjustments, [id]: { service: 0, price: 0, ...d.adjustments[id], [k]: n } } }));
 
   return (
     <form className="rate" onSubmit={(e) => { e.preventDefault(); step < 5 ? move(step + 1) : save(); }}>
@@ -108,10 +118,7 @@ export function Rate({ data }: { data: GroupData }) {
       <h1 ref={heading} tabIndex={-1}>{STEPS[step]}</h1>
 
       {step === 0 && <>
-        <label>Nombre<input value={v.restaurant} maxLength={120} list="known" autoComplete="off" onChange={(e) => {
-          const hit = known.find((p) => p.latest.restaurant === e.target.value)?.latest;
-          patch(hit ? { restaurant: hit.restaurant, category: hit.category, city: hit.city, country: hit.country } : { restaurant: e.target.value });
-        }} /></label>
+        <label>Nombre<input value={v.restaurant} maxLength={120} list="known" autoComplete="off" onChange={(e) => patch({ restaurant: e.target.value })} onBlur={complete} /></label>
         <datalist id="known">{known.map((p) => <option key={p.key} value={p.latest.restaurant}>{p.latest.city}</option>)}</datalist>
         <label>Cocina<select value={v.category} onChange={(e) => patch({ category: e.target.value })}><option value="">Elige una</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
         <div className="pair">
@@ -120,16 +127,16 @@ export function Rate({ data }: { data: GroupData }) {
         </div>
         <datalist id="cities">{[...new Set(known.map((p) => p.latest.city))].map((c) => <option key={c} value={c} />)}</datalist>
         <datalist id="countries">{[...new Set(known.map((p) => p.latest.country))].map((c) => <option key={c} value={c} />)}</datalist>
-        <label>Fecha<input type="date" value={isoDay(v.visitedAt)} max={isoDay(Date.now())} onChange={(e) => { if (e.target.value && e.target.value !== isoDay(v.visitedAt)) patch({ visitedAt: new Date(`${e.target.value}T14:00`).getTime() }); }} /></label>
+        <label>Fecha<input type="date" required defaultValue={isoDay(v.visitedAt)} min="1970-01-02" max={isoDay(Date.now())} onChange={(e) => { if (e.target.value && e.target.validity.valid && e.target.value !== isoDay(v.visitedAt)) patch({ visitedAt: new Date(`${e.target.value}T14:00`).getTime() }); }} /></label>
       </>}
 
       {step === 1 && <>
         <p className="hint">{v.diners.length ? plural(v.diners.length, 'comensal', 'comensales') : '¿Quién ha comido?'}</p>
         <div className="chips">{data.people.filter((p) => p.active || v.diners.includes(p.id)).map((p) => {
           const on = v.diners.includes(p.id);
-          return <button type="button" className="chip" key={p.id} aria-pressed={on} onClick={() => patch({ diners: on ? v.diners.filter((d) => d !== p.id) : [...v.diners, p.id] })}>{on && <Icon name="check" />}{p.name}</button>;
+          return <button type="button" className="chip" key={p.id} aria-pressed={on} onClick={() => patch((d) => ({ diners: on ? d.diners.filter((x) => x !== p.id) : [...d.diners.filter((x) => x !== p.id), p.id] }))}>{on && <Icon name="check" />}{p.name}</button>;
         })}</div>
-        <div className="inline"><label>¿Falta alguien?<input value={adding} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (adding.trim()) void addPerson(); } }} /></label><button type="button" className="btn" disabled={!adding.trim()} onClick={addPerson}>Añadir</button></div>
+        <div className="inline"><label>¿Falta alguien?<input value={adding} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (adding.trim()) void addPerson(); } }} /></label><button type="button" className="btn" disabled={busy || !adding.trim()} onClick={addPerson}>Añadir</button></div>
       </>}
 
       {step === 2 && course('starters', 'Entrante', 'Con entrantes', 'Sin entrantes')}

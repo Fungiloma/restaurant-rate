@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import type { Kept } from './draft.ts';
 import { breakdown } from '../shared/scoring.ts';
 import type { GroupData, Me, Visit, VisitInput } from '../shared/types.ts';
@@ -8,17 +8,19 @@ export interface Pending { gid: string; visit: VisitInput; baseVersion: number; 
 export interface Draft { gid: string; visit: VisitInput; baseVersion: number; step: number; kept?: Kept }
 interface State { me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
 
+export const OFFLINE = 'Sin conexión. Inténtalo cuando vuelvas a tener red.';
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let r: Response;
+  let r: Response, json: any;
   try {
-    r = await fetch('/api' + path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
+    // Con mala cobertura una petición puede no responder nunca. Una copia grande tarda más en subir.
+    r = await fetch('/api' + path, { method, signal: AbortSignal.timeout(path.endsWith('/import') ? 90_000 : 20_000), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
+    json = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   } catch {
-    throw new ApiError(0, 'Sin conexión. Inténtalo cuando vuelvas a tener red.');
+    throw new ApiError(0, OFFLINE);
   }
-  const json = r.headers.get('content-type')?.includes('json') ? await r.json() as any : null;
   if (!r.ok) throw new ApiError(r.status, json?.error ?? 'El servidor no responde. Inténtalo más tarde.');
   return json as T;
 }
@@ -26,20 +28,37 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 const KEY = 'restaurant-rater';
 const PERSISTED = ['me', 'gid', 'data', 'pending', 'draft'] as const;
 const empty: State = { me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
-const load = (): State => {
-  try { return { ...empty, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return empty; }
-};
 
-let state = load();
+let state = empty;
+/** Lo último leído o escrito en localStorage. `null`: vacío. */
+let raw: string | null = null;
+/** Hay cambios que no han cabido en localStorage: solo están en memoria. */
+let unsaved = false;
+/** Recoge lo que haya guardado otra pestaña. El grupo elegido es de cada una. */
+function pull(first = false) {
+  if (unsaved) return;
+  try {
+    const now = localStorage.getItem(KEY);
+    if (now === raw) return;
+    const { gid = state.gid, ...saved } = JSON.parse(now ?? '{}') as Partial<State>;
+    raw = now;
+    state = { ...state, me: null, data: {}, pending: [], draft: null, ...saved, gid: first ? gid : state.gid };
+  } catch { /* Sin acceso o ilegible: vale lo que hay en memoria. */ }
+}
+pull(true);
 const listeners = new Set<() => void>();
 export const get = () => state;
 export const useStore = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, get);
 
-export function set(patch: Partial<State>) {
+/** Lo que dependa del estado anterior se pasa como función: así se aplica sobre lo que hayan guardado las demás pestañas. */
+export function set(change: Partial<State> | ((s: State) => Partial<State>)) {
+  pull();
+  const patch = typeof change === 'function' ? change(state) : change;
   state = { ...state, ...patch };
   if (PERSISTED.some((k) => k in patch)) {
-    try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(PERSISTED.map((k) => [k, state[k]])))); }
-    catch { if ('pending' in patch || 'draft' in patch) state = { ...state, toast: { text: 'El móvil no tiene espacio: no cierres la app sin conexión.', id: Date.now() } }; }
+    const next = JSON.stringify(Object.fromEntries(PERSISTED.map((k) => [k, state[k]])));
+    try { localStorage.setItem(KEY, next); raw = next; unsaved = false; }
+    catch { unsaved = true; if ('pending' in patch || 'draft' in patch) state = { ...state, toast: { text: 'El móvil no tiene espacio: no cierres la app sin conexión.', id: Date.now() } }; }
   }
   listeners.forEach((f) => f());
 }
@@ -53,9 +72,21 @@ export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
   try { await f(); return true; } catch (e) { toast(e instanceof Error ? e.message : 'Error inesperado'); return false; }
 }
 
-const putVisit = (gid: string, v: Visit) => {
-  const d = state.data[gid];
-  return d ? { ...state.data, [gid]: { ...d, visits: [...d.visits.filter((x) => x.id !== v.id), v] } } : state.data;
+/** Como `attempt`, pero de una en una: un segundo toque mientras responde el servidor no repite la acción. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const run = async (f: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true; setBusy(true);
+    try { await attempt(f); } finally { running.current = false; setBusy(false); }
+  };
+  return [busy, run] as const;
+}
+
+const putVisit = (data: State['data'], gid: string, v: Visit) => {
+  const d = data[gid];
+  return d ? { ...data, [gid]: { ...d, visits: [...d.visits.filter((x) => x.id !== v.id), v] } } : data;
 };
 
 /** Datos del grupo con los cambios pendientes del móvil por encima. */
@@ -68,83 +99,120 @@ export function groupView(s: State, gid: string): GroupData | null {
   return { ...d, visits: [...d.visits.filter((v) => !mine.some((p) => p.visit.id === v.id)), ...local] };
 }
 
+/** Para poder abrir, guardar o descartar algo de un grupo que ya no está y del que no quedan datos en el móvil. */
+export function orphanView(s: State, gid: string): GroupData | null {
+  const visits = [...s.pending, ...(s.draft ? [s.draft] : [])].filter((p) => p.gid === gid).map((p) => p.visit);
+  if (!visits.length) return null;
+  const people = [...new Set(visits.flatMap((v) => v.diners))].map((id, i) => ({ id, name: `Comensal ${i + 1}`, linked: false, isMe: false, active: true }));
+  return groupView({ ...s, data: { [gid]: { group: { id: gid, name: 'Grupo no disponible', isPublic: false, role: 'guest' }, people, visits: [] } } }, gid);
+}
+
 export async function refreshMe() {
   const me = await api<Me>('GET', '/me');
   const known = new Set(me.groups.map((g) => g.id));
-  const data = Object.fromEntries(Object.entries(state.data).filter(([id]) => known.has(id)));
-  set({ me, data, gid: known.has(state.gid) ? state.gid : me.groups[0]?.id ?? 'fundadores' });
+  set((s) => {
+    // Los datos de un grupo al que ya no se llega se conservan mientras quede algo suyo sin subir: traen los nombres.
+    const keep = new Set([...known, ...s.pending.map((p) => p.gid), ...(s.draft ? [s.draft.gid] : [])]);
+    return { me, data: Object.fromEntries(Object.entries(s.data).filter(([id]) => keep.has(id))), gid: known.has(s.gid) ? s.gid : me.groups[0]?.id ?? 'fundadores' };
+  });
 }
 export async function loadGroup(gid: string) {
   const d = await api<GroupData>('GET', `/groups/${encodeURIComponent(gid)}`);
-  set({ data: { ...state.data, [gid]: d } });
+  set((s) => ({ data: { ...s.data, [gid]: d } }));
   return d;
 }
 
-let running: Promise<void> | null = null;
-/** Sube lo pendiente y después baja lo nuevo. Un fallo en una visita no bloquea a las demás. */
-export const sync = (): Promise<void> => (running ??= (async () => {
+let running: Promise<boolean> | null = null;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let wait = 0;
+const RETRY_MIN = 5000, RETRY_MAX = 5 * 60_000;
+/** Sube lo pendiente y después baja lo nuevo. Devuelve si se ha podido actualizar. */
+export const sync = (): Promise<boolean> => (running ??= (async () => {
+  clearTimeout(retry);
   try {
-    // Lo que se guarde durante una pasada se recoge en la siguiente.
-    while (await run() && nextPending());
+    let result: Awaited<ReturnType<typeof run>>;
+    // Lo que se guarde durante una pasada, o el grupo que se elija, se recoge en la siguiente.
+    do result = await run(); while (result === 'more');
+    // Un fallo no siempre viene con un aviso de corte: se reintenta solo, cada vez más espaciado.
+    wait = result === 'failed' ? Math.min(RETRY_MAX, wait * 2 || RETRY_MIN) : 0;
+    if (wait) retry = setTimeout(() => { if (document.visibilityState === 'visible') void sync(); }, wait);
+    return result === 'done';
   } finally { running = null; }
 })());
-const nextPending = () => state.pending.find((p) => !p.error);
+/** Al volver la red, la app o el usuario no hay que esperar lo acumulado. */
+const syncNow = () => { wait = 0; void sync(); };
+const nextPending = () => { pull(); return state.pending.find((p) => !p.error); };
+// Otra pestaña puede haberla leído de nuevo o haberla marcado: se compara el contenido.
+const sameSave = (a: Pending, b: Pending) => a.baseVersion === b.baseVersion && JSON.stringify(a.visit) === JSON.stringify(b.visit);
+const transient = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500);
 
-/** Devuelve false si no tiene sentido seguir intentándolo ahora (sin red o sin sesión). */
-async function run(): Promise<boolean> {
+async function run(): Promise<'done' | 'more' | 'failed'> {
   set({ syncing: true });
   try {
     await refreshMe();
+    let session = !!state.me?.user;
     // Cada vuelta retira la visita de la cola, la marca con error o la deja sobre una versión nueva.
-    for (let p; (p = nextPending());) {
+    for (let p; session && (p = nextPending());) {
       const sent = p;
       try {
         const v = await api<Visit>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit: p.visit, baseVersion: p.baseVersion });
         // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
-        set({ data: putVisit(p.gid, v), pending: state.pending.flatMap((x) => (x === sent ? [] : x.visit.id === v.id ? [{ ...x, baseVersion: v.version }] : [x])) });
+        set((s) => ({
+          data: putVisit(s.data, sent.gid, v),
+          pending: s.pending.flatMap((x) => (sameSave(x, sent) ? [] : x.visit.id === v.id ? [{ ...x, baseVersion: v.version }] : [x])),
+          // Lo mismo si se está editando: de lo contrario, al guardar chocaría con esta misma subida.
+          ...(s.draft?.visit.id === v.id && s.draft.baseVersion === sent.baseVersion && { draft: { ...s.draft, baseVersion: v.version } }),
+        }));
       } catch (e) {
-        if (!(e instanceof ApiError) || e.status === 0 || e.status === 401 || e.status >= 500) throw e;
-        set({ pending: state.pending.map((x) => (x === sent ? { ...x, error: e.message, status: e.status } : x)) });
+        if (!(e instanceof ApiError) || transient(e)) throw e;
+        if (e.status === 401) session = false;
+        else set((s) => ({ pending: s.pending.map((x) => (sameSave(x, sent) ? { ...x, error: e.message, status: e.status } : x)) }));
       }
     }
-    await loadGroup(state.gid);
+    const { gid } = state;
+    await loadGroup(gid);
     set({ online: true });
-    return true;
+    return state.gid !== gid || (session && nextPending()) ? 'more' : 'done';
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) set({ online: false });
-    else if (!(e instanceof ApiError && e.status === 401)) throw e;
-    return false;
+    if (!(e instanceof ApiError)) throw e;
+    if (transient(e)) set({ online: false });
+    return 'failed';
   } finally {
     set({ syncing: false });
   }
 }
 
 export function saveVisit(gid: string, visit: VisitInput, baseVersion: number) {
-  set({ pending: [...state.pending.filter((p) => p.visit.id !== visit.id), { gid, visit, baseVersion }], draft: null });
-  void sync();
+  set((s) => ({ pending: [...s.pending.filter((p) => p.visit.id !== visit.id), { gid, visit, baseVersion }], draft: null }));
+  syncNow();
 }
-export const discardPending = (id: string) => { set({ pending: state.pending.filter((p) => p.visit.id !== id) }); void sync(); };
+export const discardPending = (id: string) => { set((s) => ({ pending: s.pending.filter((p) => p.visit.id !== id) })); syncNow(); };
 /** Conflicto: guarda la versión del móvil sobre la última del servidor. */
 export async function forcePending(p: Pending) {
   const current = (await loadGroup(p.gid)).visits.find((v) => v.id === p.visit.id);
   if (!current) throw new Error('La visita está en la papelera. Restáurala antes.');
-  set({ pending: state.pending.map((x) => (x.visit.id === p.visit.id ? { gid: p.gid, visit: p.visit, baseVersion: current.version } : x)) });
+  set((s) => ({
+    pending: s.pending.map((x) => (sameSave(x, p) ? { gid: p.gid, visit: p.visit, baseVersion: current.version } : x)),
+    ...(s.draft?.visit.id === p.visit.id && s.draft.baseVersion === p.baseVersion && { draft: { ...s.draft, baseVersion: current.version } }),
+  }));
   await sync();
 }
 export function selectGroup(gid: string) {
   set({ gid });
-  void sync();
+  syncNow();
 }
 export function clearLocal() {
   localStorage.removeItem(KEY);
+  raw = null; unsaved = false;
   state = { ...empty };
   listeners.forEach((f) => f());
 }
 
 export function startSync() {
   void sync();
-  addEventListener('online', () => void sync());
+  addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) set({}); });
+  addEventListener('online', syncNow);
   addEventListener('offline', () => set({ online: false }));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void sync(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
   void navigator.storage?.persist?.();
 }

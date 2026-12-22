@@ -2,6 +2,7 @@
 const PREFIX = 'restaurant-rater-';
 const CACHE = PREFIX + '__VERSION__';
 const FILES = __FILES__;
+const WAIT = 3000;
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' evita precargar una copia vieja de la caché HTTP.
@@ -15,7 +16,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || /^\/(api|auth)\//.test(url.pathname)) return;
   if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).catch(() => caches.match('/')));
+    // Primero la red, para que lleguen las actualizaciones; si no responde pronto, la copia guardada.
+    e.respondWith(Promise.race([fetch(e.request), new Promise((_, no) => setTimeout(no, WAIT))])
+      .catch(async () => (await caches.match(e.request, { ignoreSearch: true })) ?? (await caches.match('/')) ?? fetch(e.request)));
     return;
   }
   e.respondWith(caches.match(e.request).then((hit) => hit ?? fetch(e.request)));

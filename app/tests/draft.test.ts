@@ -66,3 +66,10 @@ test('quitar a alguien de la mesa conserva lo suyo hasta guardar, y no se guarda
   expect(saved.starters[0]!.scores).toEqual({ a: 5 });
   expect(individual({ ...without, mains: kept, diners: ['a', 'b'] }, name)).toEqual(mains);
 });
+
+test('un nombre que empieza por «Principal de» sin ser el automático se conserva', () => {
+  const w = work({ mains: [plate('1', 'Principal de ternera', {}, 'a'), plate('2', 'Principal de Bea', {}, 'b')] });
+  const shared = switchMains(w, true, name);
+  expect(say(shared)).toEqual([['Principal de ternera', {}], ['Principal 2', {}]]);
+  expect(say(switchMains({ visit: shared.visit }, false, name))).toEqual([['Principal de ternera', {}], ['Principal de Bea', {}]]);
+});

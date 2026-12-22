@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { fmt, tone } from './lib.ts';
+import { useStore } from './store.ts';
 
 const PATHS = {
   list: 'M4 6h16M4 12h16M4 18h10', rank: 'M5 20v-7M12 20V4M19 20v-11', plus: 'M12 5v14M5 12h14', group: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.4a3.5 3.5 0 0 1 0 6.2M18 14.6c2.1.8 3.5 2.7 3.5 5.4',
@@ -14,6 +15,12 @@ export const Score = ({ value, size = 'm' }: { value: number | null; size?: 's' 
 
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="empty"><h2>{title}</h2>{children}</div>;
 
+/** Un diálogo modal tapa lo que queda fuera, así que cada uno lleva el suyo. */
+export function Toast() {
+  const { toast } = useStore();
+  return <div className="toast" role="status" aria-live="polite">{toast && <span key={toast.id}>{toast.text}</span>}</div>;
+}
+
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
@@ -23,6 +30,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         <header><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Cerrar"><Icon name="close" /></button></header>
         {children}
       </div>
+      <Toast />
     </dialog>
   );
 }
@@ -63,4 +71,12 @@ export async function shareLink(url: string, title: string): Promise<'shared' | 
   }
   await navigator.clipboard.writeText(url);
   return 'copied';
+}
+
+export function download(data: unknown, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  a.download = `${name}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

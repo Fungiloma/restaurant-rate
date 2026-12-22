@@ -1,0 +1,191 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { GroupData, VisitInput } from '../shared/types.ts';
+
+const KEY = 'restaurant-rater';
+const person = (id: string) => ({ id, name: id, linked: false, isMe: false, active: true });
+const visit = (id: string, note = ''): VisitInput => ({
+  id, restaurant: 'Casa', category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1, diners: ['a'], mainShared: false, starters: [],
+  mains: [{ id: 'm', name: 'Uno', dinerId: 'a', scores: { a: 7 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: null, note,
+});
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+/** Servidor mínimo. `hold` deja las peticiones que coincidan esperando hasta que se suelten. */
+let down: boolean, user: object | null, puts: string[], groups: string[], saved: Map<string, { visit: VisitInput; version: number }>, hold: { match: string; go: Promise<void> } | null;
+let calls: string[], disk: Map<string, string>, full: boolean, on: Record<string, ((e: object) => void)[]>;
+beforeEach(() => {
+  down = false; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; on = {};
+  const listen = (t: string, f: (e: object) => void) => (on[t] ??= []).push(f);
+  vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error('lleno'); disk.set(k, v); }, removeItem: (k: string) => disk.delete(k) });
+  vi.stubGlobal('addEventListener', listen);
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: listen });
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    calls.push(`${init.method} ${path}`);
+    if (hold && path.includes(hold.match)) await hold.go;
+    if (down) throw new TypeError('sin red');
+    if (path === '/api/me') return reply(200, { user, groups: groups.map((id) => ({ id, name: id, isPublic: id === 'g1', role: 'member' })), devLogin: false });
+    const [, , , gid = '', , vid = ''] = path.split('/');
+    if (!groups.includes(gid)) return reply(404, { error: 'No existe ese grupo' });
+    if (init.method === 'PUT') {
+      if (!user) return reply(401, { error: 'Inicia sesión para continuar' });
+      const { visit: v, baseVersion } = JSON.parse(init.body as string);
+      puts.push(v.note);
+      const old = saved.get(vid);
+      if (old && JSON.stringify(old.visit) !== JSON.stringify(v) && old.version !== baseVersion) return reply(409, { error: 'Otra persona ha cambiado esta visita' });
+      if (!old || JSON.stringify(old.visit) !== JSON.stringify(v)) saved.set(vid, { visit: v, version: (old?.version ?? 0) + 1 });
+      return reply(200, { ...v, score: 7, version: saved.get(vid)!.version, createdBy: 'u', canEdit: true });
+    }
+    return reply(200, { group: { id: gid, name: gid, isPublic: false, role: 'member' }, people: [person('a')], visits: [] } satisfies GroupData);
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+/** Cada copia del módulo es una pestaña: comparten localStorage y nada más. */
+const tab = async () => { vi.resetModules(); return import('../src/store.ts'); };
+const stored = () => JSON.parse(disk.get(KEY)!);
+const holding = (match: string) => { let release!: () => void; hold = { match, go: new Promise<void>((ok) => { release = ok; }) }; return () => { hold = null; release(); }; };
+const until = (f: () => unknown) => vi.waitFor(() => { if (!f()) throw new Error('aún no'); });
+
+test('una visita guardada sin red en una pestaña la sube otra, una sola vez', async () => {
+  const a = await tab(), b = await tab();
+  await a.sync(); await b.sync();
+  down = true;
+  a.saveVisit('g1', visit('v1', 'sin red'), 0);
+  await a.sync();
+  down = false;
+  await b.sync();
+  expect(puts).toEqual(['sin red']);
+  expect(stored().pending).toEqual([]);
+  // La primera aún la tenía en memoria: ni la reenvía ni la vuelve a guardar.
+  a.set({ gid: 'g2' });
+  expect(stored().pending).toEqual([]);
+  await a.sync();
+  expect(puts).toEqual(['sin red']);
+});
+
+test('el borrador de una pestaña no lo borra otra, y lo terminado no vuelve', async () => {
+  const a = await tab(), b = await tab();
+  a.set({ draft: { gid: 'g1', visit: visit('v1', 'a medias'), baseVersion: 0, step: 2 } });
+  await b.sync();
+  expect(stored().draft.visit.note).toBe('a medias');
+  b.saveVisit('g1', visit('v1', 'terminada'), 0);
+  await b.sync();
+  a.set({ gid: 'g2' });
+  expect(stored().draft).toBeNull();
+  expect(a.get().draft).toBeNull();
+});
+
+test('dos pestañas guardan a la vez visitas distintas y no se pierde ninguna', async () => {
+  const a = await tab(), b = await tab();
+  down = true;
+  a.saveVisit('g1', visit('v1', 'una'), 0);
+  b.saveVisit('g1', visit('v2', 'otra'), 0);
+  expect(stored().pending.map((p: { visit: VisitInput }) => p.visit.note)).toEqual(['una', 'otra']);
+});
+
+test('sin espacio en el móvil lo pendiente sigue en memoria', async () => {
+  const a = await tab();
+  await a.sync();
+  down = true; full = true;
+  a.saveVisit('g1', visit('v1'), 0);
+  a.set({ syncing: false });
+  expect(a.get().pending).toHaveLength(1);
+});
+
+test('cambiar de grupo durante una sincronización carga el nuevo', async () => {
+  const a = await tab();
+  a.set({ gid: 'g1' });
+  const release = holding('/groups/g1');
+  const done = a.sync();
+  await until(() => calls.includes('GET /api/groups/g1'));
+  a.selectGroup('g2');
+  release();
+  await done;
+  expect(a.get().data.g2).toBeDefined();
+});
+
+test('editar mientras la visita se sube no choca con uno mismo', async () => {
+  const a = await tab();
+  await a.sync();
+  const release = holding('/visits/');
+  a.saveVisit('g1', visit('v1', 'primera'), 0);
+  await until(() => calls.some((c) => c.startsWith('PUT')));
+  a.set({ draft: { gid: 'g1', visit: visit('v1', 'segunda'), baseVersion: 0, step: 0 } });
+  release();
+  await a.sync();
+  expect(a.get().draft!.baseVersion).toBe(1);
+  a.saveVisit('g1', a.get().draft!.visit, a.get().draft!.baseVersion);
+  await a.sync();
+  expect(a.get().pending).toEqual([]);
+  expect(saved.get('v1')).toMatchObject({ version: 2, visit: { note: 'segunda' } });
+});
+
+test('si algo falla sin aviso de corte se reintenta con esperas crecientes', async () => {
+  vi.useFakeTimers();
+  const a = await tab();
+  down = true;
+  a.saveVisit('g1', visit('v1'), 0);
+  await vi.advanceTimersByTimeAsync(0);
+  const tries = () => calls.filter((c) => c === 'GET /api/me').length;
+  expect(tries()).toBe(1);
+  await vi.advanceTimersByTimeAsync(5000); expect(tries()).toBe(2);
+  await vi.advanceTimersByTimeAsync(9000); expect(tries()).toBe(2);
+  await vi.advanceTimersByTimeAsync(1000); expect(tries()).toBe(3);
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(tries()).toBeLessThan(20);
+  down = false;
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(a.get()).toMatchObject({ online: true, pending: [] });
+  // Cuando todo va bien no se sigue preguntando.
+  const now = calls.length;
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(calls).toHaveLength(now);
+});
+
+test('con la sesión caducada se refresca lo público y se conserva lo pendiente', async () => {
+  const a = await tab();
+  a.set({ gid: 'g1' });
+  down = true;
+  a.saveVisit('g1', visit('v1'), 0);
+  await a.sync();
+  expect(a.get().online).toBe(false);
+  down = false; user = null;
+  expect(await a.sync()).toBe(true);
+  expect(a.get().online).toBe(true);
+  expect(a.get().data.g1).toBeDefined();
+  expect(a.get().pending).toMatchObject([{ visit: { id: 'v1' } }]);
+  expect(a.get().pending[0]!.error).toBeUndefined();
+});
+
+test('una petición que no responde se corta', async () => {
+  const cut = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => { const c = new AbortController(); setTimeout(() => c.abort(), 20); return c.signal; });
+  vi.stubGlobal('fetch', (_: string, init: RequestInit) => new Promise((_ok, no) => init.signal?.addEventListener('abort', () => no(new Error('cortada')))));
+  const a = await tab();
+  await expect(a.api('GET', '/me')).rejects.toMatchObject({ status: 0 });
+  expect(cut).toHaveBeenCalled();
+});
+
+test('lo guardado con el formato anterior se lee, aunque su grupo ya no esté', async () => {
+  disk.set(KEY, JSON.stringify({ me: null, gid: 'g1', data: {}, pending: [{ gid: 'fuera', visit: visit('v1', 'vieja'), baseVersion: 0 }], draft: { gid: 'fuera', visit: visit('v2'), baseVersion: 0, step: 1 } }));
+  const a = await tab();
+  await a.sync();
+  expect(a.get().pending).toMatchObject([{ status: 404, error: 'No existe ese grupo' }]);
+  expect(a.get().draft!.visit.id).toBe('v2');
+  const view = a.orphanView(a.get(), 'fuera')!;
+  expect(view.visits.map((v) => v.id)).toEqual(['v1']);
+  expect(view.people.map((p) => p.name)).toEqual(['Comensal 1']);
+  expect(a.orphanView(a.get(), 'g9')).toBeNull();
+});
+
+test('los datos de un grupo que desaparece se conservan mientras quede algo sin subir', async () => {
+  const a = await tab();
+  await a.loadGroup('g2');
+  down = true;
+  a.saveVisit('g2', visit('v1'), 0);
+  await a.sync();
+  down = false; groups = ['g1'];
+  await a.sync();
+  expect(a.groupView(a.get(), 'g2')!.visits).toHaveLength(1);
+  a.discardPending('v1');
+  await a.sync();
+  expect(a.get().data.g2).toBeUndefined();
+});
