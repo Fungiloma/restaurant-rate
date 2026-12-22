@@ -57,6 +57,8 @@ app.get('/auth/callback', finishGoogle);
 app.get('/auth/dev', devLogin);
 app.post('/api/logout', async (c) => { await signOut(c); return c.body(null, 204); });
 
+/** SQLite deja al final los nombres que empiezan por tilde. */
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'es');
 const need = (user: User | null): User => user ?? stop(401, 'Inicia sesión para continuar');
 
 /** Resuelve qué puede hacer el usuario en un grupo. Un grupo ajeno responde igual que uno inexistente. */
@@ -94,9 +96,10 @@ async function listGroups(db: D1Database, user: User | null): Promise<GroupSumma
   const { results } = await db.prepare(`
     SELECT g.id, g.name, g.is_public, m.role, (SELECT 1 FROM memberships x JOIN groups b ON b.id = x.group_id WHERE b.is_public = 1 AND x.user_id = ?1) AS founder
     FROM groups g LEFT JOIN memberships m ON m.group_id = g.id AND m.user_id = ?1
-    WHERE g.deleted_at IS NULL AND (g.is_public = 1 OR m.role IS NOT NULL OR founder = 1)
-    ORDER BY g.is_public DESC, m.role IS NULL, g.name COLLATE NOCASE`)
+    WHERE g.deleted_at IS NULL AND (g.is_public = 1 OR m.role IS NOT NULL OR founder = 1)`)
     .bind(user?.id ?? '').all<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number | null }>();
+  // Primero el público y después los propios.
+  results.sort((a, b) => b.is_public - a.is_public || Number(!a.role) - Number(!b.role) || byName(a, b));
   return results.map((g) => ({ id: g.id, name: g.name, isPublic: !!g.is_public, role: g.role ?? (g.founder ? 'founder' : 'guest') }));
 }
 
@@ -156,12 +159,12 @@ app.get('/api/groups/:gid', async (c) => {
   const user = c.var.user;
   const a = await access(db, user, c.req.param('gid'));
   const [people, visits] = await db.batch([
-    db.prepare('SELECT id, name, user_id, deleted_at FROM people WHERE group_id = ? ORDER BY name COLLATE NOCASE').bind(a.group.id),
+    db.prepare('SELECT id, name, user_id, deleted_at FROM people WHERE group_id = ?').bind(a.group.id),
     db.prepare('SELECT * FROM visits WHERE group_id = ? AND deleted_at IS NULL ORDER BY visited_at DESC').bind(a.group.id),
   ]) as [D1Result<{ id: string; name: string; user_id: string | null; deleted_at: number | null }>, D1Result<VisitRow>];
   return c.json({
     group: a.group,
-    people: people.results.map((p): Person => ({ id: p.id, name: p.name, linked: !!p.user_id, isMe: !!user && p.user_id === user.id, active: p.deleted_at === null })),
+    people: people.results.sort(byName).map((p): Person => ({ id: p.id, name: p.name, linked: !!p.user_id, isMe: !!user && p.user_id === user.id, active: p.deleted_at === null })),
     visits: visits.results.map((v) => toVisit(v, user, a)),
   });
 });
@@ -317,7 +320,7 @@ async function findInvite(db: D1Database, token: string) {
 app.get('/api/invites/:token', async (c) => {
   const db = c.env.DB;
   const i = await findInvite(db, c.req.param('token'));
-  const claimable = i.person_id ? [] : (await db.prepare('SELECT id, name FROM people WHERE group_id = ? AND user_id IS NULL AND deleted_at IS NULL ORDER BY name COLLATE NOCASE').bind(i.group_id).all<{ id: string; name: string }>()).results;
+  const claimable = i.person_id ? [] : (await db.prepare('SELECT id, name FROM people WHERE group_id = ? AND user_id IS NULL AND deleted_at IS NULL').bind(i.group_id).all<{ id: string; name: string }>()).results.sort(byName);
   const member = c.var.user && await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, c.var.user.id).first();
   // Quien ya la usó puede volver a abrirla desde otro navegador o desde la app instalada.
   if (i.used_at && !member) stop(410, USED);

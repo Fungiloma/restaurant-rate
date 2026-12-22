@@ -242,6 +242,32 @@ test('repetir la creación de un grupo o de un comensal no los duplica ni toca l
   expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.name)).toEqual(['Ana', 'Zoe']);
 });
 
+test('comensales y grupos salen en orden alfabético español, también los que empiezan por tilde', async () => {
+  const { gid } = await newGroup(ana);
+  const names = ['Zoe', 'Óscar', 'nuria', 'Ñaki', 'Álvaro', 'Pablo', 'Bea'];
+  for (const name of names) expect((await ana('POST', `/api/groups/${gid}/people`, { id: crypto.randomUUID(), name })).status).toBe(201);
+  const sorted = ['Álvaro', 'Ana', 'Bea', 'nuria', 'Ñaki', 'Óscar', 'Pablo', 'Zoe'];
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.name)).toEqual(sorted);
+  expect((await guest<InviteInfo>('GET', `/api/invites/${await link(ana, gid)}`)).body.claimable.map((p) => p.name)).toEqual(sorted.filter((n) => n !== 'Ana'));
+  for (const name of ['Zamora', 'Ávila', 'Burgos']) await ana('POST', '/api/groups', { name });
+  for (const name of ['Úbeda', 'Alba']) await founder('POST', '/api/groups', { name });
+  // Primero el público, después los propios y al final los que se ven como fundador.
+  expect((await founder<Me>('GET', '/api/me')).body.groups.map((g) => g.name)).toEqual(['Constitución', 'Alba', 'Úbeda', 'Ávila', 'Burgos', 'Cuadrilla', 'Zamora']);
+});
+
+test('solo quien administra un grupo puede cambiarle el nombre', async () => {
+  const { gid } = await newGroup(ana);
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  const rename = async (who: Client, id = gid, name = 'Otro') => (await who('PATCH', `/api/groups/${id}`, { name })).status;
+  const name = async () => (await ana<GroupData>('GET', `/api/groups/${gid}`)).body.group.name;
+  // Un invitado, un miembro, un fundador que solo lo ve y alguien de fuera.
+  expect([await rename(guest), await rename(bea), await rename(founder), await rename(ana, 'fundadores'), await rename(await login('Mar'))]).toEqual([401, 403, 403, 403, 404]);
+  expect([await rename(ana, gid, '  '), await name()]).toEqual([400, 'Cuadrilla']);
+  expect([await rename(ana, gid, ' La cuadrilla '), await name()]).toEqual([204, 'La cuadrilla']);
+  expect(await rename(founder, 'fundadores')).toBe(403);
+  expect(await rename(owner, 'fundadores')).toBe(204);
+});
+
 // ── Acceso con Google simulado ──────────────────────────────────────────────
 afterEach(() => { vi.unstubAllGlobals(); });
 const GOOGLE = { GOOGLE_CLIENT_ID: 'cliente', GOOGLE_CLIENT_SECRET: 'secreto' };
