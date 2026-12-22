@@ -189,7 +189,19 @@ try {
     assert.deepEqual(await rows(), before);
   });
 
+  await step('la política de privacidad se abre desde la cuenta y se lee sin JavaScript', async () => {
+    await ana.click('nav >> text=Cuenta');
+    await ana.click('text=Privacidad');
+    await ana.waitForSelector('h1 >> text=Privacidad');
+    assert.equal(await ana.title(), 'Privacidad de Restaurant Rater');
+    await a11y(ana, 'privacidad');
+    assert.match(await (await ana.request.get(new URL('/privacidad', ana.url()).href)).text(), /Agencia Española/);
+    await ana.click('text=Volver a Restaurant Rater');
+    await ana.waitForSelector('.diary');
+  });
+
   await step('países, ciudades y vuelta atrás', async () => {
+    await ana.click('nav >> text=Ranking');
     await ana.click('text=GeoRanking');
     await a11y(ana, 'países');
     await ana.click('.board >> text=España');
