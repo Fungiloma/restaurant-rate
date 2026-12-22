@@ -139,7 +139,7 @@ await run(async () => {
     await plus(ana);
     await ana.waitForSelector('.where >> text=Los martes');
     assert.equal((await local(ana)).draft.gid, g.id);
-    await ana.click('[aria-label=Salir]'); await ana.click('dialog >> text=Descartar');
+    await ana.click('[aria-label=Salir]'); await ana.waitForSelector('.diary');
   });
 
   await step('enlace a una visita nueva de un grupo ya guardado', async () => {
@@ -264,7 +264,7 @@ await run(async () => {
     await plus(ana); await ana.waitForSelector('text=Siguiente');
     assert.equal(await ana.inputValue('text=Nombre >> input'), '');
     assert.equal(await ana.locator('.editing').count(), 0);
-    await ana.click('[aria-label=Salir]'); await ana.click('dialog >> text=Descartar');
+    await ana.click('[aria-label=Salir]'); await ana.waitForSelector('.diary');
     await ana.click('.rows >> text=Bar "El Ñu"'); await ana.click('text=Editar visita');
     await ana.fill('text=Nombre >> input', 'A medias');
     await ana.click('[aria-label=Salir]'); await ana.click('text=Dejar en borrador');
@@ -422,7 +422,7 @@ await run(async () => {
       await page.click('nav >> text=Ranking'); await page.click('.filter-btn'); await look('ranking');
       await page.click('text=GeoRanking'); await look('países'); await page.click('.board .row'); await look('ciudades'); await page.click('.board .row'); await look('ciudad');
       await page.click('nav >> text=Grupo'); await look('grupo'); await page.click('text=Gestionar >> nth=0'); await look('hoja comensal'); await page.click('[aria-label=Cerrar]');
-      await page.click('text=Borrar grupo'); await look('hoja borrar'); await page.click('[aria-label=Cerrar]');
+      await page.click('text=Cambiar nombre'); await look('hoja nombre'); await page.click('[aria-label=Cerrar]'); await page.click('text=Borrar grupo'); await look('hoja borrar'); await page.click('[aria-label=Cerrar]');
       await page.click('nav >> text=Cuenta'); await look('cuenta');
       await page.goto(`${BASE}/visita/${big.id}/l1-${width}`); await page.waitForSelector('text=Editar visita'); await look('ficha');
       await page.click('text=Editar visita'); await look('editar 1');
@@ -480,6 +480,129 @@ await run(async () => {
       await page.context().close();
     }));
     assert.deepEqual(problems, []);
+  });
+
+  await step('una visita nueva sin nada escrito no es un borrador; con solo la fecha cambiada, sí', async () => {
+    const page = await device(), title = 'text=Nombre >> input', draft = async () => (await local(page)).draft;
+    const day = () => page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+    await login(page, 'Ana'); await page.waitForSelector('.diary');
+    const pick = async (name) => { await page.click('.switcher'); await page.click(`dialog >> text=${name}`); await page.waitForSelector(`.switcher >> text=${name}`); await page.waitForFunction((k) => { const s = JSON.parse(localStorage.getItem(k)); return !!s.data[s.gid]; }, KEY); };
+    await plus(page); await page.waitForSelector('.where >> text=Constitución');
+    // Recargar, volver atrás y adelante no saca del formulario.
+    await page.reload(); await page.waitForSelector(title);
+    await page.goBack(); await page.waitForSelector('.diary'); await page.goForward(); await page.waitForSelector(title);
+    await page.goBack(); await page.waitForSelector('.diary');
+    assert.equal(await page.locator('.notice.draft').count(), 0);
+    // Días después, y también si lo dejó guardado una versión anterior: fecha de hoy y grupo que se está viendo.
+    const old = await page.evaluate((k) => { const s = JSON.parse(localStorage.getItem(k)); s.draft.visit.visitedAt = 1700000012345; localStorage.setItem(k, JSON.stringify(s)); return s.draft.visit.id; }, KEY);
+    await page.reload(); await page.waitForSelector('.diary');
+    assert.equal(await page.locator('.notice.draft').count(), 0);
+    await pick('Los martes');
+    await plus(page); await page.waitForSelector('.where >> text=Los martes');
+    assert.equal(await page.inputValue('input[type=date]'), await day());
+    assert.notEqual((await draft()).visit.id, old);
+    // Salir no pregunta, y editar otra tampoco.
+    await page.click('[aria-label=Salir]'); await page.waitForSelector('.switcher');
+    assert.equal(await page.locator('dialog').count(), 0); assert.equal(await draft(), null);
+    await plus(page); await page.waitForSelector(title); await page.goBack();
+    await page.click('text=Sitio del martes'); await page.click('text=Editar visita'); await page.waitForSelector('.editing >> text=Sitio del martes');
+    await page.click('[aria-label=Salir]'); await page.click('nav >> text=Sitios');
+    // Con solo la fecha cambiada se avisa y se retoma, aunque se esté viendo otro grupo.
+    await plus(page); await page.fill('input[type=date]', '2021-05-05');
+    await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador');
+    await page.waitForSelector('.notice.draft >> text=Visita a medias');
+    await pick('Constitución'); await plus(page); await page.waitForSelector('.where >> text=Los martes');
+    assert.equal(await page.inputValue('input[type=date]'), '2021-05-05');
+    await page.click('[aria-label=Salir]'); await page.click('dialog >> text=Descartar');
+    await page.context().close();
+  });
+
+  await step('quien administra cambia el nombre del grupo; el resto no ve la opción', async () => {
+    const page = await device();
+    await login(page, 'Ana'); await page.waitForSelector('.diary');
+    const { body: mine } = await call(page, 'POST', '/groups', { name: 'Los jeuves' });
+    await page.reload(); await page.click('.switcher'); await page.click('dialog >> text=Los jeuves'); await page.click('nav >> text=Grupo');
+    await page.click('text=Cambiar nombre'); await a11y(page, 'nombre del grupo');
+    assert.equal(await page.inputValue('dialog input'), 'Los jeuves');
+    await page.context().setOffline(true);
+    await page.fill('dialog input', 'Los jueves'); await page.click('dialog >> text=Guardar'); await visibleToast(page, 'Sin conexión');
+    await page.context().setOffline(false);
+    await page.click('dialog >> text=Guardar'); await page.waitForSelector('dialog', { state: 'detached' });
+    await page.waitForSelector('.switcher >> text=Los jueves');
+    await page.click('.switcher'); await page.waitForSelector('dialog >> text=Los jueves'); await page.click('[aria-label=Cerrar]');
+    // Bea lo ve como fundadora y es miembro del público, pero no administra ninguno de los dos.
+    await bea.goto(BASE); await bea.click('nav >> text=Grupo'); await bea.waitForSelector('text=Añadir a alguien');
+    assert.equal(await bea.locator('text=Cambiar nombre').count(), 0);
+    await bea.click('.switcher'); await bea.click('dialog >> text=Los jueves'); await bea.waitForSelector('text=Lo ves como fundador');
+    assert.equal(await bea.locator('text=Cambiar nombre').count(), 0);
+    assert.equal((await call(page, 'DELETE', `/groups/${mine.id}`)).status, 204);
+    await page.context().close();
+  });
+
+  await step('un nombre escrito en la mesa sin añadir no se ignora, y sin red se puede seguir', async () => {
+    const page = await device(), who = 'text=¿Falta alguien? >> input';
+    await login(page, 'Ana'); await page.waitForSelector('.diary');
+    await plus(page); await fill(page, 'Casa Mesa'); await next(page); await page.click('.chip >> text=Ana');
+    await page.context().setOffline(true);
+    await page.fill(who, 'Óscar'); await next(page);
+    await visibleToast(page, '«Óscar» está sin añadir'); await page.waitForSelector('h1 >> text=Mesa');
+    await page.click('text="Añadir"'); await visibleToast(page, 'Sin conexión');
+    await page.fill(who, ' '); await next(page); await page.waitForSelector('h1 >> text=Entrantes');
+    await page.context().setOffline(false);
+    await page.click('text=Atrás'); await page.fill(who, 'Óscar'); await next(page); await visibleToast(page, '«Óscar» está sin añadir');
+    await page.click('text="Añadir"'); await page.waitForSelector('text=2 comensales');
+    await next(page); await page.waitForSelector('h1 >> text=Entrantes');
+    await page.click('[aria-label=Salir]'); await page.click('dialog >> text=Descartar');
+    await page.context().close();
+  });
+
+  await step('borrar una visita con una edición a medias avisa y no la deja en la portada', async () => {
+    const page = await device();
+    await login(page, 'Ana'); await page.waitForSelector('.diary');
+    const { score, version, createdBy, canEdit, ...visit } = (await server(page)).find((v) => v.id === 'v1');
+    assert.equal((await call(page, 'PUT', '/groups/fundadores/visits/papelera', { visit: { ...visit, id: 'papelera', restaurant: 'Casa Papelera' }, baseVersion: 0 })).status, 201);
+    const open = `${BASE}/visita/fundadores/papelera`, title = 'text=Nombre >> input', draft = async () => (await local(page)).draft;
+    await page.goto(open); await page.click('text=Editar visita'); await page.fill(title, 'Casa cambiada');
+    await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador');
+    await page.goto(open); await page.click('text="Borrar"');
+    await page.waitForSelector('text=Perderás los cambios que tienes a medias'); await a11y(page, 'borrar con edición');
+    // Ni conservarla ni un fallo de red tocan lo escrito.
+    await page.click('text=Conservar'); assert.equal((await draft()).visit.restaurant, 'Casa cambiada');
+    await page.context().setOffline(true);
+    await page.click('text="Borrar"'); await page.click('text=Borrar visita'); await visibleToast(page, 'Sin conexión');
+    assert.equal((await draft()).visit.restaurant, 'Casa cambiada');
+    await page.context().setOffline(false);
+    await page.click('text=Borrar visita'); await page.waitForSelector('.diary');
+    await page.waitForSelector('text=Casa Papelera', { state: 'detached' });
+    assert.equal(await page.locator('.notice.draft').count(), 0); assert.equal(await draft(), null);
+    // Al restaurarla vuelve como estaba y se edita sin avisos.
+    await page.click('nav >> text=Cuenta'); await page.click('text=Papelera'); await page.click('li:has-text("Casa Papelera") >> text=Restaurar'); await page.waitForSelector('text=Visita restaurada');
+    await page.goto(open); await page.click('text=Editar visita');
+    assert.equal(await page.inputValue(title), 'Casa Papelera'); assert.equal(await page.locator('dialog').count(), 0);
+    await page.click('[aria-label=Salir]'); await page.waitForSelector('text=Editar visita');
+    // El borrador de otra visita no se toca ni se menciona.
+    await plus(page); await page.fill(title, 'Otra cosa'); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador');
+    await page.goto(open); await page.click('text="Borrar"'); await page.waitForSelector('text=Irá a la papelera');
+    assert.equal(await page.locator('text=Perderás los cambios').count(), 0);
+    await page.click('text=Borrar visita'); await page.waitForSelector('.notice.draft >> text=Otra cosa');
+    await page.context().close();
+  });
+
+  await step('editar una visita nueva cuya respuesta se perdió no avisa de un conflicto que no existe', async () => {
+    const page = await device();
+    await login(page, 'Ana'); await page.waitForSelector('.diary');
+    let first = true;
+    await page.route('**/visits/*', async (r) => { if (!first) return r.continue(); first = false; await r.fetch(); await page.context().setOffline(true); await r.abort(); });
+    await plus(page); await fill(page, 'Casa Eco'); await finish(page); await seen(page);
+    await page.waitForSelector('text=Se subirá cuando haya conexión');
+    assert.equal((await server(elsewhere)).filter((v) => v.restaurant === 'Casa Eco').length, 1);
+    await page.click('text=Editar visita'); await page.fill('text=Ciudad >> input', 'Soria'); for (let i = 0; i < 6; i++) await next(page);
+    await page.waitForSelector('.hero >> text=Soria');
+    await page.context().setOffline(false);
+    await page.waitForFunction((k) => { const [p] = JSON.parse(localStorage.getItem(k)).pending; return !p || p.error; }, KEY);
+    assert.deepEqual((await local(page)).pending, []);
+    assert.deepEqual((await server(page)).filter((v) => v.restaurant === 'Casa Eco').map((v) => [v.city, v.version]), [['Soria', 2]]);
+    await page.context().close();
   });
 
   await step('los avisos se ven por encima de los diálogos', async () => {
