@@ -13,7 +13,7 @@ const Board = ({ items }: { items: Entry[] }) => (
   <ol className="rows board">
     {items.map((it, i) => {
       const inner = <><span className="pos">{i + 1}</span><span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
-      return <li key={it.key} style={zoneStyle(it.zone ?? zoneOf(''))}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <div className="row">{inner}</div>}</li>;
+      return <li key={it.key} className={i === 0 ? 'first' : undefined} style={zoneStyle(it.zone ?? zoneOf(''))}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <div className="row">{inner}</div>}</li>;
     })}
   </ol>
 );
