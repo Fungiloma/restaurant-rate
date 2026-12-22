@@ -67,6 +67,18 @@ try {
     await ana.waitForSelector('text=Bar "El Ñu"');
   });
 
+  await step('reabrir una invitación ya usada en otro navegador permite entrar con la misma cuenta', async () => {
+    const other = await device();
+    await other.goto(`${BASE}/unirse/token-ana`);
+    await other.waitForSelector('text=Si ya la usaste tú');
+    await other.fill('.signin [name=name]', 'Ana');
+    await other.click('.signin >> text=Entrar');
+    await other.waitForSelector('text=Ya estás en este grupo');
+    await other.click('text=Entrar');
+    await other.waitForSelector('.diary');
+    await other.context().close();
+  });
+
   await step('puntuar sin conexión, recargar a medias y subir al volver', async () => {
     await ana.evaluate(() => navigator.serviceWorker.ready);
     await ana.waitForFunction(() => navigator.serviceWorker.controller);

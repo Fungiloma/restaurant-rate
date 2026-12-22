@@ -283,12 +283,13 @@ app.post('/api/groups/:gid/invites', async (c) => {
   return c.json({ url: new URL(`/unirse/${token}`, c.req.url).href }, 201);
 });
 
+const USED = 'La invitación ha caducado o ya se ha usado. Pide otra.';
 async function findInvite(db: D1Database, token: string) {
-  const i = await db.prepare(`SELECT i.token_hash, i.group_id, i.role, i.person_id, g.name, g.is_public, p.name AS person FROM invites i
+  const i = await db.prepare(`SELECT i.token_hash, i.group_id, i.role, i.person_id, i.used_at, g.name, g.is_public, p.name AS person FROM invites i
     JOIN groups g ON g.id = i.group_id AND g.deleted_at IS NULL LEFT JOIN people p ON p.id = i.person_id
-    WHERE i.token_hash = ? AND i.expires_at > ? AND i.used_at IS NULL`).bind(await sha256(token), Date.now())
-    .first<{ token_hash: string; group_id: string; role: 'owner' | 'member'; person_id: string | null; name: string; is_public: number; person: string | null }>();
-  return i ?? stop(410, 'La invitación ha caducado o ya se ha usado. Pide otra.');
+    WHERE i.token_hash = ? AND i.expires_at > ?`).bind(await sha256(token), Date.now())
+    .first<{ token_hash: string; group_id: string; role: 'owner' | 'member'; person_id: string | null; used_at: number | null; name: string; is_public: number; person: string | null }>();
+  return i ?? stop(410, USED);
 }
 
 app.get('/api/invites/:token', async (c) => {
@@ -296,6 +297,8 @@ app.get('/api/invites/:token', async (c) => {
   const i = await findInvite(db, c.req.param('token'));
   const claimable = i.person_id ? [] : (await db.prepare('SELECT id, name FROM people WHERE group_id = ? AND user_id IS NULL AND deleted_at IS NULL ORDER BY name COLLATE NOCASE').bind(i.group_id).all<{ id: string; name: string }>()).results;
   const member = c.var.user && await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, c.var.user.id).first();
+  // Quien ya la usó puede volver a abrirla desde otro navegador o desde la app instalada.
+  if (i.used_at && !member) stop(410, USED);
   return c.json<InviteInfo>({ groupId: i.group_id, groupName: i.name, isPublic: !!i.is_public, person: i.person, claimable, alreadyMember: !!member });
 });
 
@@ -306,6 +309,7 @@ app.post('/api/invites/:token', async (c) => {
   const { personId } = parse(z.object({ personId: z.string().optional() }), await c.req.json());
   const now = Date.now();
   if (await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first()) return c.json({ groupId: i.group_id });
+  if (i.used_at) stop(410, USED);
 
   const target = i.person_id ?? personId;
   if (i.person_id) {

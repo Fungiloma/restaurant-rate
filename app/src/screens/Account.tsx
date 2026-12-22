@@ -17,11 +17,14 @@ export function SignIn({ to = location.pathname }: { to?: string }) {
   );
 }
 
+const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+const Install = () => (installed ? null : <p className="hint">Para instalarla, ábrela en Chrome (Android) o Safari (iPhone) y elige «Añadir a pantalla de inicio».</p>);
+
 export function Account() {
   const { me, pending } = useStore();
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
-  if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p></>;
+  if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p><Install /></>;
   const leave = (method: string, path: string) => attempt(async () => { await api(method, path); clearLocal(); go('/', true); await sync(); });
   return (
     <>
@@ -29,6 +32,7 @@ export function Account() {
         <label>Tu nombre<input value={name} maxLength={60} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={!name.trim() || name === me.user.name}>Guardar</button></form>
       <p className="hint">{me.user.email}. <a href="/privacidad"><u>Privacidad</u></a></p>
       <div className="actions"><button className="btn" onClick={() => (pending.length ? setAsk('out') : leave('POST', '/logout'))}>Cerrar sesión</button><button className="btn danger" onClick={() => setAsk('delete')}>Borrar cuenta</button></div>
+      <Install />
       {ask && <Sheet title={ask === 'out' ? '¿Cerrar sesión?' : '¿Borrar tu cuenta?'} onClose={() => setAsk(null)}>
         {pending.length > 0 && <p><strong>Perderás {plural(pending.length, 'visita')} sin subir.</strong></p>}
         {ask === 'delete' && <p>Se borran tu correo y tus accesos. Las visitas se quedan en sus grupos con el nombre de comensal que tengas en cada uno.</p>}
@@ -43,8 +47,8 @@ export function Join({ token }: { token: string }) {
   const [error, setError] = useState('');
   const [who, setWho] = useState<string | null>(null);
   const user = me?.user;
-  useEffect(() => { api<InviteInfo>('GET', `/invites/${token}`).then(setInfo, (e: Error) => setError(e.message)); }, [token, user?.id]);
-  if (error) return <Empty title="No se puede usar esta invitación"><p>{error}</p><button className="btn" onClick={() => go('/', true)}>Ver el ranking</button></Empty>;
+  useEffect(() => { api<InviteInfo>('GET', `/invites/${token}`).then((i) => { setInfo(i); setError(''); }, (e: Error) => setError(e.message)); }, [token, user?.id]);
+  if (error) return <Empty title="No se puede usar esta invitación"><p>{error}</p>{!user && <><p>Si ya la usaste tú, entra con la misma cuenta de Google.</p><SignIn /></>}<button className="btn" onClick={() => go('/', true)}>Ver el ranking</button></Empty>;
   if (!info) return <p className="hint" role="status">Abriendo la invitación…</p>;
   const enter = () => { selectGroup(info.groupId); go('/', true); };
   const accept = () => attempt(async () => { await api('POST', `/invites/${token}`, who ? { personId: who } : {}); await refreshMe(); enter(); });

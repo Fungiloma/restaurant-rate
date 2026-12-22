@@ -100,6 +100,11 @@ test('una invitación personal solo sirve una vez y en el de los fundadores siem
   const token = new URL((await owner('POST', '/api/groups/fundadores/invites', { personId: 'p3' })).body.url).pathname.split('/').pop()!;
   expect((await ana('POST', `/api/invites/${token}`, {})).status).toBe(200);
   expect((await bea('POST', `/api/invites/${token}`, {})).status).toBe(410);
+  expect((await bea('GET', `/api/invites/${token}`)).status).toBe(410);
+  expect((await guest('GET', `/api/invites/${token}`)).status).toBe(410);
+  // Quien la usó puede reabrirla (otro navegador, app instalada) y sigue dentro.
+  expect((await ana<InviteInfo>('GET', `/api/invites/${token}`)).body.alreadyMember).toBe(true);
+  expect((await ana('POST', `/api/invites/${token}`, {})).status).toBe(200);
 });
 
 test('reenviar la misma visita no duplica y un cambio sobre versión vieja da conflicto', async () => {
