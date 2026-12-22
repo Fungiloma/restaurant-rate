@@ -1,4 +1,4 @@
-:root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; background: light-dark(#f6eedd, #15110b); color: light-dark(#241c10, #f8f0df); }
+:root { color-scheme: light dark; font: 100%/1.6 system-ui, sans-serif; background: light-dark(#f6eedd, #15110b); color: light-dark(#241c10, #f8f0df); }
 body { max-width: 640px; margin: 0 auto; padding: 24px 20px 64px; }
 h1 { font-size: 2rem; line-height: 1.1; letter-spacing: -.03em; margin: 24px 0 8px; }
 h2 { font-size: 1.15rem; margin: 28px 0 4px; }
