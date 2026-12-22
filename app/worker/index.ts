@@ -1,0 +1,336 @@
+import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { bodyLimit } from 'hono/body-limit';
+import { z } from 'zod';
+import { breakdown } from '../shared/scoring.ts';
+import { visitSchema, type GroupSummary, type InviteInfo, type Me, type Person, type Role, type Visit, type VisitInput } from '../shared/types.ts';
+import { tidy } from '../shared/visit.ts';
+import { currentUser, devLogin, devLoginEnabled, finishGoogle, randomToken, sha256, signOut, startGoogle, type User } from './auth.ts';
+
+export interface App {
+  Bindings: { DB: D1Database; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; DEV_LOGIN?: string };
+  Variables: { user: User | null };
+}
+
+const INVITE_MS = 14 * 86_400_000;
+const MAX_GROUPS = 20;
+
+const stop = (status: 400 | 401 | 403 | 404 | 409 | 410, message: string): never => { throw new HTTPException(status, { message }); };
+const parse = <T,>(schema: z.ZodType<T>, body: unknown): T => {
+  const r = schema.safeParse(body);
+  return r.success ? r.data : stop(400, r.error.issues[0]?.message ?? 'Datos no válidos');
+};
+const nameSchema = z.object({ name: z.string().trim().min(1, 'Escribe un nombre').max(60, 'Nombre demasiado largo') });
+
+interface VisitRow { id: string; group_id: string; restaurant: string; category: string; city: string; country: string; visited_at: number; score: number | null; data: string; version: number; created_by: string | null; deleted_at: number | null }
+
+const app = new Hono<App>();
+
+app.onError((err, c) => {
+  if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  console.error(err);
+  return c.json({ error: 'Error inesperado' }, 500);
+});
+
+app.use('/api/*', bodyLimit({ maxSize: 256 * 1024 }));
+app.use('/api/*', async (c, next) => {
+  // Con SameSite=Lax, exigir el mismo origen cierra el CSRF restante.
+  if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== new URL(c.req.url).origin) stop(403, 'Origen no permitido');
+  c.set('user', await currentUser(c));
+  await next();
+  c.header('Cache-Control', 'no-store');
+});
+
+app.get('/auth/google', startGoogle);
+app.get('/auth/callback', finishGoogle);
+app.get('/auth/dev', devLogin);
+app.post('/api/logout', async (c) => { await signOut(c); return c.body(null, 204); });
+
+const need = (user: User | null): User => user ?? stop(401, 'Inicia sesión para continuar');
+
+/** Resuelve qué puede hacer el usuario en un grupo. Un grupo ajeno responde igual que uno inexistente. */
+async function access(db: D1Database, user: User | null, groupId: string) {
+  const g = await db.prepare(`
+    SELECT g.id, g.name, g.is_public,
+      (SELECT role FROM memberships WHERE group_id = g.id AND user_id = ?1) AS role,
+      EXISTS (SELECT 1 FROM memberships m JOIN groups b ON b.id = m.group_id WHERE b.is_public = 1 AND m.user_id = ?1) AS founder
+    FROM groups g WHERE g.id = ?2 AND g.deleted_at IS NULL`)
+    .bind(user?.id ?? '', groupId).first<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number }>();
+  const role: Role | null = g?.role ?? (g?.founder ? 'founder' : g?.is_public ? 'guest' : null);
+  if (!g || !role) return stop(404, 'No existe ese grupo');
+  const group: GroupSummary = { id: g.id, name: g.name, isPublic: !!g.is_public, role };
+  return { group, member: role === 'owner' || role === 'member', owner: role === 'owner' };
+}
+async function requireMember(db: D1Database, user: User | null, groupId: string) {
+  const u = need(user);
+  const a = await access(db, u, groupId);
+  if (!a.member) stop(403, 'Solo pueden hacerlo los miembros del grupo');
+  return { ...a, user: u };
+}
+async function requireOwner(db: D1Database, user: User | null, groupId: string) {
+  const a = await requireMember(db, user, groupId);
+  if (!a.owner) stop(403, 'Solo puede hacerlo quien administra el grupo');
+  return a;
+}
+
+const toVisit = (r: VisitRow, user: User | null, a: { member: boolean; owner: boolean }): Visit => ({
+  ...(JSON.parse(r.data) as Pick<VisitInput, 'diners' | 'mainShared' | 'starters' | 'mains' | 'desserts' | 'adjustments' | 'pricePerPerson' | 'note'>),
+  id: r.id, restaurant: r.restaurant, category: r.category, city: r.city, country: r.country, visitedAt: r.visited_at,
+  score: r.score, version: r.version, createdBy: r.created_by, canEdit: a.owner || (a.member && !!user && r.created_by === user.id),
+});
+
+async function listGroups(db: D1Database, user: User | null): Promise<GroupSummary[]> {
+  const { results } = await db.prepare(`
+    SELECT g.id, g.name, g.is_public, m.role, (SELECT 1 FROM memberships x JOIN groups b ON b.id = x.group_id WHERE b.is_public = 1 AND x.user_id = ?1) AS founder
+    FROM groups g LEFT JOIN memberships m ON m.group_id = g.id AND m.user_id = ?1
+    WHERE g.deleted_at IS NULL AND (g.is_public = 1 OR m.role IS NOT NULL OR founder = 1)
+    ORDER BY g.is_public DESC, m.role IS NULL, g.name COLLATE NOCASE`)
+    .bind(user?.id ?? '').all<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number | null }>();
+  return results.map((g) => ({ id: g.id, name: g.name, isPublic: !!g.is_public, role: g.role ?? (g.founder ? 'founder' : 'guest') }));
+}
+
+// ── Cuenta ──────────────────────────────────────────────────────────────────
+app.get('/api/me', async (c) => c.json<Me>({ user: c.var.user, groups: await listGroups(c.env.DB, c.var.user), devLogin: devLoginEnabled(c) }));
+
+app.patch('/api/me', async (c) => {
+  const user = need(c.var.user);
+  const { name } = parse(nameSchema, await c.req.json());
+  await c.env.DB.prepare('UPDATE users SET name = ? WHERE id = ?').bind(name, user.id).run();
+  return c.json({ ...user, name });
+});
+
+app.delete('/api/me', async (c) => {
+  const user = need(c.var.user);
+  const db = c.env.DB;
+  const now = Date.now();
+  await db.batch([
+    // Un grupo no se queda sin administrador: hereda el miembro más antiguo. Si no queda nadie, va a la papelera.
+    db.prepare(`UPDATE memberships SET role = 'owner' WHERE (group_id, user_id) IN (
+      SELECT o.group_id, (SELECT m.user_id FROM memberships m WHERE m.group_id = o.group_id AND m.user_id <> ?1 ORDER BY m.created_at LIMIT 1)
+      FROM memberships o WHERE o.user_id = ?1 AND o.role = 'owner'
+        AND NOT EXISTS (SELECT 1 FROM memberships x WHERE x.group_id = o.group_id AND x.role = 'owner' AND x.user_id <> ?1))`).bind(user.id),
+    db.prepare(`UPDATE groups SET deleted_at = ?2 WHERE is_public = 0 AND id IN (SELECT group_id FROM memberships WHERE user_id = ?1)
+      AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.group_id = groups.id AND m.user_id <> ?1)`).bind(user.id, now),
+    db.prepare('UPDATE people SET user_id = NULL WHERE user_id = ?').bind(user.id),
+    db.prepare('UPDATE visits SET created_by = NULL WHERE created_by = ?').bind(user.id),
+    db.prepare('UPDATE visit_history SET user_id = NULL WHERE user_id = ?').bind(user.id),
+    db.prepare('DELETE FROM memberships WHERE user_id = ?').bind(user.id),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+    db.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
+  ]);
+  await signOut(c);
+  return c.body(null, 204);
+});
+
+// ── Grupos ──────────────────────────────────────────────────────────────────
+app.post('/api/groups', async (c) => {
+  const user = need(c.var.user);
+  const { name } = parse(nameSchema, await c.req.json());
+  const db = c.env.DB;
+  const n = await db.prepare('SELECT count(*) AS n FROM memberships WHERE user_id = ?').bind(user.id).first<number>('n');
+  if ((n ?? 0) >= MAX_GROUPS) stop(400, `Puedes estar en ${MAX_GROUPS} grupos como máximo`);
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await db.batch([
+    db.prepare('INSERT INTO groups (id, name, created_at) VALUES (?, ?, ?)').bind(id, name, now),
+    db.prepare("INSERT INTO memberships (group_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").bind(id, user.id, now),
+    db.prepare('INSERT INTO people (id, group_id, name, user_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), id, user.name, user.id, now),
+  ]);
+  return c.json<GroupSummary>({ id, name, isPublic: false, role: 'owner' }, 201);
+});
+
+app.get('/api/groups/:gid', async (c) => {
+  const db = c.env.DB;
+  const user = c.var.user;
+  const a = await access(db, user, c.req.param('gid'));
+  const [people, visits] = await db.batch([
+    db.prepare('SELECT id, name, user_id, deleted_at FROM people WHERE group_id = ? ORDER BY name COLLATE NOCASE').bind(a.group.id),
+    db.prepare('SELECT * FROM visits WHERE group_id = ? AND deleted_at IS NULL ORDER BY visited_at DESC').bind(a.group.id),
+  ]) as [D1Result<{ id: string; name: string; user_id: string | null; deleted_at: number | null }>, D1Result<VisitRow>];
+  return c.json({
+    group: a.group,
+    people: people.results.map((p): Person => ({ id: p.id, name: p.name, linked: !!p.user_id, isMe: !!user && p.user_id === user.id, active: p.deleted_at === null })),
+    visits: visits.results.map((v) => toVisit(v, user, a)),
+  });
+});
+
+app.patch('/api/groups/:gid', async (c) => {
+  const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
+  const { name } = parse(nameSchema, await c.req.json());
+  await c.env.DB.prepare('UPDATE groups SET name = ? WHERE id = ?').bind(name, group.id).run();
+  return c.body(null, 204);
+});
+
+app.delete('/api/groups/:gid', async (c) => {
+  const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
+  if (group.isPublic) stop(403, 'La biblia no se puede borrar');
+  await c.env.DB.prepare('UPDATE groups SET deleted_at = ? WHERE id = ?').bind(Date.now(), group.id).run();
+  return c.body(null, 204);
+});
+
+app.post('/api/groups/:gid/leave', async (c) => {
+  const { group, owner, user } = await requireMember(c.env.DB, c.var.user, c.req.param('gid'));
+  if (owner) stop(400, 'Administras este grupo: bórralo en lugar de salir');
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM memberships WHERE group_id = ? AND user_id = ?').bind(group.id, user.id),
+    c.env.DB.prepare('UPDATE people SET user_id = NULL WHERE group_id = ? AND user_id = ?').bind(group.id, user.id),
+  ]);
+  return c.body(null, 204);
+});
+
+// ── Comensales ──────────────────────────────────────────────────────────────
+app.post('/api/groups/:gid/people', async (c) => {
+  const { group } = await requireMember(c.env.DB, c.var.user, c.req.param('gid'));
+  const { name, id } = parse(nameSchema.extend({ id: z.uuid() }), await c.req.json());
+  const dup = await c.env.DB.prepare('SELECT id FROM people WHERE group_id = ? AND deleted_at IS NULL AND lower(name) = lower(?)').bind(group.id, name).first<{ id: string }>();
+  if (dup && dup.id !== id) stop(409, 'Ya existe esa persona');
+  await c.env.DB.prepare('INSERT INTO people (id, group_id, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(id, group.id, name, Date.now()).run();
+  return c.json<Person>({ id, name, linked: false, isMe: false, active: true }, 201);
+});
+
+app.patch('/api/groups/:gid/people/:pid', async (c) => {
+  const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
+  const { name } = parse(nameSchema, await c.req.json());
+  const r = await c.env.DB.prepare('UPDATE people SET name = ? WHERE id = ? AND group_id = ?').bind(name, c.req.param('pid'), group.id).run();
+  if (!r.meta.changes) stop(404, 'No existe esa persona');
+  return c.body(null, 204);
+});
+
+// Ocultar a alguien no toca sus notas: deja de salir al elegir mesa y sigue en el historial.
+app.put('/api/groups/:gid/people/:pid/active', async (c) => {
+  const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
+  const { active } = parse(z.object({ active: z.boolean() }), await c.req.json());
+  const r = await c.env.DB.prepare('UPDATE people SET deleted_at = ? WHERE id = ? AND group_id = ?').bind(active ? null : Date.now(), c.req.param('pid'), group.id).run();
+  if (!r.meta.changes) stop(404, 'No existe esa persona');
+  return c.body(null, 204);
+});
+
+// ── Invitaciones ────────────────────────────────────────────────────────────
+app.post('/api/groups/:gid/invites', async (c) => {
+  const db = c.env.DB;
+  const a = await requireMember(db, c.var.user, c.req.param('gid'));
+  const { personId } = parse(z.object({ personId: z.string().optional() }), await c.req.json());
+  if (a.group.isPublic && (!a.owner || !personId)) stop(403, 'En la biblia solo se invita a una persona concreta, y lo hace quien la administra');
+  if (personId) {
+    const p = await db.prepare('SELECT user_id FROM people WHERE id = ? AND group_id = ? AND deleted_at IS NULL').bind(personId, a.group.id).first<{ user_id: string | null }>();
+    if (!p) stop(404, 'No existe esa persona');
+    if (p!.user_id) stop(409, 'Esa persona ya tiene cuenta');
+  }
+  const token = randomToken();
+  await db.prepare('INSERT INTO invites (token_hash, group_id, person_id, expires_at) VALUES (?, ?, ?, ?)').bind(await sha256(token), a.group.id, personId ?? null, Date.now() + INVITE_MS).run();
+  return c.json({ url: new URL(`/unirse/${token}`, c.req.url).href }, 201);
+});
+
+async function findInvite(db: D1Database, token: string) {
+  const i = await db.prepare(`SELECT i.token_hash, i.group_id, i.role, i.person_id, g.name, g.is_public, p.name AS person FROM invites i
+    JOIN groups g ON g.id = i.group_id AND g.deleted_at IS NULL LEFT JOIN people p ON p.id = i.person_id
+    WHERE i.token_hash = ? AND i.expires_at > ? AND i.used_at IS NULL`).bind(await sha256(token), Date.now())
+    .first<{ token_hash: string; group_id: string; role: 'owner' | 'member'; person_id: string | null; name: string; is_public: number; person: string | null }>();
+  return i ?? stop(410, 'La invitación ha caducado o ya se ha usado. Pide otra.');
+}
+
+app.get('/api/invites/:token', async (c) => {
+  const db = c.env.DB;
+  const i = await findInvite(db, c.req.param('token'));
+  const claimable = i.person_id ? [] : (await db.prepare('SELECT id, name FROM people WHERE group_id = ? AND user_id IS NULL AND deleted_at IS NULL ORDER BY name COLLATE NOCASE').bind(i.group_id).all<{ id: string; name: string }>()).results;
+  const member = c.var.user && await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, c.var.user.id).first();
+  return c.json<InviteInfo>({ groupId: i.group_id, groupName: i.name, isPublic: !!i.is_public, person: i.person, claimable, alreadyMember: !!member });
+});
+
+app.post('/api/invites/:token', async (c) => {
+  const user = need(c.var.user);
+  const db = c.env.DB;
+  const i = await findInvite(db, c.req.param('token'));
+  const { personId } = parse(z.object({ personId: z.string().optional() }), await c.req.json());
+  const now = Date.now();
+  if (await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first()) return c.json({ groupId: i.group_id });
+
+  const target = i.person_id ?? personId;
+  if (i.person_id) {
+    // Uso único: solo gana quien consigue marcarla.
+    const r = await db.prepare('UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').bind(now, i.token_hash).run();
+    if (!r.meta.changes) stop(410, 'La invitación ya se ha usado. Pide otra.');
+  }
+  if (target) {
+    const r = await db.prepare('UPDATE people SET user_id = ? WHERE id = ? AND group_id = ? AND user_id IS NULL AND deleted_at IS NULL').bind(user.id, target, i.group_id).run();
+    if (!r.meta.changes) stop(409, 'Esa persona ya está vinculada a otra cuenta');
+  }
+  const join = [db.prepare('INSERT INTO memberships (group_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').bind(i.group_id, user.id, i.role, now)];
+  if (!target) join.push(db.prepare('INSERT INTO people (id, group_id, name, user_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), i.group_id, user.name, user.id, now));
+  await db.batch(join);
+  return c.json({ groupId: i.group_id });
+});
+
+// ── Visitas ─────────────────────────────────────────────────────────────────
+const history = (db: D1Database, id: string, version: number, action: string, userId: string, at: number) =>
+  db.prepare(`INSERT INTO visit_history (visit_id, version, action, user_id, snapshot, at)
+    SELECT id, version, ?3, ?4, json_object('restaurant', restaurant, 'category', category, 'city', city, 'country', country, 'visitedAt', visited_at, 'score', score, 'data', json(data)), ?5
+    FROM visits WHERE id = ?1 AND version = ?2 AND updated_at = ?5`).bind(id, version, action, userId, at);
+
+const rowById = (db: D1Database, gid: string, id: string) => db.prepare('SELECT * FROM visits WHERE id = ? AND group_id = ?').bind(id, gid).first<VisitRow>();
+
+/** Crea o actualiza. Es idempotente: la cola del móvil puede reenviar sin duplicar ni pisar cambios ajenos. */
+app.put('/api/groups/:gid/visits/:vid', async (c) => {
+  const db = c.env.DB;
+  const a = await requireMember(db, c.var.user, c.req.param('gid'));
+  const body = parse(z.object({ visit: visitSchema, baseVersion: z.number().int().min(0) }), await c.req.json());
+  const v = tidy(body.visit);
+  if (v.id !== c.req.param('vid')) stop(400, 'El identificador no coincide');
+
+  const { results } = await db.prepare('SELECT id FROM people WHERE group_id = ?').bind(a.group.id).all<{ id: string }>();
+  const known = new Set(results.map((p) => p.id));
+  if (v.diners.some((d) => !known.has(d))) stop(400, 'Hay comensales que no son del grupo');
+
+  const { diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note } = v;
+  const data = JSON.stringify({ diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note });
+  const fields = [v.restaurant, v.category, v.city, v.country, v.visitedAt, breakdown(v).final, data];
+  const now = Date.now();
+
+  const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(v.id).first<VisitRow>();
+  if (old) {
+    if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
+    if (old.deleted_at) stop(410, 'Esta visita está en la papelera');
+    const same = [old.restaurant, old.category, old.city, old.country, old.visited_at, old.score, old.data].every((x, i) => x === fields[i]);
+    if (same) return c.json(toVisit(old, a.user, a));
+    if (!toVisit(old, a.user, a).canEdit) stop(403, 'Solo puede editarla quien la creó o quien administra el grupo');
+    if (old.version !== body.baseVersion) stop(409, 'Otra persona ha cambiado esta visita');
+    const [r] = await db.batch([
+      db.prepare('UPDATE visits SET restaurant = ?, category = ?, city = ?, country = ?, visited_at = ?, score = ?, data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL')
+        .bind(...fields, now, v.id, old.version),
+      history(db, v.id, old.version + 1, 'update', a.user.id, now),
+    ]);
+    if (!r!.meta.changes) stop(409, 'Otra persona ha cambiado esta visita');
+  } else {
+    await db.batch([
+      db.prepare('INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, score, data, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(v.id, a.group.id, ...fields, a.user.id, now, now),
+      history(db, v.id, 1, 'create', a.user.id, now),
+    ]);
+  }
+  return c.json(toVisit((await rowById(db, a.group.id, v.id))!, a.user, a), old ? 200 : 201);
+});
+
+for (const [action, from, method] of [['delete', 'IS NULL', 'delete'], ['restore', 'IS NOT NULL', 'post']] as const) {
+  app[method](`/api/groups/:gid/visits/:vid${action === 'restore' ? '/restore' : ''}`, async (c) => {
+    const db = c.env.DB;
+    const a = await requireMember(db, c.var.user, c.req.param('gid')!);
+    const row = await rowById(db, a.group.id, c.req.param('vid')!) ?? stop(404, 'No existe esa visita');
+    if (!toVisit(row, a.user, a).canEdit) stop(403, 'Solo puede hacerlo quien la creó o quien administra el grupo');
+    const now = Date.now();
+    await db.batch([
+      db.prepare(`UPDATE visits SET deleted_at = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at ${from}`).bind(action === 'delete' ? now : null, now, row.id, row.version),
+      history(db, row.id, row.version + 1, action, a.user.id, now),
+    ]);
+    return c.body(null, 204);
+  });
+}
+
+app.get('/api/groups/:gid/trash', async (c) => {
+  const a = await requireMember(c.env.DB, c.var.user, c.req.param('gid'));
+  const { results } = await c.env.DB.prepare('SELECT * FROM visits WHERE group_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 100').bind(a.group.id).all<VisitRow>();
+  return c.json(results.map((v) => toVisit(v, a.user, a)).filter((v) => v.canEdit));
+});
+
+app.all('/api/*', (c) => c.json({ error: 'No encontrado' }, 404));
+
+export default app;

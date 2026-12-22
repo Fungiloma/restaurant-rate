@@ -1,0 +1,37 @@
+# Restaurant Rater v4
+
+PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Firebase), que sigue en producción hasta el cambio.
+
+| Carpeta | Contenido |
+|---|---|
+| `shared/` | Cálculo de notas y contrato de datos, comunes a servidor y navegador |
+| `worker/` | API en Cloudflare Workers (Hono) y sesión con Google |
+| `migrations/` | Esquema de D1 |
+| `src/` | Interfaz en React |
+| `scripts/` | Importación desde Firebase, iconos y service worker |
+| `tests/` | Cálculo, API sobre D1 local y recorrido en navegador |
+
+## Desarrollo
+
+`npm ci`, `npm run dev` y http://localhost:8787. En local hay un acceso sin Google; exige `DEV_LOGIN` y un host local.
+
+`npm run check` ejecuta tipos, pruebas y build. `npm run e2e` recorre la app en Chromium (requiere Playwright y un build previo).
+
+## Decisiones
+
+- **Permisos.** El grupo público, «la biblia», lo ve cualquiera. Sus miembros son los fundadores: escriben en él y ven los demás grupos, sin poder cambiarlos. Un grupo ajeno responde igual que uno inexistente.
+- **Visitas en JSON validado** (`visits.data`) con las columnas de búsqueda aparte: se guardan de forma atómica y el historial es una copia completa. A cambio, las estadísticas por plato se calculan en el cliente; con miles de visitas convendría separarlas en tablas.
+- **Cada principal individual lleva `dinerId`.** En la v3 se asignaban por orden alfabético y cambiar la mesa descolocaba las notas.
+- **Sin conexión.** Las visitas se guardan antes en el móvil y se suben por separado. El servidor es idempotente y rechaza los cambios sobre una versión antigua. Borrar sí exige conexión.
+- **Nada se borra de verdad.** Hay papelera y `visit_history` guarda cada versión con su autor.
+
+## Migración desde Firebase
+
+`node scripts/import-legacy.ts copia.json biblia.import.sql --owner=… --founders=… --base-url=…` genera el SQL y se detiene si cambia alguna nota. La salida contiene datos personales e invitaciones: está en `.gitignore` y no se sube.
+
+## Despliegue
+
+1. `wrangler d1 create restaurant-rater --location weur` y copiar el `database_id` a `wrangler.jsonc`.
+2. `wrangler d1 migrations apply DB --remote` e importar el SQL.
+3. Cliente OAuth de Google con la redirección `https://<host>/auth/callback`; `wrangler secret put GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`.
+4. `npm run check && wrangler deploy`.

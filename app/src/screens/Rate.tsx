@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState } from 'react';
+import { breakdown, DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
+import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts';
+import { CATEGORIES, tidy } from '../../shared/visit.ts';
+import { fmt, fmtDelta, places, plural, tone } from '../lib.ts';
+import { go } from '../router.ts';
+import { api, attempt, get, loadGroup, saveVisit, set, toast, useStore, type Draft } from '../store.ts';
+import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
+
+const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
+const uid = () => crypto.randomUUID();
+const newPlate = (name: string, dinerId?: string): Plate => ({ id: uid(), name, scores: {}, skipped: [], ...(dinerId ? { dinerId } : {}) });
+export const newDraft = (gid: string): Draft => ({
+  gid, baseVersion: 0, step: 0,
+  visit: { id: uid(), restaurant: '', category: '', city: '', country: '', visitedAt: Date.now(), diners: [], mainShared: false, starters: [newPlate('Entrante 1')], mains: [], desserts: [newPlate('Postre 1')], adjustments: {}, pricePerPerson: null, note: '' },
+});
+const resize = (ps: Plate[], n: number, label: string) => (ps.length >= n ? ps.slice(0, n) : [...ps, ...Array.from({ length: n - ps.length }, (_, i) => newPlate(`${label} ${ps.length + i + 1}`))]);
+const isoDay = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** Un principal por comensal: conserva el de cada uno aunque cambie la mesa. */
+const individual = (v: VisitInput, name: (id: string) => string) => v.diners.map((d) => v.mains.find((m) => m.dinerId === d) ?? newPlate(`Principal de ${name(d)}`, d));
+
+function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person[]; onChange: (p: Plate) => void }) {
+  return (
+    <fieldset className="plate-edit">
+      <input className="plate-name" value={plate.name} maxLength={120} aria-label="Nombre del plato" onFocus={(e) => e.target.select()} onChange={(e) => onChange({ ...plate, name: e.target.value })} />
+      {people.map((p) => {
+        const skipped = plate.skipped.includes(p.id), n = plate.scores[p.id];
+        return (
+          <div className="taster" key={p.id} data-skipped={skipped}>
+            <div className="taster-head"><span>{p.name}</span>
+              <button type="button" className="chip small" aria-pressed={skipped} onClick={() => onChange({ ...plate, skipped: skipped ? plate.skipped.filter((x) => x !== p.id) : [...plate.skipped, p.id] })}>No probó</button>
+              <output className={n === undefined || skipped ? 'none' : tone(n)}>{skipped ? '–' : fmt(n ?? DEFAULT_SCORE)}</output></div>
+            {!skipped && <Slider label={`${plate.name}, ${p.name}`} min={0} max={10} value={n ?? DEFAULT_SCORE} onChange={(x) => onChange({ ...plate, scores: { ...plate.scores, [p.id]: x } })} />}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+export function Rate({ data }: { data: GroupData }) {
+  const { draft } = useStore();
+  const [leave, setLeave] = useState(false);
+  const [untouched, setUntouched] = useState(0);
+  const [adding, setAdding] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
+  const step = draft?.step ?? 0;
+  useEffect(() => { scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
+  if (!draft) return null;
+
+  const v = draft.visit;
+  const patch = (p: Partial<VisitInput>) => set({ draft: { ...get().draft!, visit: { ...get().draft!.visit, ...p } } });
+  const person = (id: string) => data.people.find((p) => p.id === id);
+  const name = (id: string) => person(id)?.name ?? 'Alguien';
+  const table = v.diners.map(person).filter((p) => !!p).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  const known = places(data.visits);
+
+  const move = (to: number) => {
+    if (to > step) {
+      if (step === 0) {
+        const missing = ([['restaurant', 'el nombre'], ['category', 'la cocina'], ['city', 'la ciudad'], ['country', 'el país']] as const).find(([k]) => !v[k].trim());
+        if (missing) return toast(`Falta ${missing[1]}`);
+      }
+      if (step === 1 && !v.diners.length) return toast('Elige al menos a una persona');
+    }
+    const visit = tidy({ ...v, mains: v.mainShared ? (v.mains.length ? v.mains : [newPlate('Principal 1')]) : individual(v, name) });
+    set({ draft: { ...draft, visit, step: to } });
+  };
+  const fill = (): [VisitInput, number] => {
+    let n = 0;
+    const plate = (p: Plate): Plate => {
+      const scores = { ...p.scores };
+      for (const d of p.dinerId ? [p.dinerId] : v.diners) if (scores[d] === undefined && !p.skipped.includes(d)) { scores[d] = DEFAULT_SCORE; n++; }
+      return { ...p, scores };
+    };
+    return [{ ...tidy(v), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate) }, n];
+  };
+  const save = (force = false) => {
+    const [visit, n] = fill();
+    if (n && !force) return setUntouched(n);
+    saveVisit(draft.gid, visit, draft.baseVersion);
+    go(`/visita/${draft.gid}/${visit.id}`, true);
+  };
+  const addPerson = () => attempt(async () => {
+    const p = await api<Person>('POST', `/groups/${draft.gid}/people`, { id: uid(), name: adding });
+    await loadGroup(draft.gid);
+    patch({ diners: [...get().draft!.visit.diners, p.id] });
+    setAdding('');
+  });
+
+  const course = (key: 'starters' | 'desserts', label: string, yes: string, no: string) => (
+    <>
+      <Segmented label={label} value={v[key].length > 0} options={[[true, yes], [false, no]]} onChange={(on) => patch({ [key]: on ? (v[key].length ? v[key] : [newPlate(`${label} 1`)]) : [] })} />
+      {v[key].length > 0 && <Stepper label="Platos" value={v[key].length} onChange={(n) => patch({ [key]: resize(v[key], n, label) })} />}
+      {v[key].map((p) => <PlateEditor key={p.id} plate={p} people={table} onChange={(np) => patch({ [key]: get().draft!.visit[key].map((x) => (x.id === np.id ? np : x)) })} />)}
+    </>
+  );
+  const setMain = (np: Plate) => patch({ mains: get().draft!.visit.mains.map((x) => (x.id === np.id ? np : x)) });
+  const adjust = (id: string, k: 'service' | 'price', n: number) => patch({ adjustments: { ...v.adjustments, [id]: { service: 0, price: 0, ...v.adjustments[id], [k]: n } } });
+
+  return (
+    <form className="rate" onSubmit={(e) => { e.preventDefault(); step < 5 ? move(step + 1) : save(); }}>
+      <header className="topbar"><button type="button" className="icon-btn" onClick={() => setLeave(true)} aria-label="Salir"><Icon name="close" /></button><span className="where">{data.group.name}</span></header>
+      <ol className="steps" aria-label="Pasos">{STEPS.map((t, i) => <li key={t} data-done={i <= step} aria-current={i === step ? 'step' : undefined}><span className="sr">{t}</span></li>)}</ol>
+      <h1 ref={heading} tabIndex={-1}>{STEPS[step]}</h1>
+
+      {step === 0 && <>
+        <label>Nombre<input value={v.restaurant} maxLength={120} list="known" autoComplete="off" onChange={(e) => {
+          const hit = known.find((p) => p.latest.restaurant === e.target.value)?.latest;
+          patch(hit ? { restaurant: hit.restaurant, category: hit.category, city: hit.city, country: hit.country } : { restaurant: e.target.value });
+        }} /></label>
+        <datalist id="known">{known.map((p) => <option key={p.key} value={p.latest.restaurant}>{p.latest.city}</option>)}</datalist>
+        <label>Cocina<select value={v.category} onChange={(e) => patch({ category: e.target.value })}><option value="">Elige una</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+        <div className="pair">
+          <label>Ciudad<input value={v.city} maxLength={80} list="cities" autoComplete="off" onChange={(e) => { const hit = known.find((p) => p.latest.city === e.target.value)?.latest; patch({ city: e.target.value, ...(hit && !v.country ? { country: hit.country } : {}) }); }} /></label>
+          <label>País<input value={v.country} maxLength={80} list="countries" autoComplete="off" onChange={(e) => patch({ country: e.target.value })} /></label>
+        </div>
+        <datalist id="cities">{[...new Set(known.map((p) => p.latest.city))].map((c) => <option key={c} value={c} />)}</datalist>
+        <datalist id="countries">{[...new Set(known.map((p) => p.latest.country))].map((c) => <option key={c} value={c} />)}</datalist>
+        <label>Fecha<input type="date" value={isoDay(v.visitedAt)} max={isoDay(Date.now())} onChange={(e) => { if (e.target.value && e.target.value !== isoDay(v.visitedAt)) patch({ visitedAt: new Date(`${e.target.value}T14:00`).getTime() }); }} /></label>
+      </>}
+
+      {step === 1 && <>
+        <p className="hint">{v.diners.length ? plural(v.diners.length, 'comensal', 'comensales') : '¿Quién ha comido?'}</p>
+        <div className="chips">{data.people.filter((p) => p.active || v.diners.includes(p.id)).map((p) => {
+          const on = v.diners.includes(p.id);
+          return <button type="button" className="chip" key={p.id} aria-pressed={on} onClick={() => patch({ diners: on ? v.diners.filter((d) => d !== p.id) : [...v.diners, p.id] })}>{on && <Icon name="check" />}{p.name}</button>;
+        })}</div>
+        <div className="inline"><label>¿Falta alguien?<input value={adding} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (adding.trim()) void addPerson(); } }} /></label><button type="button" className="btn" disabled={!adding.trim()} onClick={addPerson}>Añadir</button></div>
+      </>}
+
+      {step === 2 && course('starters', 'Entrante', 'Con entrantes', 'Sin entrantes')}
+      {step === 3 && <>
+        <Segmented label="Tipo de principales" value={v.mainShared} options={[[false, 'Uno cada uno'], [true, 'Para compartir']]} onChange={(shared) => { if (shared !== v.mainShared) patch({ mainShared: shared, mains: shared ? [newPlate('Principal 1')] : individual({ ...v, mains: [] }, name) }); }} />
+        {v.mainShared && <Stepper label="Platos" value={v.mains.length} onChange={(n) => patch({ mains: resize(v.mains, n, 'Principal') })} />}
+        {(v.mainShared ? v.mains : table.map((p) => v.mains.find((m) => m.dinerId === p.id)!)).map((p) => <PlateEditor key={p.id} plate={p} people={p.dinerId ? table.filter((x) => x.id === p.dinerId) : table} onChange={setMain} />)}
+      </>}
+      {step === 4 && course('desserts', 'Postre', 'Con postre', 'Sin postre')}
+      {step === 5 && <>
+        {([['service', 'Servicio', SERVICE_MAX], ['price', 'Precio', PRICE_MAX]] as const).map(([k, title, max]) => (
+          <fieldset className="plate-edit" key={k}><legend>{title}</legend><p className="hint">Suma o resta hasta {fmt(max)} puntos.</p>
+            {table.map((p) => { const n = v.adjustments[p.id]?.[k] ?? 0; return <div className="taster" key={p.id}><div className="taster-head"><span>{p.name}</span><output className={n > 0 ? 'top' : n < 0 ? 'bad' : 'none'}>{fmtDelta(n)}</output></div><Slider label={`${title}, ${p.name}`} min={-max} max={max} value={n} format={fmtDelta} onChange={(x) => adjust(p.id, k, x)} /></div>; })}
+          </fieldset>
+        ))}
+        <label>Precio por persona (€)<input type="number" inputMode="decimal" min={0} max={10000} step="0.01" value={v.pricePerPerson ?? ''} onChange={(e) => patch({ pricePerPerson: e.target.value === '' ? null : e.target.valueAsNumber })} /></label>
+        <label>Comentario<textarea rows={4} maxLength={4000} value={v.note} placeholder="Lo mejor, lo peor, si volveríais…" onChange={(e) => patch({ note: e.target.value })} /></label>
+      </>}
+
+      <footer className="rate-foot">
+        {step > 0 && <button type="button" className="btn" onClick={() => move(step - 1)}>Atrás</button>}
+        <button className="btn primary">{step < 5 ? 'Siguiente' : <>Guardar con un {fmt(breakdown(v).final)}</>}</button>
+      </footer>
+
+      {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}
+      {untouched > 0 && <Sheet title={`${plural(untouched, 'nota')} sin tocar`} onClose={() => setUntouched(0)}><p>Contarán como un 5. Si alguien no comió un plato, marca «No probó».</p><div className="actions"><button type="button" className="btn primary" onClick={() => save(true)}>Guardar así</button><button type="button" className="btn" onClick={() => setUntouched(0)}>Revisar</button></div></Sheet>}
+    </form>
+  );
+}

@@ -1,0 +1,41 @@
+import type { Visit } from '../shared/types.ts';
+
+const two = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const day = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+export const fmt = (n: number | null) => (n === null ? '–' : two.format(n));
+export const fmtDelta = (n: number) => (n > 0.004 ? '+' : '') + two.format(Math.abs(n) < 0.005 ? 0 : n);
+export const fmtDate = (t: number) => day.format(t);
+export const fmtEuro = (n: number) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);
+export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+/** Color según la nota que se ve: un 7,997 se muestra como 8,00. */
+export const tone = (x: number | null, n = x === null ? null : Math.round(x * 100) / 100) => (n === null ? 'none' : n >= 8 ? 'top' : n >= 6 ? 'good' : n >= 4 ? 'meh' : 'bad');
+export const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+export const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+export interface Place { key: string; latest: Visit; visits: Visit[]; score: number | null }
+const byDate = (a: Visit, b: Visit) => b.visitedAt - a.visitedAt;
+export const placeKey = (v: Pick<Visit, 'restaurant' | 'city' | 'country'>) => [v.restaurant, v.city, v.country].map(norm).join('|');
+
+/** Agrupa las visitas al mismo restaurante sin distinguir tildes ni mayúsculas. */
+export function places(visits: Visit[]): Place[] {
+  const m = new Map<string, Visit[]>();
+  for (const v of visits) m.set(placeKey(v), [...(m.get(placeKey(v)) ?? []), v]);
+  return [...m].map(([key, vs]) => {
+    vs.sort(byDate);
+    return { key, latest: vs[0]!, visits: vs, score: mean(vs.map((v) => v.score).filter((s) => s !== null)) };
+  }).sort((a, b) => byDate(a.latest, b.latest));
+}
+export const byScore = <T extends { score: number | null }>(a: T, b: T) => (b.score ?? -99) - (a.score ?? -99);
+
+/** Agrupa por un texto y muestra la grafía más usada. */
+export function groupBy<T>(items: T[], label: (t: T) => string): { label: string; items: T[] }[] {
+  const m = new Map<string, { labels: Map<string, number>; items: T[] }>();
+  for (const it of items) {
+    const l = label(it).trim();
+    const g = m.get(norm(l)) ?? { labels: new Map<string, number>(), items: [] as T[] };
+    g.labels.set(l, (g.labels.get(l) ?? 0) + 1);
+    g.items.push(it);
+    m.set(norm(l), g);
+  }
+  return [...m.values()].map((g) => ({ label: [...g.labels].sort((a, b) => b[1] - a[1])[0]![0], items: g.items }));
+}

@@ -1,0 +1,61 @@
+import { useEffect, useState } from 'react';
+import type { InviteInfo } from '../../shared/types.ts';
+import { plural } from '../lib.ts';
+import { go } from '../router.ts';
+import { api, attempt, clearLocal, refreshMe, selectGroup, sync, toast, useStore } from '../store.ts';
+import { Empty, Sheet } from '../ui.tsx';
+
+export function SignIn({ to = location.pathname }: { to?: string }) {
+  const { me } = useStore();
+  const q = `return=${encodeURIComponent(to)}`;
+  return (
+    <div className="signin">
+      <a className="btn primary wide" href={`/auth/google?${q}`}>Continuar con Google</a>
+      {me?.devLogin && <form action="/auth/dev" className="inline"><input type="hidden" name="return" value={to} /><label>Acceso de desarrollo<input name="name" defaultValue="Prueba" /></label><button className="btn">Entrar</button></form>}
+    </div>
+  );
+}
+
+export function Account() {
+  const { me, pending } = useStore();
+  const [name, setName] = useState(me?.user?.name ?? '');
+  const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
+  if (!me?.user) return <><p className="lede">Para ver la biblia no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Solo guardamos tu nombre y tu correo. Puedes borrar la cuenta cuando quieras.</p></>;
+  const leave = (method: string, path: string) => attempt(async () => { await api(method, path); clearLocal(); go('/', true); await sync(); });
+  return (
+    <>
+      <form className="inline" onSubmit={(e) => { e.preventDefault(); void attempt(async () => { await api('PATCH', '/me', { name }); await refreshMe(); toast('Nombre guardado'); }); }}>
+        <label>Tu nombre<input value={name} maxLength={60} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={!name.trim() || name === me.user.name}>Guardar</button></form>
+      <p className="hint">{me.user.email}</p>
+      <div className="actions"><button className="btn" onClick={() => (pending.length ? setAsk('out') : leave('POST', '/logout'))}>Cerrar sesión</button><button className="btn danger" onClick={() => setAsk('delete')}>Borrar cuenta</button></div>
+      {ask && <Sheet title={ask === 'out' ? '¿Cerrar sesión?' : '¿Borrar tu cuenta?'} onClose={() => setAsk(null)}>
+        {pending.length > 0 && <p><strong>Perderás {plural(pending.length, 'visita')} sin subir.</strong></p>}
+        {ask === 'delete' && <p>Se borran tu correo y tus accesos. Las visitas se quedan en sus grupos con el nombre de comensal que tengas en cada uno.</p>}
+        <div className="actions"><button className="btn danger" onClick={() => leave(ask === 'out' ? 'POST' : 'DELETE', ask === 'out' ? '/logout' : '/me')}>{ask === 'out' ? 'Cerrar sesión' : 'Borrar cuenta'}</button><button className="btn" onClick={() => setAsk(null)}>Cancelar</button></div></Sheet>}
+    </>
+  );
+}
+
+export function Join({ token }: { token: string }) {
+  const { me } = useStore();
+  const [info, setInfo] = useState<InviteInfo | null>(null);
+  const [error, setError] = useState('');
+  const [who, setWho] = useState<string | null>(null);
+  const user = me?.user;
+  useEffect(() => { api<InviteInfo>('GET', `/invites/${token}`).then(setInfo, (e: Error) => setError(e.message)); }, [token, user?.id]);
+  if (error) return <Empty title="No se puede usar esta invitación"><p>{error}</p><button className="btn" onClick={() => go('/', true)}>Ver la biblia</button></Empty>;
+  if (!info) return <p className="hint" role="status">Abriendo la invitación…</p>;
+  const enter = () => { selectGroup(info.groupId); go('/', true); };
+  const accept = () => attempt(async () => { await api('POST', `/invites/${token}`, who ? { personId: who } : {}); await refreshMe(); enter(); });
+  return (
+    <div className="join">
+      <img src="/icons/logo.svg" alt="" width="72" height="72" />
+      <h1>{info.groupName}</h1>
+      {info.alreadyMember ? <><p>Ya estás en este grupo.</p><button className="btn primary wide" onClick={enter}>Entrar</button></>
+        : !user ? <><p>{info.person ? `Hola, ${info.person}. ` : ''}Te han invitado a puntuar restaurantes en este grupo.</p><SignIn /></>
+        : <>{info.claimable.length > 0 && <><p>¿Ya apareces en alguna visita? Elige tu nombre y recuperas tu historial.</p><div className="chips">{info.claimable.map((p) => <button className="chip" key={p.id} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>{p.name}</button>)}</div></>}
+          <button className="btn primary wide" onClick={accept}>{info.person || who ? `Unirme como ${info.person ?? info.claimable.find((p) => p.id === who)!.name}` : `Unirme como ${user.name}`}</button>
+          {!info.isPublic && <p className="hint">Las notas del grupo las ven sus miembros y los fundadores de la biblia.</p>}</>}
+    </div>
+  );
+}
