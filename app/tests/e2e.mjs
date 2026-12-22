@@ -45,7 +45,7 @@ try {
   for (let i = 0; i < 60 && !(await fetch(BASE).catch(() => null)); i++) await new Promise((r) => setTimeout(r, 250));
   const guest = await device('dark'), ana = await device(), bea = await device();
 
-  await step('invitado: ve la biblia y el detalle, sin ejecutar HTML', async () => {
+  await step('invitado: ve el ranking de los fundadores y el detalle, sin ejecutar HTML', async () => {
     await guest.goto(BASE);
     await guest.click('text=Bar "El Ñu"');
     await guest.waitForSelector('text=<b>Volveremos</b>');
@@ -103,10 +103,10 @@ try {
     await ana.waitForSelector('text=Se subirá cuando haya conexión');
     // Principales (9,05 + 6) / 2 = 7,525 al 67 % y postre 5 al 33 %.
     assert.equal(await ana.textContent('.score.xl'), '6,69');
-    assert.equal((await (await fetch(`${BASE}/api/groups/biblia`)).json()).visits.length, 1);
+    assert.equal((await (await fetch(`${BASE}/api/groups/fundadores`)).json()).visits.length, 1);
     await ana.context().setOffline(false);
     await ana.waitForSelector('text=Se subirá cuando haya conexión', { state: 'detached' });
-    const { visits } = await (await fetch(`${BASE}/api/groups/biblia`)).json();
+    const { visits } = await (await fetch(`${BASE}/api/groups/fundadores`)).json();
     assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').score.toFixed(2), '6.69');
   });
 
@@ -125,18 +125,18 @@ try {
     await a11y(ana, 'conflicto');
     await ana.click('text=Guardar la mía');
     await ana.waitForSelector('main .notice', { state: 'detached' });
-    const { visits } = await (await fetch(`${BASE}/api/groups/biblia`)).json();
+    const { visits } = await (await fetch(`${BASE}/api/groups/fundadores`)).json();
     assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').note, 'Versión A');
   });
 
   await step('guardar mientras otra sincronización está en marcha', async () => {
-    await ana.route('**/api/groups/biblia', async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue().catch(() => {}); });
+    await ana.route('**/api/groups/fundadores', async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue().catch(() => {}); });
     await ana.evaluate(() => { dispatchEvent(new Event('online')); });
     await edit(ana, 'Versión C');
     await ana.waitForSelector('main .notice');
     await ana.waitForSelector('main .notice', { state: 'detached' });
-    await ana.unroute('**/api/groups/biblia');
-    const { visits } = await (await fetch(`${BASE}/api/groups/biblia`)).json();
+    await ana.unroute('**/api/groups/fundadores');
+    const { visits } = await (await fetch(`${BASE}/api/groups/fundadores`)).json();
     assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').note, 'Versión C');
   });
 
@@ -159,11 +159,56 @@ try {
     await ana.waitForSelector('text=Editar visita');
   });
 
+  await step('si alguien adelanta al primero, el color de zona y las medallas se mueven con él', async () => {
+    const rows = () => ana.locator('.board li').evaluateAll((ls) => ls.map((l) => [l.querySelector('strong').textContent, l.className, getComputedStyle(l).backgroundColor]));
+    const put = (id, city, country, n) => ana.evaluate(async ([id, city, country, n]) => {
+      const visit = { id, restaurant: `Sitio de ${city}`, category: 'Bar', city, country, visitedAt: 1700000000000, diners: ['p-ana'], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Uno', dinerId: 'p-ana', scores: { 'p-ana': n }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: null, note: '' };
+      return (await fetch(`/api/groups/fundadores/visits/${id}`, { method: 'PUT', body: JSON.stringify({ visit, baseVersion: 0 }) })).status;
+    }, [id, city, country, n]);
+    const refresh = async (first) => { await ana.evaluate(() => dispatchEvent(new Event('online'))); await ana.waitForSelector(`.board .first >> text=${first}`); };
+    await ana.click('nav >> text=Ranking');
+    await ana.waitForSelector('.board');
+    const before = await rows();
+    assert.deepEqual(before[0].slice(0, 2), ['Bar "El Ñu"', 'first']);
+    assert.equal(await put('z1', 'Las Palmas', 'España', 9), 201);
+    await refresh('Sitio de Las Palmas');
+    let now = await rows();
+    assert.equal(now[0][2], 'rgb(27, 58, 155)');
+    assert.deepEqual(now[1].slice(0, 2), ['Bar "El Ñu"', '']);
+    assert.notEqual(now[1][2], before[0][2]);
+    assert.equal(await put('z2', 'Roma', 'Italia', 9.5), 201);
+    await refresh('Sitio de Roma');
+    now = await rows();
+    assert.equal(now[0][2], 'rgb(15, 95, 56)');
+    assert.equal(now.filter((r) => r[1] === 'first').length, 1);
+    await ana.click('.board .first a');
+    assert.equal(await ana.locator('.banner').evaluate((b) => getComputedStyle(b).backgroundColor), 'rgb(15, 95, 56)');
+    for (const id of ['z1', 'z2']) await ana.evaluate((id) => fetch(`/api/groups/fundadores/visits/${id}`, { method: 'DELETE' }), id);
+    await ana.click('nav >> text=Ranking');
+    await refresh('El Ñu');
+    assert.deepEqual(await rows(), before);
+  });
+
+  await step('países, ciudades y vuelta atrás', async () => {
+    await ana.click('text=Países y ciudades');
+    await a11y(ana, 'países');
+    await ana.click('.board >> text=España');
+    await ana.click('.board >> text=Valencia');
+    await ana.waitForSelector('text=2 restaurantes, media');
+    await ana.click('.crumb');
+    await ana.waitForSelector('text=Ciudades de España');
+    await ana.click('nav >> text=Sitios');
+    await ana.click('text=Casa Prueba');
+    await ana.waitForSelector('text=Editar visita');
+  });
+
   await step('grupo privado: enlace, visibilidad y permisos', async () => {
     const luis = await device(), mar = await device();
+    // Conexión lenta: pulsar + antes de que lleguen los datos espera y responde bien.
+    await luis.route('**/api/groups/fundadores', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
     await login(luis, 'Luis');
     await luis.click('[aria-label="Puntuar un restaurante"]');
-    await luis.waitForSelector('text=En la biblia solo puntúan los fundadores');
+    await luis.waitForSelector('text=En El Veredicto solo puntúan los fundadores');
     await luis.click('.switcher');
     await a11y(luis, 'grupos');
     await luis.fill('text=Crear un grupo privado >> input', 'Los martes');

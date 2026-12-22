@@ -1,6 +1,7 @@
 import type { Visit } from '../shared/types.ts';
 
-const two = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** toFixed y no Intl: en los empates redondean distinto y las notas deben verse igual que en la v3. */
+const two = { format: (n: number) => n.toFixed(2).replace('.', ',') };
 const day = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
 export const fmt = (n: number | null) => (n === null ? '–' : two.format(n));
 export const fmtDelta = (n: number) => (n > 0.004 ? '+' : '') + two.format(Math.abs(n) < 0.005 ? 0 : n);
@@ -8,7 +9,7 @@ export const fmtDate = (t: number) => day.format(t);
 export const fmtEuro = (n: number) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 /** Color según la nota que se ve: un 7,997 se muestra como 8,00. */
-export const tone = (x: number | null, n = x === null ? null : Math.round(x * 100) / 100) => (n === null ? 'none' : n >= 8 ? 'top' : n >= 6 ? 'good' : n >= 4 ? 'meh' : 'bad');
+export const tone = (x: number | null, n = x === null ? null : Number(x.toFixed(2))) => (n === null ? 'none' : n >= 8 ? 'top' : n >= 6 ? 'good' : n >= 4 ? 'meh' : 'bad');
 export const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 export const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 

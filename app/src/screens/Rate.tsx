@@ -15,6 +15,8 @@ export const newDraft = (gid: string): Draft => ({
   visit: { id: uid(), restaurant: '', category: '', city: '', country: '', visitedAt: Date.now(), diners: [], mainShared: false, starters: [newPlate('Entrante 1')], mains: [], desserts: [newPlate('Postre 1')], adjustments: {}, pricePerPerson: null, note: '' },
 });
 const resize = (ps: Plate[], n: number, label: string) => (ps.length >= n ? ps.slice(0, n) : [...ps, ...Array.from({ length: n - ps.length }, (_, i) => newPlate(`${label} ${ps.length + i + 1}`))]);
+/** Qué pesa cada parte según lo que haya habido. */
+const weights = (s: boolean, d: boolean) => (s && d ? '25 % entrantes, 50 % principales y 25 % postres' : s ? '33 % entrantes y 67 % principales' : d ? '67 % principales y 33 % postres' : 'solo cuentan los principales');
 const isoDay = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /** Un principal por comensal: conserva el de cada uno aunque cambie la mesa. */
@@ -92,6 +94,7 @@ export function Rate({ data }: { data: GroupData }) {
   const course = (key: 'starters' | 'desserts', label: string, yes: string, no: string) => (
     <>
       <Segmented label={label} value={v[key].length > 0} options={[[true, yes], [false, no]]} onChange={(on) => patch({ [key]: on ? (v[key].length ? v[key] : [newPlate(`${label} 1`)]) : [] })} />
+      <p className="hint">Peso en la nota: {weights(v.starters.length > 0, v.desserts.length > 0)}.</p>
       {v[key].length > 0 && <Stepper label="Platos" value={v[key].length} onChange={(n) => patch({ [key]: resize(v[key], n, label) })} />}
       {v[key].map((p) => <PlateEditor key={p.id} plate={p} people={table} onChange={(np) => patch({ [key]: get().draft!.visit[key].map((x) => (x.id === np.id ? np : x)) })} />)}
     </>
@@ -132,7 +135,7 @@ export function Rate({ data }: { data: GroupData }) {
 
       {step === 2 && course('starters', 'Entrante', 'Con entrantes', 'Sin entrantes')}
       {step === 3 && <>
-        <Segmented label="Tipo de principales" value={v.mainShared} options={[[false, 'Uno cada uno'], [true, 'Para compartir']]} onChange={(shared) => { if (shared !== v.mainShared) patch({ mainShared: shared, mains: shared ? [newPlate('Principal 1')] : individual({ ...v, mains: [] }, name) }); }} />
+        <Segmented label="Tipo de principales" value={v.mainShared} options={[[false, 'Uno cada uno'], [true, 'Para compartir']]} onChange={(shared) => { if (shared !== v.mainShared) patch({ mainShared: shared, mains: shared ? [newPlate('Principal 1'), newPlate('Principal 2')] : individual({ ...v, mains: [] }, name) }); }} />
         {v.mainShared && <Stepper label="Platos" value={v.mains.length} onChange={(n) => patch({ mains: resize(v.mains, n, 'Principal') })} />}
         {(v.mainShared ? v.mains : table.map((p) => v.mains.find((m) => m.dinerId === p.id)!)).map((p) => <PlateEditor key={p.id} plate={p} people={p.dinerId ? table.filter((x) => x.id === p.dinerId) : table} onChange={setMain} />)}
       </>}

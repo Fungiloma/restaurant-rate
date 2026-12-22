@@ -48,7 +48,12 @@ const COUNTRIES: Row[] = [
   ['México', '#0d5c34', '#ffe7dc', 'mexico'],
   ['Argentina', '#1f628f', '#fff3c4', 'argentina'],
 ];
-const OTHER: Zone = { name: '', base: '#5a421d', accent: '#ffdf9b' };
+// Un país que no esté en la lista recibe siempre el mismo color de esta paleta.
+const SPARE: [string, string][] = [['#5a421d', '#ffdf9b'], ['#1f5b5b', '#d5f5ea'], ['#6a2747', '#ffdce8'], ['#3b4a1c', '#f0f3b8'], ['#4a2f73', '#eadcff'], ['#7a3a16', '#ffe0b8']];
+const spare = (country: string): Zone => {
+  const [base, accent] = SPARE[[...norm(country)].reduce((h, c) => (h * 31 + c.codePointAt(0)!) % 9973, 0) % SPARE.length]!;
+  return { name: country.trim(), base, accent };
+};
 
 const find = (rows: Row[], text: string) => {
   const hit = rows.find((r) => new RegExp(`\\b(${r[3]})\\b`.replace('\\b(^', '(^')).test(text));
@@ -60,10 +65,10 @@ export function zoneOf(country: string, city = ''): Zone {
   let z = cache.get(key);
   if (!z) {
     const nation = find(COUNTRIES, norm(country));
-    z = (nation?.name === 'España' && city ? find(SPAIN, norm(city)) : undefined) ?? nation ?? OTHER;
+    z = (nation?.name === 'España' && city ? find(SPAIN, norm(city)) : undefined) ?? nation ?? spare(country);
     cache.set(key, z);
   }
   return z;
 }
-export const allZones = () => [...SPAIN, ...COUNTRIES].map(row).concat(OTHER);
+export const allZones = () => [...SPAIN, ...COUNTRIES].map(row).concat(SPARE.map(([base, accent]) => ({ name: '', base, accent })));
 export const zoneStyle = (z: Zone) => ({ '--zone': z.base, '--zone-ink': z.accent }) as React.CSSProperties;

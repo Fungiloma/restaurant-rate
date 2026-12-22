@@ -1,5 +1,5 @@
-import { visitSchema, type Plate, type VisitInput } from '../shared/types.ts';
-import { tidy } from '../shared/visit.ts';
+import { visitSchema, type Plate, type VisitInput } from './types.ts';
+import { tidy } from './visit.ts';
 
 interface LegacyPlate { id: string; name?: string; scores?: Record<string, number>; skipped?: Record<string, boolean> }
 export interface LegacyVisit {

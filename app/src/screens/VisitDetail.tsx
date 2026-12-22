@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { breakdown, plateScore } from '../../shared/scoring.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
-import { byScore, fmt, fmtDate, fmtDelta, fmtEuro, placeKey, tone } from '../lib.ts';
+import { byScore, fmt, fmtDate, fmtDelta, fmtEuro, mean, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
 import { api, attempt, discardPending, forcePending, loadGroup, set, toast, useStore } from '../store.ts';
 import { Empty, Icon, Score, shareLink, Sheet } from '../ui.tsx';
@@ -70,11 +70,13 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
             : s.me?.user ? 'Guardada en este móvil. Se subirá cuando haya conexión.' : 'Guardada en este móvil. Inicia sesión en Cuenta para subirla.'}
         </div>
       )}
+      {others.length > 0 && <button className="repeat" onClick={() => document.getElementById('otras')?.scrollIntoView({ behavior: 'smooth' })}><span>{others.length + 1} visitas a este sitio<small>Nota media</small></span><Score value={mean([v, ...others].map((x) => x.score).filter((x) => x !== null))} /></button>}
+      <dl className="parts">{([['Entrantes', b.starters], ['Principales', b.mains], ['Postres', b.desserts]] as const).map(([t, n]) => <div key={t}><dt>{t}</dt><dd><Score value={n} size="s" /></dd></div>)}</dl>
       {v.note && <blockquote>{v.note}</blockquote>}
       <Course title="Entrantes" plates={v.starters} score={b.starters} />
       <Course title="Principales" plates={v.mains} score={b.mains} />
       <Course title="Postres" plates={v.desserts} score={b.desserts} />
-      {others.length > 0 && <section className="course"><header><h2>Otras visitas</h2></header><ul className="rows">{others.map((o) => <li key={o.id}><a className="row" {...link(`/visita/${data.group.id}/${o.id}`)}><span className="row-main"><strong>{fmtDate(o.visitedAt)}</strong><small>{o.diners.map(name).join(', ')}</small></span><Score value={o.score} /></a></li>)}</ul></section>}
+      {others.length > 0 && <section className="course" id="otras"><header><h2>Otras visitas</h2></header><ul className="rows">{others.map((o) => <li key={o.id}><a className="row" {...link(`/visita/${data.group.id}/${o.id}`)}><span className="row-main"><strong>{fmtDate(o.visitedAt)}</strong><small>{o.diners.map(name).join(', ')}</small></span><Score value={o.score} /></a></li>)}</ul></section>}
       {v.canEdit && <div className="actions end">
         <button className="btn" onClick={() => { const { score: _s, version, createdBy: _c, canEdit: _e, ...visit } = v; set({ draft: { gid: data.group.id, visit, baseVersion: pending?.baseVersion ?? version, step: 0 } }); go('/puntuar'); }}>Editar visita</button>
         {!pending && <button className="btn danger" onClick={() => setConfirm(true)}>Borrar</button>}

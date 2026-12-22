@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { GroupData, Person, Visit } from '../../shared/types.ts';
-import { fmtDate } from '../lib.ts';
+import { fmtDate, plural } from '../lib.ts';
 import { api, attempt, loadGroup, refreshMe, selectGroup, sync, toast } from '../store.ts';
 import { Score, Sheet, shareLink } from '../ui.tsx';
 
@@ -26,15 +26,23 @@ export function Group({ data }: { data: GroupData }) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
+  const upload = (file?: File) => file && attempt(async () => {
+    let copy: { people?: unknown; visits?: unknown };
+    try { copy = JSON.parse(await file.text()); } catch { throw new Error('El archivo no es una copia válida'); }
+    const r = await api<{ visits: number; people: number }>('POST', `${base}/import`, { people: copy.people, visits: copy.visits });
+    await reload();
+    toast(r.visits || r.people ? `Añadido: ${plural(r.visits, 'visita')} y ${plural(r.people, 'comensal', 'comensales')}` : 'Ya lo tenías todo');
+  });
+  const used = (id: string) => data.visits.some((v) => v.diners.includes(id));
   const exit = () => attempt(async () => {
     await api(owner ? 'DELETE' : 'POST', owner ? base : `${base}/leave`);
     await refreshMe();
-    selectGroup('biblia');
+    selectGroup('fundadores');
   });
 
   return (
     <>
-      <p className="lede">{group.isPublic ? 'La referencia: cualquiera puede verla y solo escriben los fundadores.' : group.role === 'founder' ? 'Lo ves como fundador. Solo sus miembros pueden cambiarlo.' : 'Solo lo ven sus miembros y los fundadores de la biblia.'}</p>
+      <p className="lede">{group.isPublic ? 'El ranking que manda. Lo ve cualquiera y solo puntúan los fundadores.' : group.role === 'founder' ? 'Lo ves como fundador. Solo sus miembros pueden cambiarlo.' : 'Solo lo ven sus miembros y los fundadores.'}</p>
       {member && !group.isPublic && <button className="btn primary wide" onClick={() => invite()}>Invitar con un enlace</button>}
 
       <section className="block"><h2>Comensales</h2>
@@ -49,6 +57,7 @@ export function Group({ data }: { data: GroupData }) {
       <section className="block"><h2>Datos</h2><div className="actions">
         <button className="btn" onClick={() => sync().then(() => toast('Actualizado'))}>Actualizar</button>
         <button className="btn" onClick={download}>Descargar copia</button>
+        {member && <label className="btn file">Importar copia<input type="file" accept=".json,application/json" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} /></label>}
         {member && <button className="btn" onClick={() => attempt(async () => setTrash(await api('GET', `${base}/trash`)))}>Papelera</button>}
         {member && !group.isPublic && <button className="btn danger" onClick={() => setLeaving(true)}>{owner ? 'Borrar grupo' : 'Salir del grupo'}</button>}
       </div></section>
@@ -59,6 +68,7 @@ export function Group({ data }: { data: GroupData }) {
         <div className="actions">
           {!editing.linked && editing.active && <button className="btn primary" onClick={() => { void invite(editing.id); setEditing(null); }}>Invitar a crear su cuenta</button>}
           <button className="btn" onClick={() => attempt(async () => { await api('PUT', `${base}/people/${editing.id}/active`, { active: !editing.active }); await reload(); setEditing(null); })}>{editing.active ? 'Ocultar al elegir mesa' : 'Volver a mostrar'}</button>
+          {!editing.linked && !used(editing.id) && <button className="btn danger" onClick={() => attempt(async () => { await api('DELETE', `${base}/people/${editing.id}`); await reload(); setEditing(null); })}>Eliminar</button>}
         </div><p className="hint">Sus notas se conservan siempre.</p></Sheet>}
       {trash && <Sheet title="Papelera" onClose={() => setTrash(null)}>{trash.length ? <ul className="plain">{trash.map((v) => <li key={v.id}><span>{v.restaurant}<small>{fmtDate(v.visitedAt)}</small></span><Score value={v.score} size="s" /><button className="text-btn" onClick={() => attempt(async () => { await api('POST', `${base}/visits/${v.id}/restore`); setTrash(trash.filter((x) => x.id !== v.id)); await reload(); toast('Visita restaurada'); })}>Restaurar</button></li>)}</ul> : <p>No hay nada que puedas restaurar.</p>}</Sheet>}
       {leaving && <Sheet title={owner ? `¿Borrar ${group.name}?` : `¿Salir de ${group.name}?`} onClose={() => setLeaving(false)}><p>{owner ? 'Dejará de estar disponible para todos sus miembros.' : 'Tus notas se quedan en el grupo. Para volver necesitarás otra invitación.'}</p><div className="actions"><button className="btn danger" onClick={exit}>{owner ? 'Borrar grupo' : 'Salir'}</button><button className="btn" onClick={() => setLeaving(false)}>Cancelar</button></div></Sheet>}

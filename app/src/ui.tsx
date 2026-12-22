@@ -51,7 +51,7 @@ export function Slider({ label, value, min, max, onChange, format = fmt }: { lab
   return (
     <div className="slider">
       <button type="button" className="round" onClick={() => put(value - STEP)} aria-label={`Bajar ${label}`}><Icon name="minus" /></button>
-      <input type="range" min={min} max={max} step={STEP} value={value} aria-label={label} aria-valuetext={format(value)} onChange={(e) => put(e.target.valueAsNumber)} />
+      <input type="range" style={{ '--p': `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties} min={min} max={max} step={STEP} value={value} aria-label={label} aria-valuetext={format(value)} onChange={(e) => put(e.target.valueAsNumber)} />
       <button type="button" className="round" onClick={() => put(value + STEP)} aria-label={`Subir ${label}`}><Icon name="plus" /></button>
     </div>
   );

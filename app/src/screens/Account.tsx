@@ -20,7 +20,7 @@ export function Account() {
   const { me, pending } = useStore();
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
-  if (!me?.user) return <><p className="lede">Para ver la biblia no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Solo guardamos tu nombre y tu correo. Puedes borrar la cuenta cuando quieras.</p></>;
+  if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Solo guardamos tu nombre y tu correo. Puedes borrar la cuenta cuando quieras.</p></>;
   const leave = (method: string, path: string) => attempt(async () => { await api(method, path); clearLocal(); go('/', true); await sync(); });
   return (
     <>
@@ -55,7 +55,7 @@ export function Join({ token }: { token: string }) {
         : !user ? <><p>{info.person ? `Hola, ${info.person}. ` : ''}Te han invitado a puntuar restaurantes en este grupo.</p><SignIn /></>
         : <>{info.claimable.length > 0 && <><p>¿Ya apareces en alguna visita? Elige tu nombre y recuperas tu historial.</p><div className="chips">{info.claimable.map((p) => <button className="chip" key={p.id} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>{p.name}</button>)}</div></>}
           <button className="btn primary wide" onClick={accept}>{info.person || who ? `Unirme como ${info.person ?? info.claimable.find((p) => p.id === who)!.name}` : `Unirme como ${user.name}`}</button>
-          {!info.isPublic && <p className="hint">Las notas del grupo las ven sus miembros y los fundadores de la biblia.</p>}</>}
+          {!info.isPublic && <p className="hint">Las notas del grupo las ven sus miembros y los fundadores.</p>}</>}
     </div>
   );
 }

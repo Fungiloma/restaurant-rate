@@ -10,7 +10,7 @@ import { Places } from './screens/Places.tsx';
 import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
-import { api, attempt, groupView, loadGroup, refreshMe, selectGroup, set, startSync, toast, useStore } from './store.ts';
+import { api, attempt, get, groupView, loadGroup, refreshMe, selectGroup, set, startSync, sync, toast, useStore } from './store.ts';
 import { Empty, Icon, Sheet } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -24,7 +24,7 @@ function Groups({ onClose }: { onClose: () => void }) {
       <ul className="plain">{me?.groups.map((g) => <li key={g.id}><button className="pick" aria-current={g.id === gid} onClick={() => pick(g.id)}><span>{g.name}<small>{ROLE[g.role]}</small></span>{g.id === gid && <Icon name="check" />}</button></li>)}</ul>
       {me?.user ? <form className="inline" onSubmit={(e) => { e.preventDefault(); void attempt(async () => { const g = await api<GroupSummary>('POST', '/groups', { name }); await refreshMe(); pick(g.id); }); }}>
         <label>Crear un grupo privado<input value={name} maxLength={60} placeholder="Nombre del grupo" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={!name.trim()}>Crear</button>
-        <p className="hint">Lo verán sus miembros y los fundadores de la biblia.</p></form>
+        <p className="hint">Lo verán sus miembros y los fundadores.</p></form>
         : <><p>Entra para crear tu propio grupo.</p><SignIn /></>}
     </Sheet>
   );
@@ -50,10 +50,16 @@ function App() {
   useEffect(() => { if (section === 'puntuar' && !s.draft) go('/', true); }, [section, s.draft]);
   useEffect(() => { if (new URLSearchParams(location.search).get('error')) { toast('No se ha podido iniciar sesión. Inténtalo otra vez.'); history.replaceState(null, '', path); } }, []);
 
-  const canWrite = data && ['owner', 'member'].includes(data.group.role);
-  const start = () => {
-    if (!s.me?.user && !s.draft) return setSignIn(true);
-    if (!s.draft) { if (!canWrite) return toast(s.gid === 'biblia' ? 'En la biblia solo puntúan los fundadores. Crea tu grupo arriba.' : 'Solo puntúan los miembros del grupo'); set({ draft: newDraft(s.gid) }); }
+  const start = async () => {
+    // Con mala cobertura se puede pulsar antes de saber quién eres o qué grupo es: primero se carga.
+    if (!get().draft && (!get().me || !get().data[get().gid])) await sync();
+    const now = get(), group = now.data[now.gid]?.group;
+    if (!now.draft) {
+      if (now.me && !now.me.user) return setSignIn(true);
+      if (!group) return toast('Sin conexión. Inténtalo cuando vuelvas a tener red.');
+      if (!['owner', 'member'].includes(group.role)) return toast(group.isPublic ? `En ${group.name} solo puntúan los fundadores. Crea tu grupo arriba.` : 'Solo puntúan los miembros del grupo');
+      set({ draft: newDraft(now.gid) });
+    }
     go('/puntuar');
   };
   const waiting = failed ? <Empty title="No se puede abrir"><p>{failed}</p><a className="btn" {...link('/')}>Ver restaurantes</a></Empty>

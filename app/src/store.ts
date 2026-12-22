@@ -24,7 +24,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 
 const KEY = 'restaurant-rater';
 const PERSISTED = ['me', 'gid', 'data', 'pending', 'draft'] as const;
-const empty: State = { me: null, gid: 'biblia', data: {}, pending: [], draft: null, online: true, syncing: false, toast: null };
+const empty: State = { me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, toast: null };
 const load = (): State => {
   try { return { ...empty, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return empty; }
 };
@@ -71,7 +71,7 @@ export async function refreshMe() {
   const me = await api<Me>('GET', '/me');
   const known = new Set(me.groups.map((g) => g.id));
   const data = Object.fromEntries(Object.entries(state.data).filter(([id]) => known.has(id)));
-  set({ me, data, gid: known.has(state.gid) ? state.gid : me.groups[0]?.id ?? 'biblia' });
+  set({ me, data, gid: known.has(state.gid) ? state.gid : me.groups[0]?.id ?? 'fundadores' });
 }
 export async function loadGroup(gid: string) {
   const d = await api<GroupData>('GET', `/groups/${encodeURIComponent(gid)}`);

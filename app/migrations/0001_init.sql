@@ -13,7 +13,7 @@ CREATE TABLE sessions (
 );
 CREATE INDEX sessions_user ON sessions(user_id);
 
--- El grupo público es "la biblia"; sus miembros son los fundadores.
+-- El grupo público es el ranking de referencia; sus miembros son los fundadores.
 CREATE TABLE groups (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

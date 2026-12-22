@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { convert, type LegacyVisit } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 import { visitSchema, type GroupSummary, type InviteInfo, type Me, type Person, type Role, type Visit, type VisitInput } from '../shared/types.ts';
 import { tidy } from '../shared/visit.ts';
@@ -32,7 +33,7 @@ app.onError((err, c) => {
   return c.json({ error: 'Error inesperado' }, 500);
 });
 
-app.use('/api/*', bodyLimit({ maxSize: 256 * 1024 }));
+app.use('/api/*', (c, next) => bodyLimit({ maxSize: c.req.path.endsWith('/import') ? 8 * 1024 * 1024 : 256 * 1024 })(c, next));
 app.use('/api/*', async (c, next) => {
   // Con SameSite=Lax, exigir el mismo origen cierra el CSRF restante.
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== new URL(c.req.url).origin) stop(403, 'Origen no permitido');
@@ -163,7 +164,7 @@ app.patch('/api/groups/:gid', async (c) => {
 
 app.delete('/api/groups/:gid', async (c) => {
   const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
-  if (group.isPublic) stop(403, 'La biblia no se puede borrar');
+  if (group.isPublic) stop(403, 'Este grupo no se puede borrar');
   await c.env.DB.prepare('UPDATE groups SET deleted_at = ? WHERE id = ?').bind(Date.now(), group.id).run();
   return c.body(null, 204);
 });
@@ -205,12 +206,73 @@ app.put('/api/groups/:gid/people/:pid/active', async (c) => {
   return c.body(null, 204);
 });
 
+// Solo se borra a quien no sale en ninguna visita, ni siquiera en la papelera; al resto se le oculta.
+app.delete('/api/groups/:gid/people/:pid', async (c) => {
+  const db = c.env.DB, pid = c.req.param('pid');
+  const { group } = await requireOwner(db, c.var.user, c.req.param('gid'));
+  const used = await db.prepare("SELECT 1 FROM visits, json_each(visits.data, '$.diners') d WHERE group_id = ? AND d.value = ? LIMIT 1").bind(group.id, pid).first();
+  if (used) stop(409, 'Tiene visitas y no se puede borrar. Puedes ocultar a esta persona');
+  const [, r] = await db.batch([
+    db.prepare('DELETE FROM invites WHERE group_id = ? AND person_id = ?').bind(group.id, pid),
+    db.prepare('DELETE FROM people WHERE id = ? AND group_id = ? AND user_id IS NULL').bind(pid, group.id),
+  ]);
+  if (!r!.meta.changes) stop(409, 'Tiene cuenta en el grupo y no se puede borrar');
+  return c.body(null, 204);
+});
+
+/** Copia de esta app o de la antigua. Añade lo que falta y nunca cambia lo que ya existe, igual que hacía la v3. */
+app.post('/api/groups/:gid/import', async (c) => {
+  const db = c.env.DB;
+  const a = await requireMember(db, c.var.user, c.req.param('gid'));
+  const file = parse(z.object({
+    people: z.array(z.object({ id: z.string().min(1).max(64), name: z.string().trim().min(1).max(60) })).max(500),
+    visits: z.array(z.looseObject({ id: z.string().min(1).max(64) })).max(2000),
+  }), await c.req.json().catch(() => stop(400, 'El archivo no es una copia válida')));
+  let visits: VisitInput[];
+  try {
+    visits = file.visits.some((v) => 'restaurantName' in v)
+      ? convert({ visits: Object.fromEntries(file.visits.map((v) => [v.id, v as unknown as LegacyVisit])), people: Object.fromEntries(file.people.map((p) => [p.id, p])) }).map((x) => x.visit)
+      : file.visits.map((v) => tidy(visitSchema.parse(v)));
+  } catch { return stop(400, 'El archivo no es una copia válida'); }
+
+  const { results: people } = await db.prepare('SELECT id, group_id, name FROM people').all<{ id: string; group_id: string; name: string }>();
+  const { results: rows } = await db.prepare('SELECT id, group_id FROM visits').all<{ id: string; group_id: string }>();
+  // Si el identificador ya es de otro grupo, se deriva uno propio y estable: repetir la importación no duplica.
+  const own = async (table: { id: string; group_id: string }[], id: string) => (table.some((r) => r.id === id && r.group_id !== a.group.id) ? (await sha256(`${a.group.id}:${id}`)).slice(0, 32) : id);
+  const here = people.filter((p) => p.group_id === a.group.id);
+  const ids = new Map<string, string>();
+  const now = Date.now(), sql: D1PreparedStatement[] = [];
+  let newPeople = 0, newVisits = 0;
+  for (const p of file.people) {
+    const id = await own(people, p.id);
+    const match = here.find((h) => h.id === id) ?? here.find((h) => h.name.toLowerCase() === p.name.toLowerCase());
+    ids.set(p.id, match?.id ?? id);
+    if (match) continue;
+    here.push({ id, group_id: a.group.id, name: p.name });
+    sql.push(db.prepare('INSERT INTO people (id, group_id, name, created_at) VALUES (?, ?, ?, ?)').bind(id, a.group.id, p.name, now));
+    newPeople++;
+  }
+  const to = (id: string) => ids.get(id) ?? stop(400, 'Falta algún comensal en la copia');
+  const keys = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, x]) => [to(k), x]));
+  const plate = (p: VisitInput['mains'][number]) => ({ ...p, scores: keys(p.scores), skipped: p.skipped.map(to), ...(p.dinerId ? { dinerId: to(p.dinerId) } : {}) });
+  for (const v of visits) {
+    const id = await own(rows, v.id);
+    if (rows.some((r) => r.id === id)) continue;
+    rows.push({ id, group_id: a.group.id });
+    const m: VisitInput = { ...v, id, diners: v.diners.map(to), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) };
+    sql.push(insertVisit(db, a.group.id, m, a.user.id, now), history(db, id, 1, 'import', a.user.id, now));
+    newVisits++;
+  }
+  if (sql.length) await db.batch(sql);
+  return c.json({ people: newPeople, visits: newVisits });
+});
+
 // ── Invitaciones ────────────────────────────────────────────────────────────
 app.post('/api/groups/:gid/invites', async (c) => {
   const db = c.env.DB;
   const a = await requireMember(db, c.var.user, c.req.param('gid'));
   const { personId } = parse(z.object({ personId: z.string().optional() }), await c.req.json());
-  if (a.group.isPublic && (!a.owner || !personId)) stop(403, 'En la biblia solo se invita a una persona concreta, y lo hace quien la administra');
+  if (a.group.isPublic && (!a.owner || !personId)) stop(403, 'En este grupo solo se invita a una persona concreta, y lo hace quien la administra');
   if (personId) {
     const p = await db.prepare('SELECT user_id FROM people WHERE id = ? AND group_id = ? AND deleted_at IS NULL').bind(personId, a.group.id).first<{ user_id: string | null }>();
     if (!p) stop(404, 'No existe esa persona');
@@ -262,6 +324,14 @@ app.post('/api/invites/:token', async (c) => {
 });
 
 // ── Visitas ─────────────────────────────────────────────────────────────────
+const visitFields = (v: VisitInput) => {
+  const { diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note } = v;
+  return [v.restaurant, v.category, v.city, v.country, v.visitedAt, breakdown(v).final, JSON.stringify({ diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note })];
+};
+const insertVisit = (db: D1Database, gid: string, v: VisitInput, userId: string, now: number) =>
+  db.prepare('INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, score, data, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(v.id, gid, ...visitFields(v), userId, now, now);
+
 const history = (db: D1Database, id: string, version: number, action: string, userId: string, at: number) =>
   db.prepare(`INSERT INTO visit_history (visit_id, version, action, user_id, snapshot, at)
     SELECT id, version, ?3, ?4, json_object('restaurant', restaurant, 'category', category, 'city', city, 'country', country, 'visitedAt', visited_at, 'score', score, 'data', json(data)), ?5
@@ -281,9 +351,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const known = new Set(results.map((p) => p.id));
   if (v.diners.some((d) => !known.has(d))) stop(400, 'Hay comensales que no son del grupo');
 
-  const { diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note } = v;
-  const data = JSON.stringify({ diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note });
-  const fields = [v.restaurant, v.category, v.city, v.country, v.visitedAt, breakdown(v).final, data];
+  const fields = visitFields(v);
   const now = Date.now();
 
   const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(v.id).first<VisitRow>();
@@ -302,8 +370,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
     if (!r!.meta.changes) stop(409, 'Otra persona ha cambiado esta visita');
   } else {
     await db.batch([
-      db.prepare('INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, score, data, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(v.id, a.group.id, ...fields, a.user.id, now, now),
+      insertVisit(db, a.group.id, v, a.user.id, now),
       history(db, v.id, 1, 'create', a.user.id, now),
     ]);
   }

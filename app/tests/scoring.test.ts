@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { breakdown } from '../shared/scoring.ts';
 import { visitSchema, type Plate, type VisitInput } from '../shared/types.ts';
 import { tidy } from '../shared/visit.ts';
-import { convert, type LegacyVisit } from '../scripts/legacy.ts';
+import { convert, type LegacyVisit } from '../shared/legacy.ts';
 
 const plate = (scores: Record<string, number>, o: Partial<Plate> = {}): Plate => ({ id: 'x', name: 'x', scores, skipped: [], ...o });
 const visit = (o: Partial<VisitInput> = {}): VisitInput => ({

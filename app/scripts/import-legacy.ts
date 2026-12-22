@@ -4,10 +4,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { convert, type LegacyDb } from './legacy.ts';
+import { convert, type LegacyDb } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 
-const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, founders: { type: 'string', default: '' }, 'base-url': { type: 'string', default: 'http://localhost:8787' } } });
+const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'El Veredicto' }, founders: { type: 'string', default: '' }, 'base-url': { type: 'string', default: 'http://localhost:8787' } } });
 if (!input || !output || !o.owner) throw new Error('Faltan argumentos');
 
 const db = JSON.parse(readFileSync(input, 'utf8')) as LegacyDb;
@@ -18,8 +18,8 @@ if (drift.length) throw new Error(`Cambian ${drift.length} notas: ${drift.map((r
 const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replaceAll("'", "''")}'`);
 const insert = (table: string, row: Record<string, string | number | null>) => `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(q).join(', ')});`;
 const now = Date.now();
-const G = 'biblia';
-const sql = [insert('groups', { id: G, name: 'La biblia', is_public: 1, created_at: now })];
+const G = 'fundadores';
+const sql = [insert('groups', { id: G, name: o.name!, is_public: 1, created_at: now })];
 for (const p of Object.values(db.people)) sql.push(insert('people', { id: p.id, group_id: G, name: p.name, created_at: p.createdAt ?? now }));
 for (const { visit: v, updatedAt } of rows) {
   const { diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note } = v;
