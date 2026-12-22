@@ -113,7 +113,7 @@ label { display: block; font-weight: 600; font-size: .9375rem; } label :is(input
 .chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 46px; padding: 0 18px; border-radius: 23px; border: 1px solid var(--line); background: var(--card); font-weight: 600; } .chip[aria-pressed=true] { background: var(--brand); border-color: var(--brand); color: var(--on-brand); } .chip .icon { width: 18px; margin-left: -4px; }
 .chip.small { min-height: 36px; padding: 0 12px; font-size: .8125rem; }
-.notice { display: block; width: 100%; padding: 12px 16px; border-radius: 16px; background: var(--sunk); margin-bottom: 14px; font-size: .9375rem; text-align: left; } .notice.bad { border: 1px solid var(--bad); } .notice.draft { display: flex; justify-content: space-between; gap: 12px; background: var(--gold); color: var(--on-gold); min-height: 46px; }
+.notice { display: block; width: 100%; padding: 12px 16px; border-radius: 16px; background: var(--sunk); margin-bottom: 14px; font-size: .9375rem; text-align: left; } .notice.bad { border: 1px solid var(--bad); } .notice .btn { background: var(--card); border: 1.5px solid var(--soft); } .notice.draft { display: flex; justify-content: space-between; gap: 12px; background: var(--gold); color: var(--on-gold); min-height: 46px; }
 
 /* Detalle */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 20px; color: var(--soft); } .hero h1 { font-size: min(2.5rem, 13vw); line-height: 1; font-weight: 800; letter-spacing: -.045em; color: var(--ink); text-wrap: balance; }

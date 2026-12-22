@@ -41,6 +41,22 @@ const cut = (page) => page.evaluate(() => [...document.querySelectorAll('main *,
   return !!box && r.right > box.getBoundingClientRect().right + 1;
 }).map((e) => `${e.tagName}.${e.className} ${e.textContent.slice(0, 30)}`).slice(0, 6));
 
+/** Los botones de un aviso se distinguen de él y se leen, en claro y en oscuro (WCAG AA: 3:1 el borde y 4,5:1 el texto). */
+const noticeButtons = async (page, count, where) => {
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme });
+    const found = await page.evaluate(() => {
+      const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+      return [...document.querySelectorAll('.notice .btn')].map((e) => { const s = getComputedStyle(e), n = getComputedStyle(e.closest('.notice'));
+        return { text: e.textContent, edge: parseFloat(s.borderTopWidth) ? ratio(s.borderTopColor, n.backgroundColor) : ratio(s.backgroundColor, n.backgroundColor), ink: ratio(s.color, s.backgroundColor) }; });
+    });
+    assert.equal(found.length, count, where);
+    for (const b of found) assert.ok(b.edge >= 3 && b.ink >= 4.5, `${where}, ${colorScheme}: ${JSON.stringify(b)}`);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/aviso-${where}-${colorScheme}.png` });
+  }
+};
+
 await run(async () => {
   const ana = await device(), bea = await device(), guest = await device();
   await Promise.all([[ana, 'Ana'], [bea, 'Bea']].map(async ([p, n]) => { await login(p, n, `/unirse/token-${n.toLowerCase()}`); await p.click(`text=Unirme como ${n}`); await p.waitForSelector('.diary'); }));
@@ -180,8 +196,10 @@ await run(async () => {
     assert.equal((await call(other, 'DELETE', `/groups/${gone.id}`)).status, 204);
     await other.context().close();
     await ana.context().setOffline(false);
+    await ana.waitForSelector('.notice.bad >> text=Casa Huérfana'); await noticeButtons(ana, 1, 'portada');
     await ana.click('.notice.bad >> text=Casa Huérfana');
-    await ana.waitForSelector('text=No existe ese grupo');
+    await ana.waitForSelector('text=Ese grupo no existe o ya no estás en él');
+    await noticeButtons(ana, 4, 'ficha');
     await a11y(ana, 'visita sin grupo');
     const [file] = await Promise.all([ana.waitForEvent('download'), ana.click('text=Descargar copia')]);
     const copy = JSON.parse(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8'));
@@ -385,7 +403,9 @@ await run(async () => {
     await eva.goto(`${BASE}/`); await eva.click('.switcher'); await eva.click('dialog >> text=Los martes'); await eva.waitForSelector('.diary .row');
     await sync(ana); await ana.click('li:has-text("Eva") >> text=Gestionar');
     await a11y(ana, 'gestionar con cuenta');
-    await ana.click('text=Expulsar del grupo'); await ana.waitForSelector('text=¿Expulsar a Eva?'); await a11y(ana, 'expulsar');
+    await ana.click('text=Expulsar del grupo'); await ana.waitForSelector('text=¿Expulsar a Eva?');
+    // Un fundador expulsado de un grupo privado lo sigue viendo: no se promete lo contrario.
+    assert.match(await ana.innerText('dialog'), /Dejará de ser miembro del grupo y no podrá puntuar en él\./); assert.doesNotMatch(await ana.innerText('dialog'), /podrá ver/); await a11y(ana, 'expulsar');
     if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/expulsar.png` });
     await ana.click('dialog >> text="Cancelar"');
     assert.equal((await call(eva, 'GET', `/groups/${g.id}`)).status, 200);
