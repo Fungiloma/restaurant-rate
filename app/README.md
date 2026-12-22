@@ -34,7 +34,7 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 
 1. `wrangler d1 create restaurant-rater --location weur` y copiar el `database_id` a `wrangler.jsonc`.
 2. `wrangler d1 migrations apply DB --remote` e importar el SQL.
-3. Cliente OAuth de Google con la redirección `https://<host>/auth/callback`; `wrangler secret put GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`.
+3. Cliente OAuth de Google con la redirección `https://<host>/auth/callback`; `GOOGLE_CLIENT_ID` en `vars` de `wrangler.jsonc` (es público) y `wrangler secret put GOOGLE_CLIENT_SECRET`.
 4. `npm run check && wrangler deploy`.
 
 Si la subida de assets devuelve 401 (pasa detrás de un proxy que sustituye `Authorization`): `npm run build && node scripts/inline.mjs && npx wrangler deploy -c .inline/wrangler.json`.

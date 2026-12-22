@@ -10,6 +10,7 @@
     "run_worker_first": ["/api/*", "/auth/*"]
   },
   "d1_databases": [{ "binding": "DB", "database_name": "restaurant-rater", "database_id": "74083062-5a2b-46e4-a01f-75773bccc8b2", "migrations_dir": "migrations" }],
+  "vars": { "GOOGLE_CLIENT_ID": "712149167272-4vlifhktsquk89f70pfl1l6jqplr7aa5.apps.googleusercontent.com" },
   "observability": { "enabled": true }
-  // Secretos: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET. DEV_LOGIN solo existe en local.
+  // Secreto: GOOGLE_CLIENT_SECRET. DEV_LOGIN solo existe en local.
 }
