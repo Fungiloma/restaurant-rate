@@ -15,15 +15,16 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 
 `npm ci`, `npm run dev` y http://localhost:8787. En local hay un acceso sin Google; exige `DEV_LOGIN` y un host local.
 
-`npm run check` ejecuta tipos, pruebas y build. `npm run e2e` recorre la app en Chromium (requiere Playwright y un build previo).
+`npm run check` ejecuta tipos, pruebas y build. `npm run e2e` recorre la app en Chromium (requiere Playwright y un build previo): `tests/e2e.mjs` es el uso normal y `tests/e2e-fallos.mjs`, lo que pasa cuando algo falla. Con `PORT` se lanzan a la vez y con `CONFIG=.inline/wrangler.json` prueban el empaquetado.
 
 ## Decisiones
 
 - **Permisos.** El grupo público, el ranking de los fundadores, lo ve cualquiera. Sus miembros son los fundadores: escriben en él y ven los demás grupos, sin poder cambiarlos. Un grupo ajeno responde igual que uno inexistente.
 - **Visitas en JSON validado** (`visits.data`) con las columnas de búsqueda aparte: se guardan de forma atómica y el historial es una copia completa. A cambio, las estadísticas por plato se calculan en el cliente; con miles de visitas convendría separarlas en tablas.
 - **Cada principal individual lleva `dinerId`.** En la v3 se asignaban por orden alfabético y cambiar la mesa descolocaba las notas.
-- **Sin conexión.** Las visitas se guardan antes en el móvil y se suben por separado. El servidor es idempotente y rechaza los cambios sobre una versión antigua. Borrar sí exige conexión.
-- **Importar solo añade.** Acepta copias de la v3 y de la v4, no cambia lo que ya existe y repetirla no duplica.
+- **Sin conexión.** Las visitas se guardan antes en el móvil y se suben por separado. El servidor es idempotente y rechaza los cambios sobre una versión antigua. Borrar sí exige conexión. Las pestañas comparten `localStorage`: cada cambio se aplica sobre lo último guardado, no sobre lo que tenga en memoria esa pestaña. Si algo falla se reintenta solo, con esperas de 5 segundos a 5 minutos.
+- **Lo que no se pudo subir no se pierde.** Aunque el grupo desaparezca, la visita y el borrador se pueden abrir, descargar y descartar.
+- **Importar solo añade.** Si una visita no vale, dice cuál y no importa nada. Acepta copias de la v3 y de la v4, no cambia lo que ya existe y repetirla no duplica.
 - **Nada se borra de verdad.** Hay papelera y `visit_history` guarda cada versión con su autor.
 
 ## Migración desde Firebase

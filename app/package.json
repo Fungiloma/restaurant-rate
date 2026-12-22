@@ -12,7 +12,7 @@
     "build": "vite build && node scripts/build-sw.mjs",
     "dev": "npm run build && wrangler d1 migrations apply DB --local && wrangler dev --var DEV_LOGIN:1",
     "check": "npm run typecheck && npm test && npm run build",
-    "e2e": "node tests/e2e.mjs"
+    "e2e": "node tests/e2e.mjs && node tests/e2e-fallos.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
