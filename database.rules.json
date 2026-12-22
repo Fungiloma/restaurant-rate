@@ -1,0 +1,23 @@
+{
+  "rules": {
+    ".read": true,
+    "visits": {
+      "$id": {
+        ".write": "auth != null && auth.token.email === 'rater@restaurantrater.com'",
+        ".validate": "newData.hasChildren(['id', 'date', 'restaurantName', 'diners', 'mains']) && newData.child('id').val() === $id"
+      }
+    },
+    "people": {
+      "$id": {
+        ".write": "auth != null && auth.token.email === 'rater@restaurantrater.com'",
+        ".validate": "newData.hasChildren(['id', 'name']) && newData.child('id').val() === $id"
+      }
+    },
+    "deleted_visits": {
+      "$id": {
+        ".write": "auth != null && auth.token.email === 'rater@restaurantrater.com'",
+        ".validate": "newData.hasChildren(['deletedAt'])"
+      }
+    }
+  }
+}
