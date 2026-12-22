@@ -136,16 +136,17 @@ app.delete('/api/me', async (c) => {
 // ── Grupos ──────────────────────────────────────────────────────────────────
 app.post('/api/groups', async (c) => {
   const user = need(c.var.user);
-  const { name } = parse(nameSchema, await json(c));
-  const db = c.env.DB;
-  const n = await db.prepare('SELECT count(*) AS n FROM memberships WHERE user_id = ?').bind(user.id).first<number>('n');
+  const body = parse(nameSchema.extend({ id: z.uuid().optional() }), await json(c));
+  const { name } = body, db = c.env.DB;
+  // El móvil repite el identificador si no le llegó la respuesta. Se deriva uno propio de cada cuenta: nunca puede coincidir con el grupo de otra.
+  const id = (await sha256(`${user.id}:${body.id ?? crypto.randomUUID()}`)).slice(0, 32);
+  const n = await db.prepare('SELECT count(*) AS n FROM memberships WHERE user_id = ? AND group_id <> ?').bind(user.id, id).first<number>('n');
   if ((n ?? 0) >= MAX_GROUPS) stop(400, `Puedes estar en ${MAX_GROUPS} grupos como máximo`);
-  const id = crypto.randomUUID();
   const now = Date.now();
   await db.batch([
-    db.prepare('INSERT INTO groups (id, name, created_at) VALUES (?, ?, ?)').bind(id, name, now),
-    db.prepare("INSERT INTO memberships (group_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").bind(id, user.id, now),
-    db.prepare('INSERT INTO people (id, group_id, name, user_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(crypto.randomUUID(), id, user.name, user.id, now),
+    db.prepare('INSERT INTO groups (id, name, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING').bind(id, name, now),
+    db.prepare("INSERT INTO memberships (group_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?) ON CONFLICT DO NOTHING").bind(id, user.id, now),
+    db.prepare('INSERT INTO people (id, group_id, name, user_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(crypto.randomUUID(), id, user.name, user.id, now),
   ]);
   return c.json<GroupSummary>({ id, name, isPublic: false, role: 'owner' }, 201);
 });

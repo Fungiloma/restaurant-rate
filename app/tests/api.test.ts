@@ -209,6 +209,39 @@ test('solo se elimina a un comensal que no sale en ninguna visita', async () => 
   expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.people.map((p) => p.id)).not.toContain(id);
 });
 
+test('tampoco se elimina a quien solo sale en una visita de la papelera', async () => {
+  const v = visit(['p1', 'p3']);
+  await save(owner, 'fundadores', v);
+  await owner('DELETE', `/api/groups/fundadores/visits/${v.id}`);
+  expect((await owner('DELETE', '/api/groups/fundadores/people/p3')).status).toBe(409);
+  await owner('POST', `/api/groups/fundadores/visits/${v.id}/restore`);
+  expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.people.map((p) => p.id)).toContain('p3');
+});
+
+test('repetir la creación de un grupo o de un comensal no los duplica ni toca los de otros', async () => {
+  const id: string = crypto.randomUUID(), create = (who: Client, name = 'Martes', key = id) => who('POST', '/api/groups', { id: key, name });
+  const first = await create(ana), again = await create(ana);
+  expect([first.status, again.status]).toEqual([201, 201]);
+  expect(again.body).toEqual(first.body);
+  const gid = first.body.id as string;
+  expect((await ana<Me>('GET', '/api/me')).body.groups.filter((g) => !g.isPublic)).toHaveLength(1);
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people).toHaveLength(1);
+  // Otra cuenta con el mismo identificador crea el suyo: ni entra en el ajeno ni nota que existe.
+  const other = await create(bea);
+  expect(other.status).toBe(201);
+  expect(other.body.id).not.toBe(gid);
+  expect((await bea('GET', `/api/groups/${gid}`)).status).toBe(404);
+  expect((await create(bea, 'Martes', gid)).status).toBe(400);
+  // Repetirlo en el límite de grupos tampoco falla.
+  for (let i = 0; i < 19; i++) await create(ana, `G${i}`, crypto.randomUUID());
+  expect((await create(ana)).status).toBe(201);
+  expect((await create(ana, 'De más', crypto.randomUUID())).status).toBe(400);
+
+  const person = { id: crypto.randomUUID(), name: 'Zoe' }, add = (p: object) => ana('POST', `/api/groups/${gid}/people`, p);
+  expect([(await add(person)).status, (await add(person)).status, (await add({ ...person, id: crypto.randomUUID() })).status]).toEqual([201, 201, 409]);
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.name)).toEqual(['Ana', 'Zoe']);
+});
+
 // ── Acceso con Google simulado ──────────────────────────────────────────────
 afterEach(() => { vi.unstubAllGlobals(); });
 const GOOGLE = { GOOGLE_CLIENT_ID: 'cliente', GOOGLE_CLIENT_SECRET: 'secreto' };
