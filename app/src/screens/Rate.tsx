@@ -5,7 +5,7 @@ import { CATEGORIES } from '../../shared/visit.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
 import { go } from '../router.ts';
-import { addPerson, editDraft, get, isEdit, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
+import { addPerson, editDraft, get, isEdit, openDraft, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
@@ -78,6 +78,8 @@ export function Rate({ data }: { data: GroupData }) {
         const missing = ([['restaurant', 'el nombre'], ['category', 'la cocina'], ['city', 'la ciudad'], ['country', 'el país']] as const).find(([k]) => !v[k].trim());
         if (missing) return toast(`Falta ${missing[1]}`);
       }
+      // Añadirlo sin más podría sumar un nombre a medio escribir, y sin red no se puede.
+      if (step === 1 && adding.name.trim()) return toast(`«${adding.name.trim()}» está sin añadir. Pulsa «Añadir» o borra el nombre`);
       if (step === 1 && !v.diners.length) return toast('Elige al menos a una persona');
     }
     change((d) => ({ visit: { ...d.visit, mains: d.visit.mainShared ? (d.visit.mains.length ? d.visit.mains : [newPlate('Principal 1')]) : individual(d.visit, name) }, step: to }));
@@ -106,8 +108,8 @@ export function Rate({ data }: { data: GroupData }) {
     patch((d) => ({ diners: [...d.diners.filter((x) => x !== adding.id), adding.id] }));
     setAdding({ id: '', name: '' });
   });
-  /** De una edición sin cambios no queda borrador, así que no hay nada que preguntar. */
-  const exit = () => { if (!unchanged(draft)) return setLeave(true); set({ draft: null }); go(detail, true); };
+  /** Si no se ha escrito ni cambiado nada no queda borrador, así que no hay nada que preguntar. */
+  const exit = () => { if (openDraft(s)) return setLeave(true); set({ draft: null }); go(edit ? detail : '/', true); };
 
   const course = (key: Course, label: string, yes: string, no: string) => (
     <>

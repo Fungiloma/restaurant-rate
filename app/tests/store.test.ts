@@ -13,9 +13,11 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 let down: boolean, user: object | null, puts: string[], groups: string[], saved: Map<string, { visit: VisitInput; version: number }>, hold: { match: string; go: Promise<void> } | null;
 /** `busy`: responde 429 a las subidas. `clash`: ya hay un comensal con ese nombre. */
 let busy: boolean, clash: boolean;
+/** Las próximas subidas llegan al servidor, pero su respuesta se pierde. */
+let lost: number;
 let calls: string[], disk: Map<string, string>, full: boolean, on: Record<string, ((e: object) => void)[]>;
 beforeEach(() => {
-  down = false; busy = false; clash = false; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; on = {};
+  down = false; busy = false; clash = false; lost = 0; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; on = {};
   const listen = (t: string, f: (e: object) => void) => (on[t] ??= []).push(f);
   vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error('lleno'); disk.set(k, v); }, removeItem: (k: string) => disk.delete(k) });
   vi.stubGlobal('addEventListener', listen);
@@ -37,6 +39,7 @@ beforeEach(() => {
       const old = saved.get(vid);
       if (old && JSON.stringify(old.visit) !== JSON.stringify(v) && old.version !== baseVersion) return reply(409, { error: 'Otra persona ha cambiado esta visita' });
       if (!old || JSON.stringify(old.visit) !== JSON.stringify(v)) saved.set(vid, { visit: v, version: (old?.version ?? 0) + 1 });
+      if (lost && lost--) throw new TypeError('respuesta perdida');
       return reply(200, { ...v, score: 7, version: saved.get(vid)!.version, createdBy: 'u', canEdit: true });
     }
     return reply(200, { group: { id: gid, name: gid, isPublic: false, role: 'member' }, people: [person('a')], visits: [...saved.values()].map((s) => ({ ...s.visit, score: 7, version: s.version, createdBy: 'u', canEdit: true })) } satisfies GroupData);
@@ -260,6 +263,69 @@ test('una edición sin cambios no cuenta como borrador; una de una versión ante
   expect(a.openDraft(a.get())).not.toBeNull();
   expect(a.isEdit(a.get(), old)).toBe(true);
   expect(a.isEdit(a.get(), { ...old, baseVersion: 0 })).toBe(false);
+});
+
+test('una visita nueva sin nada escrito no cuenta como borrador; con cualquier cambio, sí', async () => {
+  const a = await tab();
+  // Tal como la guardaba la versión anterior de la app.
+  const plate = (name: string) => ({ id: name, name, scores: {}, skipped: [] });
+  const blank: VisitInput = { id: 'n', restaurant: '', category: '', city: '', country: '', visitedAt: 1_700_000_012_345, diners: [], mainShared: false, starters: [plate('Entrante 1')], mains: [], desserts: [plate('Postre 1')], adjustments: {}, pricePerPerson: null, note: '' };
+  const open = (change: Partial<VisitInput>, rest: object = {}) => { a.set({ draft: { gid: 'g1', baseVersion: 0, step: 0, visit: { ...blank, ...change }, ...rest } }); return !!a.openDraft(a.get()); };
+  expect(open({})).toBe(false);
+  // Elegir una fecha la deja a las dos de la tarde en punto.
+  const changes: Partial<VisitInput>[] = [
+    { visitedAt: new Date('2026-05-04T14:00').getTime() }, { restaurant: 'C' }, { category: 'Bar' }, { city: 'L' }, { country: 'E' }, { diners: ['a'] }, { mainShared: true }, { mains: [plate('x')] }, { note: 'x' }, { pricePerPerson: 0 },
+    { adjustments: { a: { service: 0, price: 0.5 } } }, { starters: [] }, { desserts: [] }, { starters: [plate('Croquetas')] }, { desserts: [{ ...plate('Postre 1'), scores: { a: 5 } }] }, { starters: [{ ...plate('Entrante 1'), skipped: ['a'] }] },
+  ];
+  for (const c of changes) expect([c, open(c)]).toEqual([c, true]);
+  expect(open({}, { kept: { spare: { starters: [plate('Croquetas')] } } })).toBe(true);
+  expect(open({}, { baseVersion: 2 })).toBe(true);
+});
+
+test('una visita editada tras perderse la respuesta de su subida no choca consigo misma', async () => {
+  const a = await tab();
+  await a.sync();
+  lost = 1;
+  a.saveVisit('g1', visit('v1', 'primera'), 0);
+  await a.sync();
+  expect(saved.get('v1')).toMatchObject({ version: 1, visit: { note: 'primera' } });
+  // Dos ediciones sin red: la que tiene el servidor no es la última que se intentó.
+  down = true;
+  a.saveVisit('g1', visit('v1', 'segunda'), 0); await a.sync();
+  a.saveVisit('g1', visit('v1', 'tercera'), 0); await a.sync();
+  down = false;
+  await a.sync();
+  expect(a.get().pending).toEqual([]);
+  expect(saved.get('v1')).toMatchObject({ version: 2, visit: { note: 'tercera' } });
+});
+
+// «segunda» es también una versión intermedia propia: que coincida no quiere decir que nadie la haya cambiado.
+test.each(['ajena', 'segunda'])('si además la ha cambiado otra persona a «%s», el conflicto se avisa y no se pisa nada', async (note) => {
+  const a = await tab();
+  await a.sync();
+  lost = 1;
+  a.saveVisit('g1', visit('v1', 'primera'), 0);
+  await a.sync();
+  saved.set('v1', { visit: visit('v1', note), version: 2 });
+  down = true;
+  a.saveVisit('g1', visit('v1', 'segunda'), 0); await a.sync();
+  a.saveVisit('g1', visit('v1', 'tercera'), 0); await a.sync();
+  down = false;
+  await a.sync();
+  expect(a.get().pending).toMatchObject([{ status: 409, visit: { note: 'tercera' } }]);
+  expect(saved.get('v1')).toMatchObject({ version: 2, visit: { note } });
+});
+
+test('en una edición, que otra persona haya guardado lo mismo que una versión intermedia sigue siendo un conflicto', async () => {
+  const a = await tab();
+  await a.sync();
+  down = true;
+  a.saveVisit('g1', visit('v1', 'igual'), 1); await a.sync();
+  a.saveVisit('g1', visit('v1', 'mía'), 1); await a.sync();
+  saved.set('v1', { visit: visit('v1', 'igual'), version: 2 });
+  down = false;
+  await a.sync();
+  expect(a.get().pending).toMatchObject([{ status: 409, visit: { note: 'mía' } }]);
 });
 
 test('lo rechazado se puede reintentar cuando se arregla la causa', async () => {

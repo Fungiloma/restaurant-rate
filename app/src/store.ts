@@ -1,10 +1,14 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { finished, type Kept } from './draft.ts';
 import { breakdown } from '../shared/scoring.ts';
-import type { GroupData, Me, Person, Visit, VisitInput } from '../shared/types.ts';
+import type { GroupData, Me, Person, Plate, Visit, VisitInput } from '../shared/types.ts';
 
 /** Visita guardada en el móvil y aún no confirmada por el servidor. */
-export interface Pending { gid: string; visit: VisitInput; baseVersion: number; error?: string; status?: number }
+export interface Pending {
+  gid: string; visit: VisitInput; baseVersion: number; error?: string; status?: number;
+  /** En una visita nueva, versiones anteriores que quizá se subieron sin que llegara la respuesta. */
+  previous?: VisitInput[];
+}
 export interface Draft {
   gid: string; visit: VisitInput; baseVersion: number; step: number; kept?: Kept;
   /** Al editar, cómo era la visita. Los borradores de versiones anteriores no lo traen. */
@@ -102,8 +106,14 @@ const putVisit = (data: State['data'], gid: string, v: Visit) => {
 export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...visit }: Visit, step = 0): Draft => ({ gid, visit, baseVersion: version, step, original: visit });
 const content = (v: VisitInput) => JSON.stringify(finished(v, String));
 export const unchanged = (d: Draft) => !!d.original && content(d.visit) === content(d.original);
-/** El borrador que hay que conservar: una edición en la que no se ha cambiado nada no lo es. */
-export const openDraft = (s: State) => (s.draft && !unchanged(s.draft) ? s.draft : null);
+/** Una visita nueva tal como se abre. La hora en minutos exactos solo la deja el selector de fecha: entonces ya se ha elegido algo. */
+const blank = ({ visit: v, baseVersion, original, kept }: Draft) => {
+  const fresh = (ps: Plate[], name: string) => ps.length === 1 && ps[0]!.name === name && !Object.keys(ps[0]!.scores).length && !ps[0]!.skipped.length;
+  return !original && !baseVersion && !kept && v.visitedAt % 60_000 !== 0 && !v.restaurant && !v.category && !v.city && !v.country && !v.note && v.pricePerPerson === null
+    && !v.diners.length && !v.mainShared && !v.mains.length && !Object.keys(v.adjustments).length && fresh(v.starters, 'Entrante 1') && fresh(v.desserts, 'Postre 1');
+};
+/** El borrador que hay que conservar: no lo es una edición en la que no se ha cambiado nada ni una visita nueva sin nada escrito. */
+export const openDraft = (s: State) => (s.draft && !unchanged(s.draft) && !blank(s.draft) ? s.draft : null);
 export const isEdit = (s: State, d: Draft) => !!d.original || d.baseVersion > 0 || s.pending.some((p) => p.visit.id === d.visit.id);
 
 /** Datos del grupo con los cambios pendientes del móvil por encima. */
@@ -171,6 +181,21 @@ const nextPending = () => { pull(); return state.pending.find((p) => !p.error); 
 const sameSave = (a: Pending, b: Pending) => a.baseVersion === b.baseVersion && JSON.stringify(a.visit) === JSON.stringify(b.visit);
 const transient = (e: unknown) => e instanceof ApiError && (e.status <= 0 || e.status === 408 || e.status === 429 || e.status >= 500);
 
+/** Sube una visita. Devuelve también qué versión era la que ha aceptado el servidor. */
+async function upload(p: Pending): Promise<[Pending, Visit]> {
+  const put = (visit: VisitInput) => api<Visit>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion });
+  try { return [p, await put(p.visit)]; } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 409) throw e;
+    // El choque puede ser con la creación de esta misma visita, si se perdió la respuesta. Repetirla lo aclara sin cambiar nada:
+    // el servidor solo la acepta si es justo lo que tiene guardado. En la versión 1 nadie más la ha tocado; en otra, el conflicto es real.
+    for (const visit of p.previous ?? []) {
+      const v = await put(visit).catch((x: unknown) => { if (x instanceof ApiError && [400, 409].includes(x.status)) return null; throw x; });
+      if (v?.version === 1) return [{ ...p, visit }, v];
+    }
+    throw e;
+  }
+}
+
 async function run(): Promise<'done' | 'more' | 'failed'> {
   set({ syncing: true });
   try {
@@ -178,9 +203,9 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
     let session = !!state.me?.user;
     // Cada vuelta retira la visita de la cola, la marca con error o la deja sobre una versión nueva.
     for (let p; session && (p = nextPending());) {
-      const sent = p;
+      const tried = p;
       try {
-        const v = await api<Visit>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit: p.visit, baseVersion: p.baseVersion });
+        const [sent, v] = await upload(p);
         // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
         set((s) => ({
           data: putVisit(s.data, sent.gid, v),
@@ -191,7 +216,7 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
       } catch (e) {
         if (!(e instanceof ApiError) || transient(e)) throw e;
         if (e.status === 401) session = false;
-        else set((s) => ({ pending: s.pending.map((x) => (sameSave(x, sent) ? { ...x, error: e.message, status: e.status } : x)) }));
+        else set((s) => ({ pending: s.pending.map((x) => (sameSave(x, tried) ? { ...x, error: e.message, status: e.status } : x)) }));
       }
     }
     const { gid } = state;
@@ -209,7 +234,10 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
 }
 
 export function saveVisit(gid: string, visit: VisitInput, baseVersion: number) {
-  set((s) => ({ pending: [...s.pending.filter((p) => p.visit.id !== visit.id), { gid, visit, baseVersion }], draft: null }));
+  set((s) => {
+    const old = baseVersion ? undefined : s.pending.find((p) => p.visit.id === visit.id && !p.baseVersion);
+    return { pending: [...s.pending.filter((p) => p.visit.id !== visit.id), { gid, visit, baseVersion, ...(old && { previous: [...old.previous ?? [], old.visit] }) }], draft: null };
+  });
   syncNow();
 }
 export const discardPending = (id: string) => { set((s) => ({ pending: s.pending.filter((p) => p.visit.id !== id) })); syncNow(); };

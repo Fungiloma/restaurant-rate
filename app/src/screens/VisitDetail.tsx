@@ -29,6 +29,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const remove = () => run(async () => {
     await api('DELETE', `/groups/${data.group.id}/visits/${id}`);
     setConfirm(null);
+    set((s) => (s.draft?.visit.id === id ? { draft: null } : {}));
     go('/', true);
     await loadGroup(data.group.id);
     toast('Visita en la papelera. Puedes restaurarla desde Cuenta.');
@@ -97,7 +98,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
         {!pending && <button className="btn danger" onClick={() => setConfirm('delete')}>Borrar</button>}
       </div>}
       {shareSheet}
-      {confirm === 'delete' && <Sheet title="¿Borrar esta visita?" onClose={() => setConfirm(null)}><p>Irá a la papelera del grupo y podrás restaurarla.</p><div className="actions"><button className="btn danger" disabled={busy} onClick={remove}>Borrar visita</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
+      {confirm === 'delete' && <Sheet title="¿Borrar esta visita?" onClose={() => setConfirm(null)}><p>Irá a la papelera del grupo y podrás restaurarla.</p>{draft?.visit.id === id && <p><strong>Perderás los cambios que tienes a medias.</strong></p>}<div className="actions"><button className="btn danger" disabled={busy} onClick={remove}>Borrar visita</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
       {confirm === 'discard' && <Sheet title="¿Descartar tus cambios?" onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.</p><div className="actions"><button className="btn danger" onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
       {instead && <Sheet title="Tienes un borrador a medias" onClose={() => setInstead(false)}><p>Si editas esta visita, perderás el borrador de {other}.</p><div className="actions"><button className="btn primary" onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={start}>Perderlo y editar esta</button></div></Sheet>}
     </>
