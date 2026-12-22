@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { GroupData, Person } from '../../shared/types.ts';
-import { addPerson, api, loadGroup, refreshMe, selectGroup, useAction } from '../store.ts';
+import { addPerson, api, loadGroup, refreshMe, selectGroup, toast, useAction } from '../store.ts';
 import { Sheet, useShare } from '../ui.tsx';
 
 export function Group({ data }: { data: GroupData }) {
@@ -13,6 +13,8 @@ export function Group({ data }: { data: GroupData }) {
   const [editing, setEditing] = useState<Person | null>(null);
   const [rename, setRename] = useState('');
   const [leaving, setLeaving] = useState(false);
+  const [expelling, setExpelling] = useState<Person | null>(null);
+  const [revoking, setRevoking] = useState(false);
   const [busy, run] = useAction();
   const reload = async () => { await loadGroup(group.id); };
   const invite = (personId?: string) => run(async () => {
@@ -40,7 +42,9 @@ export function Group({ data }: { data: GroupData }) {
         ))}</ul>
       </section>
 
-      {member && !group.isPublic && <div className="actions end"><button className="btn danger" onClick={() => setLeaving(true)}>{owner ? 'Borrar grupo' : 'Salir del grupo'}</button></div>}
+      {member && (owner || !group.isPublic) && <div className="actions end">
+        {owner && <button className="btn" onClick={() => setRevoking(true)}>Anular invitaciones</button>}
+        {!group.isPublic && <button className="btn danger" onClick={() => setLeaving(true)}>{owner ? 'Borrar grupo' : 'Salir del grupo'}</button>}</div>}
 
       {shareSheet}
       {editing && <Sheet title={editing.name} onClose={() => setEditing(null)}>
@@ -49,8 +53,11 @@ export function Group({ data }: { data: GroupData }) {
         <div className="actions">
           {!editing.linked && editing.active && <button className="btn primary" disabled={busy} onClick={() => { void invite(editing.id); setEditing(null); }}>Invitar a crear su cuenta</button>}
           <button className="btn" disabled={busy} onClick={() => run(async () => { await api('PUT', `${base}/people/${editing.id}/active`, { active: !editing.active }); await reload(); setEditing(null); })}>{editing.active ? 'Ocultar al elegir mesa' : 'Volver a mostrar'}</button>
+          {editing.linked && !editing.isMe && <button className="btn danger" onClick={() => { setExpelling(editing); setEditing(null); }}>Expulsar del grupo</button>}
           {!editing.linked && !used(editing.id) && <button className="btn danger" disabled={busy} onClick={() => run(async () => { await api('DELETE', `${base}/people/${editing.id}`); await reload(); setEditing(null); })}>Eliminar</button>}
         </div><p className="hint">Sus notas se conservan siempre.</p></Sheet>}
+      {expelling && <Sheet title={`¿Expulsar a ${expelling.name}?`} onClose={() => setExpelling(null)}><p>{group.isPublic ? 'Ya no podrá puntuar en este grupo.' : 'Ya no podrá ver el grupo ni puntuar en él.'} Sus visitas y notas se conservan. También se anulan las invitaciones que estén sin usar.</p><div className="actions"><button className="btn danger" disabled={busy} onClick={() => run(async () => { await api('POST', `${base}/people/${expelling.id}/expel`); setExpelling(null); toast(`${expelling.name} ya no está en el grupo`); await reload(); })}>Expulsar</button><button className="btn" onClick={() => setExpelling(null)}>Cancelar</button></div></Sheet>}
+      {revoking && <Sheet title="¿Anular las invitaciones?" onClose={() => setRevoking(false)}><p>Los enlaces que se hayan enviado y sigan sin usar dejarán de valer. Quien ya está en el grupo no lo nota.</p><div className="actions"><button className="btn danger" disabled={busy} onClick={() => run(async () => { await api('DELETE', `${base}/invites`); setRevoking(false); toast('Invitaciones anuladas'); })}>Anular</button><button className="btn" onClick={() => setRevoking(false)}>Cancelar</button></div></Sheet>}
       {leaving && <Sheet title={owner ? `¿Borrar ${group.name}?` : `¿Salir de ${group.name}?`} onClose={() => setLeaving(false)}><p>{owner ? 'Dejará de estar disponible para todos sus miembros.' : 'Tus notas se quedan en el grupo. Para volver necesitarás otra invitación.'}</p><div className="actions"><button className="btn danger" disabled={busy} onClick={exit}>{owner ? 'Borrar grupo' : 'Salir'}</button><button className="btn" onClick={() => setLeaving(false)}>Cancelar</button></div></Sheet>}
     </>
   );

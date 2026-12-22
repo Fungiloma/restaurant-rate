@@ -377,6 +377,33 @@ await run(async () => {
     assert.equal(await ana.locator('dialog').count(), 0);
   });
 
+  await step('expulsar y anular invitaciones: pide confirmación, conserva las notas y el enlace deja de valer', async () => {
+    const eva = await device(), { url } = (await call(ana, 'POST', `/groups/${g.id}/invites`, {})).body, path = new URL(url).pathname;
+    await login(eva, 'Eva');
+    const token = path.split('/').pop();
+    assert.equal((await call(eva, 'POST', `/invites/${token}`, {})).status, 200);
+    await eva.goto(`${BASE}/`); await eva.click('.switcher'); await eva.click('dialog >> text=Los martes'); await eva.waitForSelector('.diary .row');
+    await sync(ana); await ana.click('li:has-text("Eva") >> text=Gestionar');
+    await a11y(ana, 'gestionar con cuenta');
+    await ana.click('text=Expulsar del grupo'); await ana.waitForSelector('text=¿Expulsar a Eva?'); await a11y(ana, 'expulsar');
+    if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/expulsar.png` });
+    await ana.click('dialog >> text="Cancelar"');
+    assert.equal((await call(eva, 'GET', `/groups/${g.id}`)).status, 200);
+    await ana.click('li:has-text("Eva") >> text=Gestionar'); await ana.click('text=Expulsar del grupo'); await ana.click('dialog >> text="Expulsar"');
+    await visibleToast(ana, 'Eva ya no está en el grupo');
+    await ana.click('li:has-text("Eva") >> text=Gestionar'); await ana.waitForSelector('text=Invitar a crear su cuenta'); await ana.click('[aria-label=Cerrar]');
+    // A quien se expulsa se le retira el grupo del móvil y la app sigue funcionando.
+    await sync(eva); await eva.waitForSelector('.switcher >> text=Constitución');
+    assert.ok(!(await local(eva)).data[g.id]);
+    assert.equal((await call(eva, 'POST', `/invites/${token}`, {})).status, 410);
+
+    const again = new URL((await call(ana, 'POST', `/groups/${g.id}/invites`, {})).body.url).pathname;
+    await ana.click('text=Anular invitaciones'); await a11y(ana, 'anular invitaciones'); await ana.click('dialog >> text="Anular"');
+    await visibleToast(ana, 'Invitaciones anuladas');
+    if (process.env.SHOTS) await ana.screenshot({ path: `${process.env.SHOTS}/grupo.png`, fullPage: true });
+    await eva.goto(BASE + again); await eva.waitForSelector('text=Esta invitación ya no vale');
+  });
+
   await step('si la red falla después de crear un grupo o un comensal, repetir no duplica', async () => {
     const lost = async (path, again) => {
       let first = true;
