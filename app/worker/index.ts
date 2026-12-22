@@ -234,6 +234,21 @@ app.delete('/api/groups/:gid/people/:pid', async (c) => {
   return c.body(null, 204);
 });
 
+// Expulsar conserva visitas y notas: la persona queda como comensal sin cuenta. Se anulan las invitaciones para que no vuelva con un enlace que ya tenga.
+app.post('/api/groups/:gid/people/:pid/expel', async (c) => {
+  const db = c.env.DB, pid = c.req.param('pid');
+  const { group } = await requireOwner(db, c.var.user, c.req.param('gid'));
+  const m = await db.prepare('SELECT m.user_id, m.role FROM people p JOIN memberships m ON m.group_id = p.group_id AND m.user_id = p.user_id WHERE p.id = ? AND p.group_id = ?').bind(pid, group.id).first<{ user_id: string; role: 'owner' | 'member' }>();
+  if (!m) return stop(404, 'Esa persona no tiene cuenta en el grupo');
+  if (m.role === 'owner') stop(403, 'No se puede expulsar a quien administra el grupo');
+  await db.batch([
+    db.prepare('DELETE FROM memberships WHERE group_id = ? AND user_id = ?').bind(group.id, m.user_id),
+    db.prepare('UPDATE people SET user_id = NULL WHERE group_id = ? AND user_id = ?').bind(group.id, m.user_id),
+    revokeInvites(db, group.id),
+  ]);
+  return c.body(null, 204);
+});
+
 // Igual que en la v3: solo se ignoran las mayúsculas. lower() de SQLite no sirve porque se salta las letras con tilde.
 const sameName = (a: string, b: string) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
 async function requireFreeName(db: D1Database, gid: string, name: string, id: string) {
@@ -308,7 +323,15 @@ app.post('/api/groups/:gid/invites', async (c) => {
   return c.json({ url: new URL(`/unirse/${token}`, c.req.url).href }, 201);
 });
 
-const USED = 'La invitación ha caducado o ya se ha usado. Pide otra.';
+// Las personales ya usadas se conservan: quien entró con una puede volver a abrirla.
+const revokeInvites = (db: D1Database, gid: string) => db.prepare('DELETE FROM invites WHERE group_id = ? AND used_at IS NULL').bind(gid);
+app.delete('/api/groups/:gid/invites', async (c) => {
+  const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
+  await revokeInvites(c.env.DB, group.id).run();
+  return c.body(null, 204);
+});
+
+const USED = 'Esta invitación ya no vale: ha caducado, se ha anulado o ya se ha usado. Pide otra.';
 async function findInvite(db: D1Database, token: string) {
   const i = await db.prepare(`SELECT i.token_hash, i.group_id, i.role, i.person_id, i.used_at, g.name, g.is_public, p.name AS person FROM invites i
     JOIN groups g ON g.id = i.group_id AND g.deleted_at IS NULL LEFT JOIN people p ON p.id = i.person_id

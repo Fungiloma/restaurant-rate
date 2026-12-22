@@ -423,3 +423,60 @@ test('los datos mal formados dan 400 y se explican en español', async () => {
     expect([path, r.status]).toEqual([path, 400]);
   }
 });
+
+test('expulsar quita el acceso, conserva las notas y no deja volver con un enlace antiguo', async () => {
+  const { gid, me } = await newGroup(ana);
+  const token = await link(ana, gid);
+  await bea('POST', `/api/invites/${token}`, {});
+  const pid = (await bea<GroupData>('GET', `/api/groups/${gid}`)).body.people.find((p) => p.isMe)!.id;
+  const v = visit([me, pid]);
+  await save(bea, gid, v);
+  const spare = await link(bea, gid);
+  const expel = (who: Client, id: string) => who('POST', `/api/groups/${gid}/people/${id}/expel`);
+
+  expect((await expel(bea, me)).status).toBe(403);
+  expect((await expel(founder, pid)).status).toBe(403);
+  expect((await expel(owner, pid)).status).toBe(403);
+  expect((await expel(ana, me)).status).toBe(403);
+  expect((await ana('POST', `/api/groups/${gid}/people/p2/expel`)).status).toBe(404);
+
+  expect((await expel(ana, pid)).status).toBe(204);
+  expect((await bea('GET', `/api/groups/${gid}`)).status).toBe(404);
+  expect((await save(bea, gid, visit([pid]))).status).toBe(404);
+  for (const t of [token, spare]) expect((await bea('POST', `/api/invites/${t}`, {})).status).toBe(410);
+  const { body } = await ana<GroupData>('GET', `/api/groups/${gid}`);
+  expect(body.visits[0]).toMatchObject({ id: v.id, score: 8, diners: [me, pid] });
+  expect(body.people.find((p) => p.id === pid)).toMatchObject({ linked: false, active: true });
+  expect((await expel(ana, pid)).status).toBe(404);
+
+  // Con una invitación nueva recupera su sitio.
+  expect((await bea('POST', `/api/invites/${await link(ana, gid)}`, { personId: pid })).status).toBe(200);
+  expect((await bea<GroupData>('GET', `/api/groups/${gid}`)).body.visits[0]!.canEdit).toBe(true);
+});
+
+test('en el grupo público, a quien se expulsa sigue viéndolo pero no puntúa ni ve otros grupos', async () => {
+  const { gid } = await newGroup(ana);
+  expect((await founder('GET', `/api/groups/${gid}`)).status).toBe(200);
+  expect((await owner('POST', '/api/groups/fundadores/people/p2/expel')).status).toBe(204);
+  expect((await founder<GroupData>('GET', '/api/groups/fundadores')).body.group.role).toBe('guest');
+  expect((await save(founder, 'fundadores', visit(['p1']))).status).toBe(403);
+  expect((await founder('GET', `/api/groups/${gid}`)).status).toBe(404);
+  expect((await founder('POST', '/api/invites/t-p2', {})).status).toBe(410);
+});
+
+test('anular invitaciones: solo quien administra, solo en su grupo y sin afectar a quien ya entró', async () => {
+  const { gid } = await newGroup(ana), { gid: other } = await newGroup(owner);
+  const token = await link(ana, gid), elsewhere = await link(owner, other), personal = await invite('member', 'p3');
+  await bea('POST', `/api/invites/${token}`, {});
+  for (const who of [bea, founder, guest]) expect([401, 403]).toContain((await who('DELETE', `/api/groups/${gid}/invites`)).status);
+  expect((await guest('GET', `/api/invites/${token}`)).status).toBe(200);
+  expect((await ana('DELETE', `/api/groups/${gid}/invites`)).status).toBe(204);
+  expect((await guest('GET', `/api/invites/${token}`)).status).toBe(410);
+  expect((await founder('POST', `/api/invites/${token}`, {})).status).toBe(410);
+  expect((await bea('GET', `/api/groups/${gid}`)).status).toBe(200);
+  for (const t of [elsewhere, personal]) expect((await guest('GET', `/api/invites/${t}`)).status).toBe(200);
+  // La personal ya usada sigue sirviendo a quien entró con ella para abrirla en otro navegador.
+  expect((await owner('DELETE', '/api/groups/fundadores/invites')).status).toBe(204);
+  expect((await guest('GET', `/api/invites/${personal}`)).status).toBe(410);
+  expect((await founder<InviteInfo>('GET', '/api/invites/t-p2')).body.alreadyMember).toBe(true);
+});
