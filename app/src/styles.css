@@ -42,6 +42,8 @@ main { max-width: 680px; margin: 0 auto; padding: max(16px, env(safe-area-inset-
 .topbar { display: flex; align-items: center; justify-content: space-between; margin: 0 -10px 4px; min-height: 44px; }
 .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
 .where { font-weight: 600; color: var(--soft); padding-right: 10px; }
+/* Nombres largos sin espacios: se parten en lugar de ensanchar la pantalla o montarse sobre la nota. */
+.where, .btn, .chip, .crumb, .sheet h2, .plate h3, .plain li > span, .pick > span, .notice span, .toast span, .count, .editing, .join h1, .reveal-name, .reveal-line { min-width: 0; overflow-wrap: anywhere; }
 
 /* Notas */
 .score { font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.05em; font-size: 1.875rem; line-height: 1; }
@@ -56,7 +58,7 @@ main { max-width: 680px; margin: 0 auto; padding: max(16px, env(safe-area-inset-
 .rows li { overflow: hidden; }
 .row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px 18px; text-align: left; }
 a.row:hover, button.row:hover { background: var(--sunk); }
-.row-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.row-main { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .row-main strong { font-weight: 750; font-size: 1.1875rem; line-height: 1.2; letter-spacing: -.02em; }
 .pos { width: 1.6em; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--soft); }
 .board { margin-top: 4px; }
@@ -82,7 +84,7 @@ a.row:hover, button.row:hover { background: var(--sunk); }
 .rank-top { display: flex; align-items: center; gap: 8px; } .rank-top .segmented { flex: 1; padding: 3px; } .rank-top .segmented button { min-height: 34px; font-size: .875rem; }
 .filter-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 20px; background: var(--card); box-shadow: var(--lift); font-weight: 650; font-size: .875rem; } .filter-btn .icon { width: 18px; } .filter-btn[aria-expanded=true] { background: var(--sunk); }
 .filter-btn b { display: grid; place-items: center; min-width: 1.25rem; height: 1.25rem; border-radius: .625rem; background: var(--brand); color: var(--on-brand); font-size: .75rem; }
-@media (max-width: 340px) { .rank-top { gap: 6px; } .rank-top .segmented button { padding: 0 2px; font-size: .8125rem; } .filter-btn { padding: 0 9px; gap: 4px; } .filter-btn .icon { display: none; } }
+@media (max-width: 374px) { .rank-top { gap: 6px; } .rank-top .segmented button { padding: 0 2px; font-size: .8125rem; } .filter-btn { padding: 0 9px; gap: 4px; } .filter-btn .icon { display: none; } }
 .title:has(+ .rank-top) { margin-bottom: 12px; }
 .board.rows { gap: 6px; } .board li { border-radius: 16px; } .board .row { padding: 9px 14px; gap: 12px; } .board .first .row { padding-block: 14px; }
 .board .row-main strong { font-size: 1.0625rem; } .board .first strong { font-size: 1.25rem; } .board small { font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -130,7 +132,7 @@ blockquote { padding: 18px 20px; white-space: pre-line; font-size: 1.0625rem; }
 
 /* Puntuar */
 .rate { display: flex; flex-direction: column; gap: 16px; min-height: calc(100dvh - max(16px, env(safe-area-inset-top))); } .rate h1 { font-size: min(2.125rem, 11.5vw); line-height: 1.05; font-weight: 800; letter-spacing: -.045em; } .rate > * { min-width: 0; }
-.rate .topbar { margin-bottom: -8px; } .steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; } .steps li { height: 5px; border-radius: 3px; background: var(--sunk); } .steps [data-done=true] { background: var(--brand); }
+.rate .topbar { margin-bottom: -8px; } .editing { color: var(--soft); } .editing strong { color: var(--ink); } .steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; } .steps li { height: 5px; border-radius: 3px; background: var(--sunk); } .steps [data-done=true] { background: var(--brand); }
 .plate-edit { border: 0; padding: 14px 18px 18px; min-width: 0; } .plate-edit legend { float: left; width: 100%; font-weight: 700; font-size: 1.125rem; } .plate-edit legend + * { clear: both; margin: 0; }
 input.plate-name:not([type=range]) { margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font-weight: 650; font-size: 1.0625rem; }
 .taster { margin-top: 14px; } .taster-head { display: flex; align-items: center; gap: 12px; min-height: 36px; font-weight: 600; } .taster-head span { flex: 1; min-width: 0; } .taster[data-skipped=true] > .taster-head > span { color: var(--soft); }
@@ -158,8 +160,8 @@ output { font-weight: 750; font-variant-numeric: tabular-nums; min-width: 3.1em;
 @media (prefers-color-scheme: dark) { .add { background: var(--gold); color: var(--on-gold); } }
 .sheet { width: 100%; max-width: 560px; max-height: 88dvh; margin: auto auto 0; border: 0; padding: 0; border-radius: 20px 20px 0 0; background: var(--bg); color: inherit; } .sheet::backdrop { background: #120c04a6; } .sheet-body { padding: 12px 20px calc(24px + env(safe-area-inset-bottom)); } .sheet header { display: flex; align-items: center; justify-content: space-between; margin-right: -10px; } .sheet h2 { font-size: 1.25rem; }
 /* La nota final, con suspense. */
-.reveal { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; padding: 24px; background: var(--zone); color: #fff; text-align: center; overflow: hidden; }
-.reveal[open] { display: grid; align-content: center; justify-items: center; gap: 28px; } .reveal::backdrop { background: var(--zone); }
+.reveal { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; padding: 24px; background: var(--zone); color: #fff; text-align: center; overflow: hidden auto; }
+.reveal[open] { display: grid; grid-template-columns: minmax(0, 1fr); align-content: safe center; justify-items: center; gap: 28px; } .reveal::backdrop { background: var(--zone); }
 .reveal-name { font-size: 1.75rem; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; text-wrap: balance; } .reveal-line { min-height: 3em; font-size: 1.125rem; font-weight: 600; text-wrap: balance; }
 .reveal-dial { position: relative; display: grid; place-items: center; width: min(16.25rem, 80vw); aspect-ratio: 1; } .reveal-dial > * { grid-area: 1 / 1; }
 .reveal-dial strong, .rolling { font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.06em; line-height: 1; } .reveal-dial strong { font-size: min(6.5rem, 32vw); color: var(--zone-ink); } .rolling { font-size: min(4rem, 20vw); opacity: .55; }
