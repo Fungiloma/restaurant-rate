@@ -76,7 +76,7 @@ function App() {
     <div className="app" data-full={full}>
       <main>
         {tab && <header className="title">
-          <h1>{path === '/' ? 'Restaurantes' : tab[1]}</h1>
+          <h1>{path === '/' && <img src="/icons/logo.svg" alt="" />}{path === '/' ? 'Restaurantes' : tab[1]}</h1>
           {path !== '/cuenta' && <button className="switcher" onClick={() => setGroups(true)} aria-label={`Cambiar de grupo. Actual: ${data?.group.name ?? ''}`}>{data?.group.name ?? 'Grupos'}<Icon name="down" /></button>}
         </header>}
         {tab && !s.online && <p className="notice" role="status">Sin conexión. Ves los últimos datos guardados.</p>}

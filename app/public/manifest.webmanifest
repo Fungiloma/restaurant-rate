@@ -1,6 +1,6 @@
 {
   "id": "/", "name": "Restaurant Rater", "short_name": "Rater", "description": "Las notas de los restaurantes que visitamos, plato a plato.",
-  "lang": "es", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#1b3a9b", "theme_color": "#1b3a9b",
+  "lang": "es", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#faf5ea", "theme_color": "#faf5ea",
   "categories": ["food", "lifestyle"],
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

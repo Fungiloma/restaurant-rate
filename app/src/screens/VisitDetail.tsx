@@ -5,6 +5,7 @@ import { byScore, fmt, fmtDate, fmtDelta, fmtEuro, placeKey, tone } from '../lib
 import { back, go, link } from '../router.ts';
 import { api, attempt, discardPending, forcePending, loadGroup, set, toast, useStore } from '../store.ts';
 import { Empty, Icon, Score, shareLink, Sheet } from '../ui.tsx';
+import { zoneOf, zoneStyle } from '../zones.ts';
 
 export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const s = useStore();
@@ -13,6 +14,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   if (!v) return <><header className="topbar"><button className="icon-btn" onClick={() => back()} aria-label="Volver"><Icon name="back" /></button></header><Empty title="Esta visita ya no está"><p>Puede que se haya borrado.</p><a className="btn" {...link('/')}>Ver restaurantes</a></Empty></>;
 
   const b = breakdown(v);
+  const zone = zoneOf(v.country, v.city);
   const pending = s.pending.find((p) => p.visit.id === id);
   const name = (pid: string) => data.people.find((p) => p.id === pid)?.name ?? 'Alguien';
   const plates = [...v.starters, ...v.mains, ...v.desserts].map((p) => ({ p, score: plateScore(p, v.diners) })).filter((x) => x.score !== null).sort(byScore);
@@ -45,10 +47,20 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
 
   return (
     <>
+      <div className={`banner ${zone.pattern}`} style={zoneStyle(zone)}>
       <header className="topbar">
         <button className="icon-btn" onClick={() => back()} aria-label="Volver"><Icon name="back" /></button>
         <button className="icon-btn" onClick={share} aria-label="Compartir"><Icon name="share" /></button>
       </header>
+      <div className="hero">
+        <p>{v.category} · {v.city}{zone.name && !v.city.includes(zone.name) && zone.name !== v.country ? `, ${zone.name}` : ''}, {v.country}</p>
+        <h1>{v.restaurant}</h1>
+        <div className="hero-score"><Score value={b.final} size="xl" />
+          <dl><div><dt>Comida</dt><dd>{fmt(b.base)}</dd></div><div><dt>Servicio</dt><dd>{fmtDelta(b.service)}</dd></div><div><dt>Precio</dt><dd>{fmtDelta(b.price)}</dd></div></dl></div>
+        <p>{fmtDate(v.visitedAt)}{v.pricePerPerson !== null && ` · ${fmtEuro(v.pricePerPerson)} por persona`}</p>
+        <p>{v.diners.map(name).join(', ')}</p>
+      </div>
+      </div>
       {pending && (
         <div className={`notice ${pending.error ? 'bad' : ''}`} role="status">
           {pending.error ? <><strong>No se ha podido subir.</strong> {pending.error}.
@@ -58,14 +70,6 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
             : s.me?.user ? 'Guardada en este móvil. Se subirá cuando haya conexión.' : 'Guardada en este móvil. Inicia sesión en Cuenta para subirla.'}
         </div>
       )}
-      <div className="hero">
-        <p>{v.category} · {v.city}, {v.country}</p>
-        <h1>{v.restaurant}</h1>
-        <div className="hero-score"><Score value={b.final} size="xl" />
-          <dl><div><dt>Comida</dt><dd>{fmt(b.base)}</dd></div><div><dt>Servicio</dt><dd>{fmtDelta(b.service)}</dd></div><div><dt>Precio</dt><dd>{fmtDelta(b.price)}</dd></div></dl></div>
-        <p>{fmtDate(v.visitedAt)}{v.pricePerPerson !== null && ` · ${fmtEuro(v.pricePerPerson)} por persona`}</p>
-        <p>{v.diners.map(name).join(', ')}</p>
-      </div>
       {v.note && <blockquote>{v.note}</blockquote>}
       <Course title="Entrantes" plates={v.starters} score={b.starters} />
       <Course title="Principales" plates={v.mains} score={b.mains} />

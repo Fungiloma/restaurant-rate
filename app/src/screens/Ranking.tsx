@@ -4,15 +4,16 @@ import type { GroupData, Visit } from '../../shared/types.ts';
 import { byScore, groupBy, mean, places, plural } from '../lib.ts';
 import { link } from '../router.ts';
 import { Empty, Icon, Score, Segmented } from '../ui.tsx';
+import { zoneOf, zoneStyle, type Zone } from '../zones.ts';
 
 type Tab = 'places' | 'areas' | 'plates' | 'people';
-interface Entry { key: string; title: string; sub: string; score: number | null; href?: string; open?: () => void }
+interface Entry { key: string; title: string; sub: string; score: number | null; zone?: Zone; href?: string; open?: () => void }
 
 const Board = ({ items }: { items: Entry[] }) => (
   <ol className="rows board">
     {items.map((it, i) => {
       const inner = <><span className="pos">{i + 1}</span><span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
-      return <li key={it.key} className={i === 0 ? 'first' : ''}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : it.open ? <button className="row" onClick={it.open}>{inner}</button> : <div className="row">{inner}</div>}</li>;
+      return <li key={it.key} className={i === 0 ? `first ${it.zone?.pattern ?? 'tile'}` : ''} style={zoneStyle(it.zone ?? zoneOf(''))}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : it.open ? <button className="row" onClick={it.open}>{inner}</button> : <div className="row">{inner}</div>}</li>;
     })}
   </ol>
 );
@@ -24,23 +25,23 @@ export function Ranking({ data }: { data: GroupData }) {
   if (!data.visits.length) return <Empty title="Todavía no hay ranking"><p>Aparecerá con el primer restaurante puntuado.</p></Empty>;
   const href = (v: Visit) => `/visita/${data.group.id}/${v.id}`;
   const all = places(data.visits);
-  const placeRows = (ps: typeof all): Entry[] => [...ps].sort(byScore).map((p) => ({ key: p.key, title: p.latest.restaurant, sub: `${p.latest.category} · ${p.latest.city}`, score: p.score, href: href(p.latest) }));
+  const placeRows = (ps: typeof all): Entry[] => [...ps].sort(byScore).map((p) => ({ key: p.key, title: p.latest.restaurant, sub: `${p.latest.category} · ${p.latest.city}`, score: p.score, zone: zoneOf(p.latest.country, p.latest.city), href: href(p.latest) }));
 
   let items: Entry[];
   let up: (() => void) | null = null;
   if (tab === 'places') items = placeRows(all);
   else if (tab === 'areas') {
     const countries = groupBy(all, (p) => p.latest.country);
-    const area = (gs: typeof countries, open: (l: string) => void) => gs.map((g): Entry => ({
-      key: g.label, title: g.label, sub: `${plural(g.items.length, 'restaurante')} · mejor: ${[...g.items].sort(byScore)[0]!.latest.restaurant}`, score: mean(g.items.map((p) => p.score).filter((s) => s !== null)), open: () => open(g.label) })).sort(byScore);
+    const area = (gs: typeof countries, open: (l: string) => void, zone: (l: string) => Zone) => gs.map((g): Entry => ({
+      key: g.label, title: g.label, sub: `${plural(g.items.length, 'restaurante')} · mejor: ${[...g.items].sort(byScore)[0]!.latest.restaurant}`, score: mean(g.items.map((p) => p.score).filter((s) => s !== null)), zone: zone(g.label), open: () => open(g.label) })).sort(byScore);
     const cities = groupBy(countries.find((g) => g.label === country)?.items ?? [], (p) => p.latest.city);
     if (city) { items = placeRows(cities.find((g) => g.label === city)?.items ?? []); up = () => setCity(''); }
-    else if (country) { items = area(cities, setCity); up = () => setCountry(''); }
-    else items = area(countries, setCountry);
+    else if (country) { items = area(cities, setCity, (l) => zoneOf(country, l)); up = () => setCountry(''); }
+    else items = area(countries, setCountry, (l) => zoneOf(l));
   } else if (tab === 'plates') {
     items = data.visits.flatMap((v) => [...v.starters, ...v.mains, ...v.desserts]
       .filter((p) => p.name && !/^(entrante|principal|postre)( \d+| de .+)?$/i.test(p.name))
-      .map((p): Entry => ({ key: `${v.id}/${p.id}`, title: p.name, sub: v.restaurant, score: plateScore(p, v.diners), href: href(v) }))).sort(byScore).slice(0, 50);
+      .map((p): Entry => ({ key: `${v.id}/${p.id}`, title: p.name, sub: v.restaurant, score: plateScore(p, v.diners), zone: zoneOf(v.country, v.city), href: href(v) }))).sort(byScore).slice(0, 50);
   } else {
     items = data.people.flatMap((person): Entry[] => {
       const vs = data.visits.filter((v) => v.diners.includes(person.id));

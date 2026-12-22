@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 const dist = new URL('../dist/', import.meta.url);
 const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())
   .map((f) => `${f.parentPath}/${f.name}`.replaceAll('//', '/').slice(dist.pathname.length))
-  .filter((f) => !['sw.js', '_headers'].includes(f) && !/(latin-ext|vietnamese).*woff2$/.test(f)).sort();
+  .filter((f) => !['sw.js', '_headers', 'icons/icon-512.png', 'icons/icon-maskable-512.png'].includes(f) && !/(latin-ext|vietnamese).*woff2$/.test(f)).sort();
 const hash = createHash('sha256');
 for (const f of files) hash.update(f).update(readFileSync(new URL(f, dist)));
 const version = hash.digest('hex').slice(0, 12);
