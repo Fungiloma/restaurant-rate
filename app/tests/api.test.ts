@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { getPlatformProxy } from 'wrangler';
 import app from '../worker/index.ts';
 import { sha256 } from '../worker/auth.ts';
@@ -207,4 +207,160 @@ test('solo se elimina a un comensal que no sale en ninguna visita', async () => 
   expect((await founder('DELETE', `/api/groups/fundadores/people/${id}`)).status).toBe(403);
   expect((await owner('DELETE', `/api/groups/fundadores/people/${id}`)).status).toBe(204);
   expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.people.map((p) => p.id)).not.toContain(id);
+});
+
+// ── Acceso con Google simulado ──────────────────────────────────────────────
+afterEach(() => { vi.unstubAllGlobals(); });
+const GOOGLE = { GOOGLE_CLIENT_ID: 'cliente', GOOGLE_CLIENT_SECRET: 'secreto' };
+/** Va a Google y vuelve. `claims` y `back` alteran lo que respondería Google. */
+const google = async (o: { claims?: object; state?: string; to?: string } = {}) => {
+  const env = { DB: db, ...GOOGLE };
+  const out = await app.request(`${ORIGIN}/auth/google?return=${encodeURIComponent(o.to ?? '/grupo')}`, {}, env);
+  const ask = new URL(out.headers.get('location')!).searchParams;
+  const flow = out.headers.get('set-cookie')!.split(';')[0]!;
+  const sent: URLSearchParams[] = [];
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    sent.push(init.body as URLSearchParams);
+    const claims = { iss: 'https://accounts.google.com', aud: 'cliente', exp: Date.now() / 1000 + 60, nonce: ask.get('nonce'), email_verified: true, sub: 'g-1', email: 'nora@example.com', given_name: 'Nora', ...o.claims };
+    return Response.json({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` });
+  });
+  const r = await app.request(`${ORIGIN}/auth/callback?code=c&state=${o.state ?? ask.get('state')}`, { headers: { cookie: flow } }, env);
+  const session = r.headers.getSetCookie().find((c) => c.startsWith('__Host-session='))?.split(';')[0];
+  return { ask, sent, session, to: new URL(r.headers.get('location')!, ORIGIN).href };
+};
+
+test('entrar con Google crea la cuenta, abre sesión y vuelve a donde se estaba', async () => {
+  const r = await google();
+  expect(r.to).toBe(`${ORIGIN}/grupo`);
+  expect((await client(r.session)<Me>('GET', '/api/me')).body.user).toMatchObject({ name: 'Nora', email: 'nora@example.com' });
+  expect(r.ask.get('code_challenge')).toBe(await sha256(r.sent[0]!.get('code_verifier')!));
+});
+
+test('no se abre sesión si la respuesta de Google no es la de esta petición', async () => {
+  for (const o of [{ state: 'otro' }, ...[{ nonce: 'otro' }, { nonce: undefined }, { aud: 'otra' }, { iss: 'https://otro.example' }, { exp: Date.now() / 1000 - 60 }, { email_verified: false }].map((claims) => ({ claims }))]) {
+    const r = await google(o);
+    expect(r.session, JSON.stringify(o)).toBeUndefined();
+    expect(r.to).toBe(`${ORIGIN}/?error=login`);
+  }
+});
+
+test('después de entrar nunca se sale de la app', async () => {
+  for (const to of ['https://otro.example', '//otro.example', '/\\otro.example', '/\t/otro.example', '\t//otro.example', '/.//otro.example', 'javascript:alert(1)', 'http://']) {
+    expect(new URL((await google({ to })).to).origin, JSON.stringify(to)).toBe(ORIGIN);
+    const dev = await guest('GET', `/auth/dev?name=Eva&return=${encodeURIComponent(to)}`);
+    expect(new URL(dev.res.headers.get('location')!, ORIGIN).origin, JSON.stringify(to)).toBe(ORIGIN);
+  }
+  expect((await google({ to: '/visita/g/v?x=1' })).to).toBe(`${ORIGIN}/visita/g/v?x=1`);
+});
+
+test('una sesión caducada no vale', async () => {
+  expect((await ana<Me>('GET', '/api/me')).body.user).not.toBeNull();
+  await db.prepare('UPDATE sessions SET expires_at = ?').bind(Date.now() - 1).run();
+  expect((await ana<Me>('GET', '/api/me')).body.user).toBeNull();
+  expect((await ana('POST', '/api/groups', { name: 'x' })).status).toBe(401);
+});
+
+// ── Permisos ────────────────────────────────────────────────────────────────
+test('una invitación caducada no vale', async () => {
+  const { gid } = await newGroup(ana);
+  const token = await link(ana, gid);
+  await db.prepare('UPDATE invites SET expires_at = ? WHERE group_id = ?').bind(Date.now() - 1, gid).run();
+  expect((await bea('GET', `/api/invites/${token}`)).status).toBe(410);
+  expect((await bea('POST', `/api/invites/${token}`, {})).status).toBe(410);
+  expect((await bea('GET', `/api/groups/${gid}`)).status).toBe(404);
+});
+
+test('la papelera es de los miembros, y cada uno restaura lo suyo', async () => {
+  const v = visit(['p1']);
+  await save(owner, 'fundadores', v);
+  await owner('DELETE', `/api/groups/fundadores/visits/${v.id}`);
+  const restore = (who: Client) => who('POST', `/api/groups/fundadores/visits/${v.id}/restore`);
+  expect((await guest('GET', '/api/groups/fundadores/trash')).status).toBe(401);
+  expect((await ana('GET', '/api/groups/fundadores/trash')).status).toBe(403);
+  expect((await founder<Visit[]>('GET', '/api/groups/fundadores/trash')).body).toEqual([]);
+  expect((await guest('POST', `/api/groups/fundadores/visits/${v.id}/restore`)).status).toBe(401);
+  expect((await ana('POST', `/api/groups/fundadores/visits/${v.id}/restore`)).status).toBe(403);
+  expect((await restore(founder)).status).toBe(403);
+  expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits).toHaveLength(0);
+  expect((await restore(owner)).status).toBe(204);
+});
+
+test('solo quien administra cambia el nombre de un comensal', async () => {
+  const rename = (who: Client) => who('PATCH', '/api/groups/fundadores/people/p3', { name: 'Nuevo' });
+  for (const [who, status] of [[guest, 401], [ana, 403], [founder, 403], [owner, 204]] as const) expect((await rename(who)).status).toBe(status);
+});
+
+// ── Comensales e invitaciones ───────────────────────────────────────────────
+test('no hay dos comensales que solo se distingan por las mayúsculas, salvo al unirse', async () => {
+  const add = (name: string) => owner('POST', '/api/groups/fundadores/people', { id: crypto.randomUUID(), name });
+  expect((await add('Ángel')).status).toBe(201);
+  expect((await add('ángel')).status).toBe(409);
+  expect((await add('A\u0301NGEL')).status).toBe(409);
+  expect((await owner('PATCH', '/api/groups/fundadores/people/p3', { name: 'ÁNGEL' })).status).toBe(409);
+  expect((await owner('PATCH', '/api/groups/fundadores/people/p3', { name: 'P3' })).status).toBe(204);
+  const { gid } = await newGroup(ana);
+  await ana('POST', `/api/groups/${gid}/people`, { id: crypto.randomUUID(), name: 'Bea' });
+  expect((await bea('POST', `/api/invites/${await link(ana, gid)}`, {})).status).toBe(200);
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.name)).toEqual(['Ana', 'Bea', 'Bea']);
+});
+
+test('si no se puede usar una invitación personal, no se gasta', async () => {
+  const token = await invite('member', 'p3');
+  const use = () => ana('POST', `/api/invites/${token}`, {});
+  await owner('PUT', '/api/groups/fundadores/people/p3/active', { active: false });
+  const hidden = await use();
+  expect(hidden.status).toBe(409);
+  expect(hidden.body.error).toMatch(/oculta/);
+  await owner('PUT', '/api/groups/fundadores/people/p3/active', { active: true });
+  // Un fallo a mitad (aquí, un vínculo que ya existía) lo deshace todo.
+  const { user } = (await ana<Me>('GET', '/api/me')).body;
+  await db.prepare("INSERT INTO people (id, group_id, name, user_id, created_at) VALUES ('px', 'fundadores', 'x', ?, 1)").bind(user!.id).run();
+  expect((await use()).status).toBe(500);
+  expect(await db.prepare("SELECT used_at FROM invites WHERE person_id = 'p3'").first('used_at')).toBeNull();
+  await db.prepare("DELETE FROM people WHERE id = 'px'").run();
+  expect((await Promise.all([use(), use()])).map((r) => r.status)).toEqual([200, 200]);
+  expect((await ana<GroupData>('GET', '/api/groups/fundadores')).body.group.role).toBe('member');
+  expect((await bea('POST', `/api/invites/${token}`, {})).status).toBe(410);
+});
+
+test('dos personas que abren a la vez la misma invitación personal: solo entra una', async () => {
+  const token = await invite('member', 'p3');
+  const r = await Promise.all([ana, bea].map((who) => who('POST', `/api/invites/${token}`, {})));
+  expect(r.filter((x) => x.status === 200)).toHaveLength(1);
+  expect(await db.prepare("SELECT count(*) AS n FROM memberships WHERE group_id = 'fundadores'").first('n')).toBe(3);
+});
+
+// ── Importar y mensajes ─────────────────────────────────────────────────────
+test('dos comensales con el mismo nombre en la copia siguen siendo dos', async () => {
+  const { gid, me } = await newGroup(ana);
+  const copy = { people: [{ id: 'x1', name: 'Ana' }, { id: 'x2', name: 'ana' }], visits: [visit(['x1', 'x2'], 'doble')] };
+  expect((await ana('POST', `/api/groups/${gid}/import`, copy)).body).toEqual({ people: 1, visits: 1 });
+  const [v] = (await ana<GroupData>('GET', `/api/groups/${gid}`)).body.visits;
+  expect(v!.diners).toEqual([me, 'x2']);
+  expect((await save(ana, gid, { ...visit([me, 'x2'], 'doble'), note: 'editada' }, 1)).status).toBe(200);
+  expect((await ana('POST', `/api/groups/${gid}/import`, copy)).body).toEqual({ people: 0, visits: 0 });
+});
+
+test('si una visita de la copia no vale, se dice cuál y no se importa nada', async () => {
+  const old = (id: string, restaurantName: string, o: object = {}) => ({ id, date: 1_600_000_000_000, restaurantName, category: 'Bar', city: 'Lugo', country: 'España', diners: ['p1'], mains: [{ id: 'a', name: 'A', scores: { p1: 9 } }], ...o });
+  const r = await owner('POST', '/api/groups/fundadores/import', { people: [{ id: 'p1', name: 'p1' }], visits: [old('o1', 'Buena'), old('o2', 'Casa Coja', { city: undefined }), old('o3', 'Otra', { country: '' }), old('o4', 'Rota', { mains: undefined })] });
+  expect(r.status).toBe(400);
+  expect(r.body.error).toBe('No se ha importado nada. «Casa Coja»: Falta la ciudad. «Otra»: Falta el país. «Rota»: Datos no válidos');
+  expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits).toEqual([]);
+});
+
+test('los datos mal formados dan 400 y se explican en español', async () => {
+  const error = async (o: object) => (await save(owner, 'fundadores', visit(['p1'], undefined, o))).body.error;
+  expect(await error({ restaurant: ' ' })).toBe('Falta el nombre del restaurante');
+  expect(await error({ visitedAt: -1 })).toBe('Revisa la fecha');
+  expect(await error({ pricePerPerson: 1e9 })).toBe('Revisa el precio por persona');
+  expect(await error({ starters: [{ id: 'x', name: 'x', scores: { p1: 11 }, skipped: [] }] })).toBe('Revisa los entrantes');
+  expect(await error({ diners: ['p1', 'p1'] })).toBe('Hay comensales repetidos');
+  expect((await owner('PATCH', '/api/me', { name: '' })).body.error).toBe('Escribe un nombre');
+  expect((await owner('PATCH', '/api/me', {})).body.error).toBe('Falta el nombre');
+  const cookie = (await client()('GET', '/auth/dev?name=Owner')).res.headers.get('set-cookie')!.split(';')[0]!;
+  for (const [method, path] of [['PATCH', '/api/me'], ['POST', '/api/groups'], ['POST', '/api/groups/fundadores/people'], ['PUT', '/api/groups/fundadores/visits/x'], ['POST', '/api/groups/fundadores/import']] as const) {
+    const r = await app.request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie }, body: '{mal' }, { DB: db, DEV_LOGIN: '1' });
+    expect([path, r.status]).toEqual([path, 400]);
+  }
 });

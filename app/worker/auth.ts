@@ -15,7 +15,11 @@ export const randomToken = () => b64url(crypto.getRandomValues(new Uint8Array(32
 export const sha256 = async (s: string) => b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
 
 /** Solo rutas internas: evita redirecciones abiertas. */
-const safePath = (p: string | undefined) => (p && /^\/(?![/\\])/.test(p) ? p : '/');
+const safePath = (c: C, path = '/') => {
+  const { origin } = new URL(c.req.url);
+  const url = URL.canParse(path, origin) ? new URL(path, origin) : null;
+  return url?.origin === origin ? url.href : '/';
+};
 
 const cookie = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as const;
 
@@ -46,7 +50,7 @@ export async function signOut(c: C) {
 
 export async function startGoogle(c: C) {
   if (!c.env.GOOGLE_CLIENT_ID) return c.redirect('/?error=login');
-  const flow = { state: randomToken(), nonce: randomToken(), verifier: randomToken(), back: safePath(c.req.query('return')) };
+  const flow = { state: randomToken(), nonce: randomToken(), verifier: randomToken(), back: safePath(c, c.req.query('return')) };
   setCookie(c, FLOW, encodeURIComponent(JSON.stringify(flow)), { ...cookie, maxAge: 600 });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
@@ -80,7 +84,7 @@ export async function finishGoogle(c: C) {
     && claims.exp * 1000 > Date.now() && claims.nonce === flow.nonce && claims.email_verified === true;
   if (!valid) return c.redirect('/?error=login');
   await signIn(c, claims.sub, claims.email, claims.given_name || claims.name || claims.email);
-  return c.redirect(safePath(flow.back));
+  return c.redirect(safePath(c, flow.back));
 }
 
 /** Acceso de desarrollo: exige la variable DEV_LOGIN y que el host sea local. */
@@ -89,5 +93,5 @@ export async function devLogin(c: C) {
   if (!devLoginEnabled(c)) return c.notFound();
   const name = (c.req.query('name') || 'Prueba').slice(0, 40);
   await signIn(c, `dev:${name}`, `${encodeURIComponent(name.toLowerCase())}@example.com`, name);
-  return c.redirect(safePath(c.req.query('return')));
+  return c.redirect(safePath(c, c.req.query('return')));
 }

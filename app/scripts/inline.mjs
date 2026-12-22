@@ -29,6 +29,7 @@ export default {
     const { pathname } = new URL(request.url);
     if (/^\\/(api|auth)\\//.test(pathname)) return app.fetch(request, env, ctx);
     if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 });
+    if (pathname.startsWith('/assets/') && !files.has(pathname)) return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
     const [body, type, etag] = files.get(pathname) ?? files.get(pathname + '.html') ?? files.get('/index.html');
     const headers = new Headers({ 'Content-Type': type, ETag: etag, 'Cache-Control': 'public, max-age=0, must-revalidate' });
     for (const [path, set] of rules) if (path.endsWith('*') ? pathname.startsWith(path.slice(0, -1)) : pathname === path) for (const [k, v] of Object.entries(set)) headers.set(k, v);
