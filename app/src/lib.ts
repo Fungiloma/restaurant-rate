@@ -1,4 +1,4 @@
-import type { Visit } from '../shared/types.ts';
+import type { GroupData, Person, Visit } from '../shared/types.ts';
 
 /** toFixed y no Intl: en los empates redondean distinto y las notas deben verse igual que en la v3. */
 const two = { format: (n: number) => n.toFixed(2).replace('.', ',') };
@@ -11,6 +11,8 @@ export const plural = (n: number, one: string, many = one + 's') => `${n} ${n ==
 /** Color según la nota que se ve: un 7,997 se muestra como 8,00. */
 export const tone = (x: number | null, n = x === null ? null : Number(x.toFixed(2))) => (n === null ? 'none' : n >= 8 ? 'top' : n >= 6 ? 'good' : n >= 4 ? 'meh' : 'bad');
 export const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+/** A quien se ha eliminado del grupo puede seguir en una visita sin subir: tiene que verse para poder quitarlo. */
+export const personIn = (data: GroupData, id: string): Person => data.people.find((p) => p.id === id) ?? { id, name: 'Comensal eliminado', linked: false, isMe: false, active: false };
 export const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
 export interface Place { key: string; latest: Visit; visits: Visit[]; score: number | null }

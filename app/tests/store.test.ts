@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { GroupData, VisitInput } from '../shared/types.ts';
+import type { GroupData, Visit, VisitInput } from '../shared/types.ts';
 
 const KEY = 'restaurant-rater';
 const person = (id: string) => ({ id, name: id, linked: false, isMe: false, active: true });
@@ -11,21 +11,26 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 
 /** Servidor mínimo. `hold` deja las peticiones que coincidan esperando hasta que se suelten. */
 let down: boolean, user: object | null, puts: string[], groups: string[], saved: Map<string, { visit: VisitInput; version: number }>, hold: { match: string; go: Promise<void> } | null;
+/** `busy`: responde 429 a las subidas. `clash`: ya hay un comensal con ese nombre. */
+let busy: boolean, clash: boolean;
 let calls: string[], disk: Map<string, string>, full: boolean, on: Record<string, ((e: object) => void)[]>;
 beforeEach(() => {
-  down = false; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; on = {};
+  down = false; busy = false; clash = false; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; on = {};
   const listen = (t: string, f: (e: object) => void) => (on[t] ??= []).push(f);
   vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error('lleno'); disk.set(k, v); }, removeItem: (k: string) => disk.delete(k) });
   vi.stubGlobal('addEventListener', listen);
   vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: listen });
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     calls.push(`${init.method} ${path}`);
+    const me = user;
     if (hold && path.includes(hold.match)) await hold.go;
     if (down) throw new TypeError('sin red');
-    if (path === '/api/me') return reply(200, { user, groups: groups.map((id) => ({ id, name: id, isPublic: id === 'g1', role: 'member' })), devLogin: false });
+    if (path === '/api/me') return reply(200, { user: me, groups: groups.map((id) => ({ id, name: id, isPublic: id === 'g1', role: 'member' })), devLogin: false });
     const [, , , gid = '', , vid = ''] = path.split('/');
     if (!groups.includes(gid)) return reply(404, { error: 'No existe ese grupo' });
+    if (init.method === 'POST') return clash ? reply(409, { error: 'Ya existe esa persona' }) : reply(201, {});
     if (init.method === 'PUT') {
+      if (busy) return reply(429, { error: 'Demasiadas peticiones' });
       if (!user) return reply(401, { error: 'Inicia sesión para continuar' });
       const { visit: v, baseVersion } = JSON.parse(init.body as string);
       puts.push(v.note);
@@ -34,7 +39,7 @@ beforeEach(() => {
       if (!old || JSON.stringify(old.visit) !== JSON.stringify(v)) saved.set(vid, { visit: v, version: (old?.version ?? 0) + 1 });
       return reply(200, { ...v, score: 7, version: saved.get(vid)!.version, createdBy: 'u', canEdit: true });
     }
-    return reply(200, { group: { id: gid, name: gid, isPublic: false, role: 'member' }, people: [person('a')], visits: [] } satisfies GroupData);
+    return reply(200, { group: { id: gid, name: gid, isPublic: false, role: 'member' }, people: [person('a')], visits: [...saved.values()].map((s) => ({ ...s.visit, score: 7, version: s.version, createdBy: 'u', canEdit: true })) } satisfies GroupData);
   });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -188,4 +193,116 @@ test('los datos de un grupo que desaparece se conservan mientras quede algo sin 
   a.discardPending('v1');
   await a.sync();
   expect(a.get().data.g2).toBeUndefined();
+});
+
+test('con el móvil lleno, lo que guarde otra pestaña no borra lo que solo está en memoria', async () => {
+  const a = await tab(), b = await tab();
+  await a.sync(); await b.sync();
+  down = true; full = true;
+  a.saveVisit('g1', visit('v1', 'sin sitio'), 0);
+  full = false;
+  b.set({ gid: 'g2' }); b.set({ draft: null });
+  a.set({ syncing: false });
+  expect(a.get().pending).toMatchObject([{ visit: { note: 'sin sitio' } }]);
+});
+
+test('los datos del grupo de un borrador se conservan aunque el grupo desaparezca', async () => {
+  const a = await tab();
+  await a.loadGroup('g2');
+  a.set({ draft: { gid: 'g2', visit: visit('v1'), baseVersion: 0, step: 1 } });
+  groups = ['g1'];
+  await a.sync();
+  expect(a.get().data.g2?.people).toHaveLength(1);
+});
+
+test('«Guardar la mía» deja el borrador de esa visita sobre la versión recién guardada', async () => {
+  const a = await tab();
+  await a.sync();
+  saved.set('v1', { visit: visit('v1', 'ajena'), version: 3 });
+  a.saveVisit('g1', visit('v1', 'mía'), 1);
+  await a.sync();
+  const [p] = a.get().pending;
+  expect(p).toMatchObject({ status: 409 });
+  a.set({ draft: { gid: 'g1', visit: visit('v1', 'más cambios'), baseVersion: 1, step: 0 } });
+  await a.forcePending(p!);
+  expect(saved.get('v1')).toMatchObject({ version: 4, visit: { note: 'mía' } });
+  expect(a.get()).toMatchObject({ pending: [], draft: { baseVersion: 4 } });
+});
+
+test('si el servidor pide esperar, la visita no se da por rechazada', async () => {
+  vi.useFakeTimers();
+  const a = await tab();
+  busy = true;
+  a.saveVisit('g1', visit('v1'), 0);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls.some((c) => c.startsWith('PUT'))).toBe(true);
+  expect(a.get().pending[0]!.error).toBeUndefined();
+  busy = false;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(a.get().pending).toEqual([]);
+});
+
+test('una edición sin cambios no cuenta como borrador; una de una versión anterior de la app, sí', async () => {
+  const a = await tab();
+  const v: Visit = { ...visit('v1', 'nota'), score: 7, version: 3, createdBy: 'u', canEdit: true };
+  const draft = a.editDraft('g1', v);
+  expect(draft.visit).toEqual(visit('v1', 'nota'));
+  a.set({ draft });
+  expect(a.openDraft(a.get())).toBeNull();
+  a.set({ draft: { ...draft, visit: { ...draft.visit, note: 'otra' } } });
+  expect(a.openDraft(a.get())).not.toBeNull();
+  // Escribir y deshacer es no haber cambiado nada, y pasar por la mesa no cuenta aunque deje platos de más.
+  const extra = { id: 'm2', name: 'x', dinerId: 'b', scores: {}, skipped: [] };
+  a.set({ draft: { ...draft, visit: { ...draft.visit, mains: [...draft.visit.mains, extra] } } });
+  expect(a.openDraft(a.get())).toBeNull();
+  const { original: _, ...old } = draft;
+  a.set({ draft: old });
+  expect(a.openDraft(a.get())).not.toBeNull();
+  expect(a.isEdit(a.get(), old)).toBe(true);
+  expect(a.isEdit(a.get(), { ...old, baseVersion: 0 })).toBe(false);
+});
+
+test('lo rechazado se puede reintentar cuando se arregla la causa', async () => {
+  const a = await tab();
+  groups = ['g1'];
+  a.saveVisit('g2', visit('v1'), 2);
+  await a.sync();
+  expect(a.get().pending).toMatchObject([{ status: 404 }]);
+  groups = ['g1', 'g2'];
+  await a.sync();
+  expect(a.get().pending).toHaveLength(1);
+  await a.retryPending(a.get().pending[0]!);
+  expect(a.get().pending).toEqual([]);
+  expect(saved.has('v1')).toBe(true);
+});
+
+test.each(['/api/me', '/groups/g2'])('cerrar sesión con %s a medias no vuelve a guardar datos personales', async (path) => {
+  const a = await tab(), b = await tab();
+  for (const t of [a, b]) {
+    t.set({ gid: 'g2' });
+    await a.sync(); await b.sync();
+    const release = holding(path), before = calls.length;
+    const done = t.sync();
+    await until(() => calls.slice(before).some((c) => c.includes(path)));
+    hold = null;
+    user = null; groups = ['g1'];
+    // Quien cierra es siempre la primera pestaña: la petición atrasada puede ser suya o de la otra.
+    a.clearLocal();
+    const after = a.sync();
+    if (t === b) await after;
+    release();
+    await done; await after;
+    expect(disk.get(KEY)).not.toContain('u@example.com');
+    expect(a.get().online && t.get().online).toBe(true);
+    expect(Object.keys(stored().data)).not.toContain('g2');
+    user = { id: 'u', name: 'U', email: 'u@example.com' }; groups = ['g1', 'g2'];
+  }
+});
+
+test('si ya existe ese comensal, se recarga la lista antes de decirlo', async () => {
+  const a = await tab();
+  await a.sync();
+  clash = true;
+  await expect(a.addPerson('g2', { id: 'n', name: 'a' })).rejects.toMatchObject({ status: 409 });
+  expect(a.get().data.g2!.people).toHaveLength(1);
 });

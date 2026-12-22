@@ -10,21 +10,22 @@ import { Places } from './screens/Places.tsx';
 import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
-import { api, get, groupView, loadGroup, OFFLINE, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
+import { api, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
 import { Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
 
 function Groups({ onClose }: { onClose: () => void }) {
   const { me, gid } = useStore();
-  const [name, setName] = useState('');
+  // Repetir tras un fallo de red envía el mismo identificador: no se crean dos grupos.
+  const [form, setForm] = useState({ id: '', name: '' });
   const [busy, run] = useAction();
   const pick = (id: string) => { selectGroup(id); onClose(); };
   return (
     <Sheet title="Grupos" onClose={onClose}>
       <ul className="plain">{me?.groups.map((g) => <li key={g.id}><button className="pick" aria-current={g.id === gid} onClick={() => pick(g.id)}><span>{g.name}<small>{ROLE[g.role]}</small></span>{g.id === gid && <Icon name="check" />}</button></li>)}</ul>
-      {me?.user ? <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { const g = await api<GroupSummary>('POST', '/groups', { name }); await refreshMe(); pick(g.id); }); }}>
-        <label>Crear un grupo privado<input value={name} maxLength={60} placeholder="Nombre del grupo" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={busy || !name.trim()}>Crear</button>
+      {me?.user ? <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { const g = await api<GroupSummary>('POST', '/groups', form); await refreshMe(); pick(g.id); }); }}>
+        <label>Crear un grupo privado<input value={form.name} maxLength={60} placeholder="Nombre del grupo" onChange={(e) => setForm({ id: crypto.randomUUID(), name: e.target.value })} /></label><button className="btn" disabled={busy || !form.name.trim()}>Crear</button>
         <p className="hint">Lo verán sus miembros y los fundadores.</p></form>
         : <><p>Entra para crear tu propio grupo.</p><SignIn /></>}
     </Sheet>
@@ -38,6 +39,7 @@ function App() {
   const path = usePath();
   const [groups, setGroups] = useState(false);
   const [signIn, setSignIn] = useState(false);
+  const [other, setOther] = useState(false);
   const [, section, a = '', b = ''] = path.split('/').map(decodeURIComponent);
   const gid = section === 'visita' ? a : section === 'puntuar' && s.draft ? s.draft.gid : s.gid;
   const visit = section === 'visita';
@@ -57,14 +59,18 @@ function App() {
   useEffect(() => { if (section === 'puntuar' && !s.draft) go('/', true); }, [section, s.draft]);
   useEffect(() => { if (new URLSearchParams(location.search).get('error')) { toast('No se ha podido iniciar sesión. Inténtalo otra vez.'); history.replaceState(null, '', path); } }, []);
 
-  const start = async () => {
+  const start = async (discard = false) => {
+    setOther(false);
     // Con mala cobertura se puede pulsar antes de saber quién eres o qué grupo es: primero se carga.
     // Se puntúa en el grupo que se está viendo, que en una visita puede no ser el elegido.
     const target = () => (visit ? a : get().gid);
+    const kept = () => (discard ? null : openDraft(get()));
     let error = OFFLINE;
-    if (!get().draft && (!get().me || !get().data[target()]) && await sync() && !get().data[target()]) await loadGroup(target()).catch((e: Error) => { error = e.message; });
+    if (!kept() && (!get().me || !get().data[target()]) && await sync() && !get().data[target()]) await loadGroup(target()).catch((e: Error) => { error = e.message; });
     const now = get(), group = now.data[target()]?.group;
-    if (!now.draft) {
+    const draft = kept();
+    if (draft && isEdit(now, draft)) return setOther(true);
+    if (!draft) {
       if (now.me && !now.me.user) return setSignIn(true);
       if (!group) return toast(error);
       if (!['owner', 'member'].includes(group.role)) return toast(group.isPublic ? `En ${group.name} solo puntúan los fundadores. Crea tu grupo arriba.` : 'Solo puntúan los miembros del grupo');
@@ -86,6 +92,8 @@ function App() {
   else if (section === 'grupo') view = <Group data={data} key={gid} />;
   else view = <Places data={data} key={gid} />;
 
+  const draft = openDraft(s);
+  const draftName = draft && ((draft.original ?? draft.visit).restaurant.trim() || (isEdit(s, draft) ? 'una visita' : 'Visita'));
   const tab = TABS.find(([p]) => p === path);
   const stuck = s.pending.filter((p) => p.error);
   return (
@@ -97,16 +105,17 @@ function App() {
         </header>}
         {tab && !s.online && <p className="notice" role="status">Sin conexión. Ves los últimos datos guardados.</p>}
         {tab && s.pending.length > 0 && <div className={`notice ${stuck.length ? 'bad' : ''}`} role="status">{stuck.length ? <>Hay visitas que no se han podido subir. Ábrelas para resolverlo.<div className="actions">{stuck.map((p) => <a className="btn" key={p.visit.id} {...link(`/visita/${p.gid}/${p.visit.id}`)}>{p.visit.restaurant}</a>)}</div></> : s.me?.user ? 'Subiendo visitas guardadas en este móvil…' : 'Inicia sesión para subir las visitas guardadas en este móvil.'}</div>}
-        {path === '/' && s.draft && <button className="notice draft" onClick={() => go('/puntuar')}><span><strong>{s.draft.visit.restaurant || 'Visita'} a medias</strong></span>Continuar</button>}
+        {path === '/' && draft && <button className="notice draft" onClick={() => go('/puntuar')}><span><strong>{isEdit(s, draft) ? `Edición de ${draftName}` : draftName} a medias</strong></span>Continuar</button>}
         {view}
       </main>
       {!full && <nav className="tabs" aria-label="Principal">
         {TABS.slice(0, 2).map(([p, t, i]) => <a key={p} {...link(p)} aria-current={p === path ? 'page' : undefined}><Icon name={i} />{t}</a>)}
-        <button className="add" onClick={start} aria-label="Puntuar un restaurante"><Icon name="plus" /></button>
+        <button className="add" onClick={() => void start()} aria-label="Puntuar un restaurante"><Icon name="plus" /></button>
         {TABS.slice(2).map(([p, t, i]) => <a key={p} {...link(p)} aria-current={p === path ? 'page' : undefined}><Icon name={i} />{t}</a>)}
       </nav>}
       {groups && <Groups onClose={() => setGroups(false)} />}
       {signIn && <Sheet title="Entra para puntuar" onClose={() => setSignIn(false)}><p>Solo la primera vez en este móvil.</p><SignIn /></Sheet>}
+      {other && draft && <Sheet title={`Estás editando ${draftName}`} onClose={() => setOther(false)}><p>Si puntúas otro restaurante, perderás los cambios que no has guardado.</p><div className="actions"><button className="btn primary" onClick={() => { setOther(false); go('/puntuar'); }}>Seguir editando</button><button className="btn danger" onClick={() => void start(true)}>Puntuar otro restaurante</button></div></Sheet>}
       <Toast />
     </div>
   );

@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import type { GroupData, Person } from '../../shared/types.ts';
-import { api, loadGroup, refreshMe, selectGroup, toast, useAction } from '../store.ts';
-import { Sheet, shareLink } from '../ui.tsx';
+import { addPerson, api, loadGroup, refreshMe, selectGroup, useAction } from '../store.ts';
+import { Sheet, useShare } from '../ui.tsx';
 
 export function Group({ data }: { data: GroupData }) {
   const { group, people } = data;
   const owner = group.role === 'owner', member = owner || group.role === 'member';
   const base = `/groups/${group.id}`;
-  const [name, setName] = useState('');
+  // Repetir tras un fallo de red envía el mismo identificador: no se crea dos veces.
+  const [adding, setAdding] = useState({ id: '', name: '' });
+  const [share, shareSheet] = useShare('Invitación copiada. Caduca en 14 días.', 'Invitación enviada. Caduca en 14 días.');
   const [editing, setEditing] = useState<Person | null>(null);
   const [rename, setRename] = useState('');
   const [leaving, setLeaving] = useState(false);
@@ -15,8 +17,7 @@ export function Group({ data }: { data: GroupData }) {
   const reload = async () => { await loadGroup(group.id); };
   const invite = (personId?: string) => run(async () => {
     const { url } = await api<{ url: string }>('POST', `${base}/invites`, { personId });
-    const r = await shareLink(url, `Únete a ${group.name}`);
-    if (r !== 'cancelled') toast(r === 'copied' ? 'Invitación copiada. Caduca en 14 días.' : 'Invitación enviada. Caduca en 14 días.');
+    await share(url, `Únete a ${group.name}`);
   });
   const used = (id: string) => data.visits.some((v) => v.diners.includes(id));
   const exit = () => run(async () => {
@@ -31,8 +32,8 @@ export function Group({ data }: { data: GroupData }) {
       {member && !group.isPublic && <button className="btn primary wide" disabled={busy} onClick={() => invite()}>Invitar con un enlace</button>}
 
       <section className="block"><h2>Comensales</h2>
-        {member && <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', `${base}/people`, { id: crypto.randomUUID(), name }); setName(''); await reload(); }); }}>
-          <label>Añadir a alguien<input value={name} maxLength={60} placeholder="Nombre" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={busy || !name.trim()}>Añadir</button></form>}
+        {member && <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await addPerson(group.id, adding); setAdding({ id: '', name: '' }); }); }}>
+          <label>Añadir a alguien<input value={adding.name} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding({ id: crypto.randomUUID(), name: e.target.value })} /></label><button className="btn" disabled={busy || !adding.name.trim()}>Añadir</button></form>}
         <ul className="plain">{people.filter((p) => p.active || owner).map((p) => (
           <li key={p.id} data-off={!p.active}><span>{p.name}{p.isMe && <span className="tag">Tú</span>}{!p.active && <span className="tag">Oculto</span>}</span>
             {owner ? <button className="text-btn" onClick={() => { setEditing(p); setRename(p.name); }}>Gestionar<span className="sr"> a {p.name}</span></button> : <small>{p.linked ? 'Con cuenta' : ''}</small>}</li>
@@ -41,6 +42,7 @@ export function Group({ data }: { data: GroupData }) {
 
       {member && !group.isPublic && <div className="actions end"><button className="btn danger" onClick={() => setLeaving(true)}>{owner ? 'Borrar grupo' : 'Salir del grupo'}</button></div>}
 
+      {shareSheet}
       {editing && <Sheet title={editing.name} onClose={() => setEditing(null)}>
         <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', `${base}/people/${editing.id}`, { name: rename }); await reload(); setEditing(null); }); }}>
           <label>Nombre<input value={rename} maxLength={60} onChange={(e) => setRename(e.target.value)} /></label><button className="btn" disabled={busy || !rename.trim()}>Guardar</button></form>

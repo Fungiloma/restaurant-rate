@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { GroupData, InviteInfo } from '../../shared/types.ts';
 import { plural } from '../lib.ts';
 import { go } from '../router.ts';
-import { api, clearLocal, refreshMe, selectGroup, sync, toast, useAction, useStore } from '../store.ts';
+import { api, clearLocal, openDraft, refreshMe, selectGroup, sync, toast, useAction, useStore } from '../store.ts';
 import { Empty, Sheet } from '../ui.tsx';
 import { Data } from './Data.tsx';
 
@@ -22,7 +22,8 @@ const installed = matchMedia('(display-mode: standalone)').matches || (navigator
 const Install = () => (installed ? null : <p className="hint">Para instalarla, ábrela en Chrome (Android) o Safari (iPhone) y elige «Añadir a pantalla de inicio».</p>);
 
 export function Account({ data }: { data: GroupData | null }) {
-  const { me, pending, draft } = useStore();
+  const s = useStore();
+  const { me, pending } = s, draft = openDraft(s);
   const [busy, run] = useAction();
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);

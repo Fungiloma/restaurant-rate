@@ -1,6 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fmt, tone } from './lib.ts';
-import { useStore } from './store.ts';
+import { toast, useStore } from './store.ts';
 
 const PATHS = {
   list: 'M4 6h16M4 12h16M4 18h10', rank: 'M5 20v-7M12 20V4M19 20v-11', plus: 'M12 5v14M5 12h14', group: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.4a3.5 3.5 0 0 1 0 6.2M18 14.6c2.1.8 3.5 2.7 3.5 5.4',
@@ -65,12 +65,33 @@ export function Slider({ label, value, min, max, onChange, format = fmt }: { lab
   );
 }
 
-export async function shareLink(url: string, title: string): Promise<'shared' | 'copied' | 'cancelled'> {
+async function shareLink(url: string, title: string): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
   if (navigator.share) {
     try { await navigator.share({ title, url }); return 'shared'; } catch (e) { if ((e as Error).name === 'AbortError') return 'cancelled'; }
   }
-  await navigator.clipboard.writeText(url);
-  return 'copied';
+  try { await navigator.clipboard.writeText(url); return 'copied'; } catch { return 'failed'; }
+}
+
+/**
+ * Comparte o copia un enlace y lo confirma con esos textos. Si el navegador no deja, lo enseña para copiarlo a mano.
+ * Safari lo rechaza cuando el servidor tarda desde el toque: el botón de esa hoja vuelve a intentarlo con uno reciente.
+ */
+export function useShare(copied: string, shared = '') {
+  const [shown, setShown] = useState<{ url: string; title: string } | null>(null);
+  const share = async (url: string, title: string) => {
+    const r = await shareLink(url, title);
+    if (r === 'failed') return setShown({ url, title });
+    if (r === 'cancelled') return;
+    setShown(null);
+    const text = r === 'copied' ? copied : shared;
+    if (text) toast(text);
+  };
+  return [share, shown && (
+    <Sheet title="Copia el enlace" onClose={() => setShown(null)}>
+      <label>El navegador no ha dejado compartirlo<input readOnly value={shown.url} onFocus={(e) => e.target.select()} /></label>
+      <div className="actions"><button type="button" className="btn primary" onClick={() => void share(shown.url, shown.title)}>Compartir</button></div>
+    </Sheet>
+  )] as const;
 }
 
 export function download(data: unknown, name: string) {

@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { breakdown, plateScore } from '../../shared/scoring.ts';
-import type { GroupData, Plate, VisitInput } from '../../shared/types.ts';
-import { byScore, fmt, fmtDate, fmtDelta, fmtEuro, mean, placeKey, tone } from '../lib.ts';
+import type { GroupData, Plate } from '../../shared/types.ts';
+import { byScore, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
-import { api, discardPending, forcePending, loadGroup, set, toast, useAction, useStore, type Draft } from '../store.ts';
-import { download, Empty, Icon, Score, shareLink, Sheet } from '../ui.tsx';
+import { api, discardPending, editDraft, forcePending, loadGroup, openDraft, retryPending, set, toast, useAction, useStore } from '../store.ts';
+import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
 
 export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const s = useStore();
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null);
-  const [instead, setInstead] = useState<Draft | null>(null);
+  const [instead, setInstead] = useState(false);
+  const [share, shareSheet] = useShare('Enlace copiado');
   const [busy, run] = useAction();
   const v = data.visits.find((x) => x.id === id);
   if (!v) return <><header className="topbar"><button className="icon-btn" onClick={() => back()} aria-label="Volver"><Icon name="back" /></button></header><Empty title="Esta visita ya no está"><p>Puede que se haya borrado.</p><a className="btn" {...link('/')}>Ver restaurantes</a></Empty></>;
@@ -19,7 +20,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const b = breakdown(v);
   const zone = zoneOf(v.country, v.city);
   const pending = s.pending.find((p) => p.visit.id === id);
-  const name = (pid: string) => data.people.find((p) => p.id === pid)?.name ?? 'Alguien';
+  const name = (pid: string) => personIn(data, pid).name;
   const plates = [...v.starters, ...v.mains, ...v.desserts].map((p) => ({ p, score: plateScore(p, v.diners) })).filter((x) => x.score !== null).sort(byScore);
   const best = plates.length > 1 ? plates[0]!.p.id : '';
   const worst = plates.length > 2 ? plates.at(-1)!.p.id : '';
@@ -32,21 +33,16 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     await loadGroup(data.group.id);
     toast('Visita en la papelera. Puedes restaurarla desde Cuenta.');
   });
-  const start = (draft: Draft) => { set({ draft }); go('/puntuar'); };
+  const draft = openDraft(s);
+  const start = () => { set({ draft: editDraft(data.group.id, v) }); go('/puntuar'); };
   // Solo cabe un borrador: el de esta visita se retoma y el de otra no se pisa sin preguntar.
-  const edit = (visit: VisitInput, baseVersion: number) => {
-    const draft: Draft = { gid: data.group.id, visit, baseVersion, step: 0 };
-    if (s.draft?.visit.id === id) go('/puntuar');
-    else if (s.draft) setInstead(draft);
-    else start(draft);
-  };
+  const edit = () => (!draft ? start() : draft.visit.id === id ? go('/puntuar') : setInstead(true));
   const discard = () => {
     setConfirm(null);
     if (!s.data[data.group.id]?.visits.some((x) => x.id === id)) go('/', true);
     discardPending(id);
   };
-  const other = s.draft?.visit.restaurant.trim() || 'otra visita';
-  const share = () => run(async () => { if (await shareLink(location.href, `${v.restaurant}: ${fmt(v.score)}`) === 'copied') toast('Enlace copiado'); });
+  const other = draft?.visit.restaurant.trim() || 'otra visita';
 
   const Course = ({ title, plates: ps, score }: { title: string; plates: Plate[]; score: number | null }) => ps.length ? (
     <section className="course"><header><h2>{title}</h2><Score value={score} size="s" /></header>
@@ -68,7 +64,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       <div className="banner" style={zoneStyle(zone)}>
       <header className="topbar">
         <button className="icon-btn" onClick={() => back()} aria-label="Volver"><Icon name="back" /></button>
-        <button className="icon-btn" onClick={share} aria-label="Compartir"><Icon name="share" /></button>
+        <button className="icon-btn" onClick={() => run(() => share(location.href, `${v.restaurant}: ${fmt(v.score)}`))} aria-label="Compartir"><Icon name="share" /></button>
       </header>
       <div className="hero">
         <p>{v.category} · {v.city}{zone.name && !v.city.includes(zone.name) && zone.name !== v.country ? `, ${zone.name}` : ''}, {v.country}</p>
@@ -82,9 +78,9 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       {pending && (
         <div className={`notice ${pending.error ? 'bad' : ''}`} role="status">
           {pending.error ? <><strong>No se ha podido subir.</strong> {pending.error}.
-            <div className="actions">{pending.status === 409 && <button className="btn" disabled={busy} onClick={() => run(() => forcePending(pending))}>Guardar la mía</button>}
-              <button className="btn" onClick={() => edit(pending.visit, pending.baseVersion)}>Editar</button>
-              {(pending.status === 403 || pending.status === 404) && <button className="btn" onClick={() => download({ people: data.people.filter((p) => pending.visit.diners.includes(p.id)), visits: [pending.visit] }, v.restaurant)}>Descargar copia</button>}
+            <div className="actions">{pending.status === 409 ? <button className="btn" disabled={busy} onClick={() => run(() => forcePending(pending))}>Guardar la mía</button> : <button className="btn" disabled={busy} onClick={() => run(() => retryPending(pending))}>Reintentar</button>}
+              <button className="btn" onClick={edit}>Editar</button>
+              <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, v.restaurant)}>Descargar copia</button>
               <button className="btn" onClick={() => setConfirm('discard')}>Descartar mis cambios</button></div></>
             : s.me?.user ? 'Guardada en este móvil. Se subirá cuando haya conexión.' : 'Guardada en este móvil. Inicia sesión en Cuenta para subirla.'}
         </div>
@@ -97,12 +93,13 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       <Course title="Postres" plates={v.desserts} score={b.desserts} />
       {others.length > 0 && <section className="course" id="otras"><header><h2>Otras visitas</h2></header><ul className="rows">{others.map((o) => <li key={o.id}><a className="row" {...link(`/visita/${data.group.id}/${o.id}`)}><span className="row-main"><strong>{fmtDate(o.visitedAt)}</strong><small>{o.diners.map(name).join(', ')}</small></span><Score value={o.score} /></a></li>)}</ul></section>}
       {v.canEdit && <div className="actions end">
-        <button className="btn" onClick={() => { const { score: _s, version, createdBy: _c, canEdit: _e, ...visit } = v; edit(visit, pending?.baseVersion ?? version); }}>Editar visita</button>
+        <button className="btn" onClick={edit}>Editar visita</button>
         {!pending && <button className="btn danger" onClick={() => setConfirm('delete')}>Borrar</button>}
       </div>}
+      {shareSheet}
       {confirm === 'delete' && <Sheet title="¿Borrar esta visita?" onClose={() => setConfirm(null)}><p>Irá a la papelera del grupo y podrás restaurarla.</p><div className="actions"><button className="btn danger" disabled={busy} onClick={remove}>Borrar visita</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
       {confirm === 'discard' && <Sheet title="¿Descartar tus cambios?" onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.</p><div className="actions"><button className="btn danger" onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
-      {instead && <Sheet title="Tienes un borrador a medias" onClose={() => setInstead(null)}><p>Si editas esta visita, perderás el borrador de {other}.</p><div className="actions"><button className="btn primary" onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={() => start(instead)}>Perderlo y editar esta</button></div></Sheet>}
+      {instead && <Sheet title="Tienes un borrador a medias" onClose={() => setInstead(false)}><p>Si editas esta visita, perderás el borrador de {other}.</p><div className="actions"><button className="btn primary" onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={start}>Perderlo y editar esta</button></div></Sheet>}
     </>
   );
 }

@@ -1,19 +1,26 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
-import type { Kept } from './draft.ts';
+import { finished, type Kept } from './draft.ts';
 import { breakdown } from '../shared/scoring.ts';
-import type { GroupData, Me, Visit, VisitInput } from '../shared/types.ts';
+import type { GroupData, Me, Person, Visit, VisitInput } from '../shared/types.ts';
 
 /** Visita guardada en el móvil y aún no confirmada por el servidor. */
 export interface Pending { gid: string; visit: VisitInput; baseVersion: number; error?: string; status?: number }
-export interface Draft { gid: string; visit: VisitInput; baseVersion: number; step: number; kept?: Kept }
+export interface Draft {
+  gid: string; visit: VisitInput; baseVersion: number; step: number; kept?: Kept;
+  /** Al editar, cómo era la visita. Los borradores de versiones anteriores no lo traen. */
+  original?: VisitInput;
+}
 interface State { me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
 
 export const OFFLINE = 'Sin conexión. Inténtalo cuando vuelvas a tener red.';
+const STALE = -1;
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response, json: any;
+  pull();
+  const user = state.me?.user?.id;
   try {
     // Con mala cobertura una petición puede no responder nunca. Una copia grande tarda más en subir.
     r = await fetch('/api' + path, { method, signal: AbortSignal.timeout(path.endsWith('/import') ? 90_000 : 20_000), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
@@ -21,6 +28,9 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   } catch {
     throw new ApiError(0, OFFLINE);
   }
+  // Si mientras tanto se ha cerrado la sesión, aquí o en otra pestaña, la respuesta es de quien ya no está.
+  pull();
+  if (user && user !== state.me?.user?.id) throw new ApiError(STALE, 'La sesión ha cambiado. Inténtalo otra vez.');
   if (!r.ok) throw new ApiError(r.status, json?.error ?? 'El servidor no responde. Inténtalo más tarde.');
   return json as T;
 }
@@ -89,6 +99,13 @@ const putVisit = (data: State['data'], gid: string, v: Visit) => {
   return d ? { ...data, [gid]: { ...d, visits: [...d.visits.filter((x) => x.id !== v.id), v] } } : data;
 };
 
+export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...visit }: Visit, step = 0): Draft => ({ gid, visit, baseVersion: version, step, original: visit });
+const content = (v: VisitInput) => JSON.stringify(finished(v, String));
+export const unchanged = (d: Draft) => !!d.original && content(d.visit) === content(d.original);
+/** El borrador que hay que conservar: una edición en la que no se ha cambiado nada no lo es. */
+export const openDraft = (s: State) => (s.draft && !unchanged(s.draft) ? s.draft : null);
+export const isEdit = (s: State, d: Draft) => !!d.original || d.baseVersion > 0 || s.pending.some((p) => p.visit.id === d.visit.id);
+
 /** Datos del grupo con los cambios pendientes del móvil por encima. */
 export function groupView(s: State, gid: string): GroupData | null {
   const d = s.data[gid];
@@ -122,6 +139,14 @@ export async function loadGroup(gid: string) {
   return d;
 }
 
+/** Si ya había alguien con ese nombre, recarga la lista antes de decirlo para que se le vea. */
+export async function addPerson(gid: string, person: { id: string; name: string }) {
+  let clash: unknown;
+  await api<Person>('POST', `/groups/${gid}/people`, person).catch((e) => { if (e.status !== 409) throw e; clash = e; });
+  await loadGroup(gid);
+  if (clash) throw clash;
+}
+
 let running: Promise<boolean> | null = null;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let wait = 0;
@@ -144,7 +169,7 @@ const syncNow = () => { wait = 0; void sync(); };
 const nextPending = () => { pull(); return state.pending.find((p) => !p.error); };
 // Otra pestaña puede haberla leído de nuevo o haberla marcado: se compara el contenido.
 const sameSave = (a: Pending, b: Pending) => a.baseVersion === b.baseVersion && JSON.stringify(a.visit) === JSON.stringify(b.visit);
-const transient = (e: unknown) => e instanceof ApiError && (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500);
+const transient = (e: unknown) => e instanceof ApiError && (e.status <= 0 || e.status === 408 || e.status === 429 || e.status >= 500);
 
 async function run(): Promise<'done' | 'more' | 'failed'> {
   set({ syncing: true });
@@ -175,6 +200,7 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
     return state.gid !== gid || (session && nextPending()) ? 'more' : 'done';
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
+    if (e.status === STALE) return 'more';
     if (transient(e)) set({ online: false });
     return 'failed';
   } finally {
@@ -187,6 +213,11 @@ export function saveVisit(gid: string, visit: VisitInput, baseVersion: number) {
   syncNow();
 }
 export const discardPending = (id: string) => { set((s) => ({ pending: s.pending.filter((p) => p.visit.id !== id) })); syncNow(); };
+/** Lo que impedía subirla puede haberse arreglado fuera: otra cuenta, o una visita restaurada. */
+export async function retryPending(p: Pending) {
+  set((s) => ({ pending: s.pending.map((x) => (sameSave(x, p) ? { gid: p.gid, visit: p.visit, baseVersion: p.baseVersion } : x)) }));
+  await sync();
+}
 /** Conflicto: guarda la versión del móvil sobre la última del servidor. */
 export async function forcePending(p: Pending) {
   const current = (await loadGroup(p.gid)).visits.find((v) => v.id === p.visit.id);

@@ -3,9 +3,9 @@ import { DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
 import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts';
 import { CATEGORIES } from '../../shared/visit.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
-import { fmt, fmtDelta, norm, places, plural, tone } from '../lib.ts';
+import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
 import { go } from '../router.ts';
-import { api, get, loadGroup, saveVisit, set, toast, useAction, useStore, type Draft } from '../store.ts';
+import { addPerson, editDraft, get, isEdit, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
@@ -38,14 +38,20 @@ function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person
 }
 
 export function Rate({ data }: { data: GroupData }) {
-  const { draft } = useStore();
+  const s = useStore();
+  const { draft } = s;
   const [leave, setLeave] = useState(false);
   const [untouched, setUntouched] = useState(0);
-  const [adding, setAdding] = useState('');
+  const [adding, setAdding] = useState({ id: '', name: '' });
   const [busy, run] = useAction();
   const heading = useRef<HTMLHeadingElement>(null);
   const step = draft?.step ?? 0;
   useEffect(() => { scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
+  // La visita ha cambiado desde que se empezó a editar: sin nada escrito se abre la actual; si no, se pregunta.
+  const newer = draft && isEdit(s, draft) ? data.visits.find((x) => x.id === draft.visit.id && x.version > draft.baseVersion) : undefined;
+  const reopen = newer && unchanged(draft!);
+  const restart = () => set((s) => (newer && s.draft?.visit.id === newer.id ? { draft: editDraft(s.draft.gid, newer, s.draft.step) } : {}));
+  useEffect(() => { if (reopen) restart(); }, [reopen]);
   if (!draft) return null;
 
   const v = draft.visit;
@@ -53,10 +59,10 @@ export function Rate({ data }: { data: GroupData }) {
   const change = (f: (d: Draft) => Partial<Draft>) => set((s) => (s.draft?.visit.id === v.id ? { draft: { ...s.draft, ...f(s.draft) } } : {}));
   const patch = (p: Partial<VisitInput> | ((v: VisitInput) => Partial<VisitInput>)) => change((d) => ({ visit: { ...d.visit, ...(typeof p === 'function' ? p(d.visit) : p) } }));
   const rework = (f: (w: Work) => Work) => change(f);
-  const person = (id: string) => data.people.find((p) => p.id === id);
-  const name = (id: string) => person(id)?.name ?? 'Alguien';
-  const table = v.diners.map(person).filter((p) => !!p).sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  const isNew = !data.visits.some((x) => x.id === v.id);
+  const person = (id: string) => personIn(data, id);
+  const name = (id: string) => person(id).name;
+  const table = v.diners.map(person).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  const edit = isEdit(s, draft), was = draft.original ?? v, detail = `/visita/${draft.gid}/${v.id}`;
   const known = places(data.visits);
 
   /** Al terminar de escribir un restaurante ya conocido, rellena lo que siga vacío. Hacerlo antes confundiría «Casa Paco» con «Casa». */
@@ -89,16 +95,19 @@ export function Rate({ data }: { data: GroupData }) {
   const save = (force = false) => {
     const [visit, n] = fill();
     if (n && !force) return setUntouched(n);
-    if (isNew) set({ reveal: visit.id });
-    saveVisit(draft.gid, visit, draft.baseVersion);
-    go(`/visita/${draft.gid}/${visit.id}`, true);
+    if (!edit) set({ reveal: visit.id });
+    // Guardar sin haber cambiado nada no sube nada: sin red, podría acabar en un conflicto que no lo es.
+    if (unchanged({ ...draft, visit }) && !s.pending.some((p) => p.visit.id === v.id)) set({ draft: null });
+    else saveVisit(draft.gid, visit, draft.baseVersion);
+    go(detail, true);
   };
-  const addPerson = () => run(async () => {
-    const p = await api<Person>('POST', `/groups/${draft.gid}/people`, { id: uid(), name: adding });
-    await loadGroup(draft.gid);
-    patch((d) => ({ diners: [...d.diners, p.id] }));
-    setAdding('');
+  const add = () => run(async () => {
+    await addPerson(draft.gid, adding);
+    patch((d) => ({ diners: [...d.diners.filter((x) => x !== adding.id), adding.id] }));
+    setAdding({ id: '', name: '' });
   });
+  /** De una edición sin cambios no queda borrador, así que no hay nada que preguntar. */
+  const exit = () => { if (!unchanged(draft)) return setLeave(true); set({ draft: null }); go(detail, true); };
 
   const course = (key: Course, label: string, yes: string, no: string) => (
     <>
@@ -113,7 +122,8 @@ export function Rate({ data }: { data: GroupData }) {
 
   return (
     <form className="rate" onSubmit={(e) => { e.preventDefault(); step < 5 ? move(step + 1) : save(); }}>
-      <header className="topbar"><button type="button" className="icon-btn" onClick={() => setLeave(true)} aria-label="Salir"><Icon name="close" /></button><span className="where">{data.group.name}</span></header>
+      <header className="topbar"><button type="button" className="icon-btn" onClick={exit} aria-label="Salir"><Icon name="close" /></button><span className="where">{data.group.name}</span></header>
+      {edit && <p className="editing">Editas <strong>{was.restaurant}</strong>, del {fmtDate(was.visitedAt)}</p>}
       <ol className="steps" aria-label="Pasos">{STEPS.map((t, i) => <li key={t} data-done={i <= step} aria-current={i === step ? 'step' : undefined}><span className="sr">{t}</span></li>)}</ol>
       <h1 ref={heading} tabIndex={-1}>{STEPS[step]}</h1>
 
@@ -127,16 +137,16 @@ export function Rate({ data }: { data: GroupData }) {
         </div>
         <datalist id="cities">{[...new Set(known.map((p) => p.latest.city))].map((c) => <option key={c} value={c} />)}</datalist>
         <datalist id="countries">{[...new Set(known.map((p) => p.latest.country))].map((c) => <option key={c} value={c} />)}</datalist>
-        <label>Fecha<input type="date" required defaultValue={isoDay(v.visitedAt)} min="1970-01-02" max={isoDay(Date.now())} onChange={(e) => { if (e.target.value && e.target.validity.valid && e.target.value !== isoDay(v.visitedAt)) patch({ visitedAt: new Date(`${e.target.value}T14:00`).getTime() }); }} /></label>
+        <label>Fecha<input type="date" required key={draft.baseVersion} defaultValue={isoDay(v.visitedAt)} min="1970-01-02" max={isoDay(Date.now())} onChange={(e) => { if (e.target.value && e.target.validity.valid && e.target.value !== isoDay(v.visitedAt)) patch({ visitedAt: new Date(`${e.target.value}T14:00`).getTime() }); }} /></label>
       </>}
 
       {step === 1 && <>
         <p className="hint">{v.diners.length ? plural(v.diners.length, 'comensal', 'comensales') : '¿Quién ha comido?'}</p>
-        <div className="chips">{data.people.filter((p) => p.active || v.diners.includes(p.id)).map((p) => {
+        <div className="chips">{[...data.people.filter((p) => p.active || v.diners.includes(p.id)), ...table.filter((p) => !data.people.some((x) => x.id === p.id))].map((p) => {
           const on = v.diners.includes(p.id);
           return <button type="button" className="chip" key={p.id} aria-pressed={on} onClick={() => patch((d) => ({ diners: on ? d.diners.filter((x) => x !== p.id) : [...d.diners.filter((x) => x !== p.id), p.id] }))}>{on && <Icon name="check" />}{p.name}</button>;
         })}</div>
-        <div className="inline"><label>¿Falta alguien?<input value={adding} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (adding.trim()) void addPerson(); } }} /></label><button type="button" className="btn" disabled={busy || !adding.trim()} onClick={addPerson}>Añadir</button></div>
+        <div className="inline"><label>¿Falta alguien?<input value={adding.name} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding({ id: uid(), name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (adding.name.trim()) void add(); } }} /></label><button type="button" className="btn" disabled={busy || !adding.name.trim()} onClick={add}>Añadir</button></div>
       </>}
 
       {step === 2 && course('starters', 'Entrante', 'Con entrantes', 'Sin entrantes')}
@@ -158,10 +168,11 @@ export function Rate({ data }: { data: GroupData }) {
 
       <footer className="rate-foot">
         {step > 0 && <button type="button" className="btn" onClick={() => move(step - 1)}>Atrás</button>}
-        <button className="btn primary">{step < 5 ? 'Siguiente' : isNew ? 'Descubrir la nota' : 'Guardar cambios'}</button>
+        <button className="btn primary">{step < 5 ? 'Siguiente' : edit ? 'Guardar cambios' : 'Descubrir la nota'}</button>
       </footer>
 
       {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}
+      {newer && !reopen && <Sheet title="Esta visita ha cambiado" onClose={() => go(detail, true)}><p>Alguien la ha guardado después de que empezaras a editarla. Si guardas tus cambios, sustituirán a los suyos. Si editas la versión actual, perderás los tuyos.</p><div className="actions"><button type="button" className="btn primary" onClick={restart}>Editar la versión actual</button><button type="button" className="btn danger" onClick={() => change(() => ({ baseVersion: newer.version, original: editDraft(draft.gid, newer).visit }))}>Seguir con mis cambios</button></div></Sheet>}
       {untouched > 0 && <Sheet title={`${plural(untouched, 'nota')} sin tocar`} onClose={() => setUntouched(0)}><p>Contarán como un 5. Si alguien no comió un plato, marca «No probó».</p><div className="actions"><button type="button" className="btn primary" onClick={() => save(true)}>Guardar así</button><button type="button" className="btn" onClick={() => setUntouched(0)}>Revisar</button></div></Sheet>}
     </form>
   );
