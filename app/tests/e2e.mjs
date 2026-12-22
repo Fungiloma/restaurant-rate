@@ -97,8 +97,20 @@ try {
     await ana.reload();
     await ana.waitForSelector('text=2 comensales');
     await next(ana);
+    // Cambiar de opción no borra lo escrito.
+    await ana.fill('[aria-label="Nombre del plato"]', 'Croquetas');
+    await ana.locator('input[type=range]').first().fill('8');
+    await ana.click('text=Sin entrantes'); await ana.click('text=Con entrantes');
+    assert.equal(await ana.inputValue('[aria-label="Nombre del plato"]'), 'Croquetas');
+    assert.equal(await ana.locator('input[type=range]').first().inputValue(), '8');
     await ana.click('text=Sin entrantes');
     await next(ana);
+    await ana.locator('[aria-label="Nombre del plato"]').first().fill('Paella');
+    await ana.click('text=Para compartir');
+    assert.equal(await ana.locator('[aria-label="Nombre del plato"]').first().inputValue(), 'Paella');
+    await ana.click('text=Uno cada uno');
+    assert.equal(await ana.locator('[aria-label="Nombre del plato"]').first().inputValue(), 'Paella');
+    await ana.locator('[aria-label="Nombre del plato"]').first().fill('Principal de Ana');
     const sliders = ana.locator('input[type=range]');
     await sliders.nth(0).fill('9'); await sliders.nth(1).fill('6');
     await ana.click('[aria-label="Subir Principal de Ana, Ana"]');
@@ -108,10 +120,20 @@ try {
     await next(ana);
     await a11y(ana, 'puntuar 6');
     await ana.fill('textarea', 'Buen arroz');
+    // La nota es una sorpresa: no se adelanta en el botón.
+    assert.equal(await ana.textContent('.rate-foot .primary'), 'Descubrir la nota');
     await next(ana);
     await ana.waitForSelector('text=1 nota sin tocar');
     await a11y(ana, 'aviso');
     await ana.click('text=Guardar así');
+    await ana.waitForSelector('text=Contando los votos');
+    assert.equal(await ana.locator('.reveal strong').count(), 0);
+    await ana.waitForSelector('.reveal strong');
+    assert.equal(await ana.textContent('.reveal strong'), '6,69');
+    await ana.waitForSelector('text=Puesto 2 de 2 en Constitución');
+    await a11y(ana, 'nota final');
+    await ana.click('text=Ver el detalle');
+    await ana.waitForSelector('.reveal', { state: 'detached' });
     await ana.waitForSelector('text=Se subirá cuando haya conexión');
     // Principales (9,05 + 6) / 2 = 7,525 al 67 % y postre 5 al 33 %.
     assert.equal(await ana.textContent('.score.xl'), '6,69');
@@ -156,11 +178,14 @@ try {
     await ana.click('nav >> text=Ranking');
     const names = () => ana.locator('.board strong').allTextContents();
     assert.deepEqual(await names(), ['Bar "El Ñu"', 'Casa Prueba']);
+    assert.equal(await ana.locator('[aria-label=Zona]').count(), 0);
+    await ana.click('.filter-btn');
     await ana.selectOption('[aria-label=Zona]', 'Comunitat Valenciana');
     await ana.selectOption('[aria-label=Ciudad]', 'Valencia');
     await ana.selectOption('[aria-label=Cocina]', 'Española');
     assert.deepEqual(await names(), ['Casa Prueba']);
     await a11y(ana, 'ranking filtrado');
+    assert.match(await ana.textContent('.filter-btn'), /3$/);
     await ana.click('text=Quitar filtros');
     await ana.fill('[aria-label=Buscar]', 'nu');
     assert.deepEqual(await names(), ['Bar "El Ñu"']);
@@ -203,6 +228,12 @@ try {
 
   await step('la política de privacidad se abre desde la cuenta y se lee sin JavaScript', async () => {
     await ana.click('nav >> text=Cuenta');
+    await ana.waitForSelector('text=Datos de Constitución');
+    await a11y(ana, 'cuenta');
+    await ana.fill('text=Tu nombre >> input', 'Ana María');
+    await ana.click('text=Guardar');
+    await ana.waitForSelector('text=Nombre guardado');
+    await a11y(ana, 'cuenta con nombre guardado');
     await ana.click('text=Privacidad');
     await ana.waitForSelector('h1 >> text=Privacidad');
     assert.equal(await ana.title(), 'Privacidad de Restaurant Rater');
@@ -232,7 +263,7 @@ try {
     await luis.route('**/api/groups/fundadores', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
     await login(luis, 'Luis');
     await luis.click('[aria-label="Puntuar un restaurante"]');
-    await luis.waitForSelector('text=En La Ley solo puntúan los fundadores');
+    await luis.waitForSelector('text=En Constitución solo puntúan los fundadores');
     await luis.click('.switcher');
     await a11y(luis, 'grupos');
     await luis.fill('text=Crear un grupo privado >> input', 'Los martes');
@@ -261,7 +292,7 @@ try {
     await ana.click('text=Borrar'); await ana.click('text=Borrar visita');
     await ana.waitForSelector('text=Casa Prueba', { state: 'detached' });
     await ana.waitForSelector('text=Bar "El Ñu"');
-    await ana.click('nav >> text=Grupo'); await ana.click('text=Papelera'); await ana.click('text=Restaurar');
+    await ana.click('nav >> text=Cuenta'); await ana.click('text=Papelera'); await ana.click('text=Restaurar');
     await ana.waitForSelector('text=Visita restaurada');
   });
 

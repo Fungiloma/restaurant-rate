@@ -6,6 +6,7 @@ import { back, go, link } from '../router.ts';
 import { api, attempt, discardPending, forcePending, loadGroup, set, toast, useStore } from '../store.ts';
 import { Empty, Icon, Score, shareLink, Sheet } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
+import { Reveal } from './Reveal.tsx';
 
 export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const s = useStore();
@@ -27,7 +28,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     setConfirm(false);
     go('/', true);
     await loadGroup(data.group.id);
-    toast('Visita en la papelera. Puedes restaurarla desde Grupo.');
+    toast('Visita en la papelera. Puedes restaurarla desde Cuenta.');
   });
   const share = () => attempt(async () => { if (await shareLink(location.href, `${v.restaurant}: ${fmt(v.score)}`) === 'copied') toast('Enlace copiado'); });
 
@@ -47,6 +48,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
 
   return (
     <>
+      {s.reveal === id && <Reveal data={data} visit={v} onClose={() => set({ reveal: null })} />}
       <div className="banner" style={zoneStyle(zone)}>
       <header className="topbar">
         <button className="icon-btn" onClick={() => back()} aria-label="Volver"><Icon name="back" /></button>

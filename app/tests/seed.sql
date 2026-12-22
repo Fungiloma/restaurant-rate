@@ -1,4 +1,4 @@
-INSERT INTO groups (id, name, is_public, created_at) VALUES ('fundadores', 'La Ley', 1, 1);
+INSERT INTO groups (id, name, is_public, created_at) VALUES ('fundadores', 'Constitución', 1, 1);
 INSERT INTO people (id, group_id, name, created_at) VALUES ('p-ana', 'fundadores', 'Ana', 1), ('p-bea', 'fundadores', 'Bea', 1), ('p-carlos', 'fundadores', 'Carlos', 1);
 -- Tokens de prueba: 'token-ana' (administra) y 'token-bea'.
 INSERT INTO invites (token_hash, group_id, role, person_id, expires_at) VALUES ('HASH_ANA', 'fundadores', 'owner', 'p-ana', 9999999999999), ('HASH_BEA', 'fundadores', 'member', 'p-bea', 9999999999999);

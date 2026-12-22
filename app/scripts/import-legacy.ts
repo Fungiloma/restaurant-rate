@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { convert, type LegacyDb } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 
-const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'La Ley' }, founders: { type: 'string', default: '' }, 'base-url': { type: 'string', default: 'http://localhost:8787' } } });
+const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'Constitución' }, founders: { type: 'string', default: '' }, 'base-url': { type: 'string', default: 'http://localhost:8787' } } });
 if (!input || !output || !o.owner) throw new Error('Faltan argumentos');
 
 const db = JSON.parse(readFileSync(input, 'utf8')) as LegacyDb;

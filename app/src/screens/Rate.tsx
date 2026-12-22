@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { breakdown, DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
+import { DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
 import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts';
-import { CATEGORIES, tidy } from '../../shared/visit.ts';
+import { CATEGORIES } from '../../shared/visit.ts';
+import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDelta, places, plural, tone } from '../lib.ts';
 import { go } from '../router.ts';
 import { api, attempt, get, loadGroup, saveVisit, set, toast, useStore, type Draft } from '../store.ts';
@@ -9,18 +10,13 @@ import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
 const uid = () => crypto.randomUUID();
-const newPlate = (name: string, dinerId?: string): Plate => ({ id: uid(), name, scores: {}, skipped: [], ...(dinerId ? { dinerId } : {}) });
 export const newDraft = (gid: string): Draft => ({
   gid, baseVersion: 0, step: 0,
   visit: { id: uid(), restaurant: '', category: '', city: '', country: '', visitedAt: Date.now(), diners: [], mainShared: false, starters: [newPlate('Entrante 1')], mains: [], desserts: [newPlate('Postre 1')], adjustments: {}, pricePerPerson: null, note: '' },
 });
-const resize = (ps: Plate[], n: number, label: string) => (ps.length >= n ? ps.slice(0, n) : [...ps, ...Array.from({ length: n - ps.length }, (_, i) => newPlate(`${label} ${ps.length + i + 1}`))]);
 /** Qué pesa cada parte según lo que haya habido. */
 const weights = (s: boolean, d: boolean) => (s && d ? '25 % entrantes, 50 % principales y 25 % postres' : s ? '33 % entrantes y 67 % principales' : d ? '67 % principales y 33 % postres' : 'solo cuentan los principales');
 const isoDay = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
-/** Un principal por comensal: conserva el de cada uno aunque cambie la mesa. */
-const individual = (v: VisitInput, name: (id: string) => string) => v.diners.map((d) => v.mains.find((m) => m.dinerId === d) ?? newPlate(`Principal de ${name(d)}`, d));
 
 function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person[]; onChange: (p: Plate) => void }) {
   return (
@@ -53,9 +49,11 @@ export function Rate({ data }: { data: GroupData }) {
 
   const v = draft.visit;
   const patch = (p: Partial<VisitInput>) => set({ draft: { ...get().draft!, visit: { ...get().draft!.visit, ...p } } });
+  const rework = (f: (w: Work) => Work) => set({ draft: { ...get().draft!, ...f(get().draft!) } });
   const person = (id: string) => data.people.find((p) => p.id === id);
   const name = (id: string) => person(id)?.name ?? 'Alguien';
   const table = v.diners.map(person).filter((p) => !!p).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  const isNew = !data.visits.some((x) => x.id === v.id);
   const known = places(data.visits);
 
   const move = (to: number) => {
@@ -66,21 +64,22 @@ export function Rate({ data }: { data: GroupData }) {
       }
       if (step === 1 && !v.diners.length) return toast('Elige al menos a una persona');
     }
-    const visit = tidy({ ...v, mains: v.mainShared ? (v.mains.length ? v.mains : [newPlate('Principal 1')]) : individual(v, name) });
-    set({ draft: { ...draft, visit, step: to } });
+    set({ draft: { ...draft, visit: { ...v, mains: v.mainShared ? (v.mains.length ? v.mains : [newPlate('Principal 1')]) : individual(v, name) }, step: to } });
   };
   const fill = (): [VisitInput, number] => {
+    const w = finished(v, name);
     let n = 0;
     const plate = (p: Plate): Plate => {
       const scores = { ...p.scores };
       for (const d of p.dinerId ? [p.dinerId] : v.diners) if (scores[d] === undefined && !p.skipped.includes(d)) { scores[d] = DEFAULT_SCORE; n++; }
       return { ...p, scores };
     };
-    return [{ ...tidy(v), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate) }, n];
+    return [{ ...w, starters: w.starters.map(plate), mains: w.mains.map(plate), desserts: w.desserts.map(plate) }, n];
   };
   const save = (force = false) => {
     const [visit, n] = fill();
     if (n && !force) return setUntouched(n);
+    if (isNew) set({ reveal: visit.id });
     saveVisit(draft.gid, visit, draft.baseVersion);
     go(`/visita/${draft.gid}/${visit.id}`, true);
   };
@@ -91,11 +90,11 @@ export function Rate({ data }: { data: GroupData }) {
     setAdding('');
   });
 
-  const course = (key: 'starters' | 'desserts', label: string, yes: string, no: string) => (
+  const course = (key: Course, label: string, yes: string, no: string) => (
     <>
-      <Segmented label={label} value={v[key].length > 0} options={[[true, yes], [false, no]]} onChange={(on) => patch({ [key]: on ? (v[key].length ? v[key] : [newPlate(`${label} 1`)]) : [] })} />
+      <Segmented label={label} value={v[key].length > 0} options={[[true, yes], [false, no]]} onChange={(on) => rework((w) => toggleCourse(w, key, on, label))} />
       <p className="hint">Peso en la nota: {weights(v.starters.length > 0, v.desserts.length > 0)}.</p>
-      {v[key].length > 0 && <Stepper label="Platos" value={v[key].length} onChange={(n) => patch({ [key]: resize(v[key], n, label) })} />}
+      {v[key].length > 0 && <Stepper label="Platos" value={v[key].length} onChange={(n) => rework((w) => resize(w, key, n, label))} />}
       {v[key].map((p) => <PlateEditor key={p.id} plate={p} people={table} onChange={(np) => patch({ [key]: get().draft!.visit[key].map((x) => (x.id === np.id ? np : x)) })} />)}
     </>
   );
@@ -135,8 +134,8 @@ export function Rate({ data }: { data: GroupData }) {
 
       {step === 2 && course('starters', 'Entrante', 'Con entrantes', 'Sin entrantes')}
       {step === 3 && <>
-        <Segmented label="Tipo de principales" value={v.mainShared} options={[[false, 'Uno cada uno'], [true, 'Para compartir']]} onChange={(shared) => { if (shared !== v.mainShared) patch({ mainShared: shared, mains: shared ? [newPlate('Principal 1'), newPlate('Principal 2')] : individual({ ...v, mains: [] }, name) }); }} />
-        {v.mainShared && <Stepper label="Platos" value={v.mains.length} onChange={(n) => patch({ mains: resize(v.mains, n, 'Principal') })} />}
+        <Segmented label="Tipo de principales" value={v.mainShared} options={[[false, 'Uno cada uno'], [true, 'Para compartir']]} onChange={(shared) => rework((w) => switchMains(w, shared, name))} />
+        {v.mainShared && <Stepper label="Platos" value={v.mains.length} onChange={(n) => rework((w) => resize(w, 'mains', n, 'Principal'))} />}
         {(v.mainShared ? v.mains : table.map((p) => v.mains.find((m) => m.dinerId === p.id)!)).map((p) => <PlateEditor key={p.id} plate={p} people={p.dinerId ? table.filter((x) => x.id === p.dinerId) : table} onChange={setMain} />)}
       </>}
       {step === 4 && course('desserts', 'Postre', 'Con postre', 'Sin postre')}
@@ -152,7 +151,7 @@ export function Rate({ data }: { data: GroupData }) {
 
       <footer className="rate-foot">
         {step > 0 && <button type="button" className="btn" onClick={() => move(step - 1)}>Atrás</button>}
-        <button className="btn primary">{step < 5 ? 'Siguiente' : <>Guardar con un {fmt(breakdown(v).final)}</>}</button>
+        <button className="btn primary">{step < 5 ? 'Siguiente' : isNew ? 'Descubrir la nota' : 'Guardar cambios'}</button>
       </footer>
 
       {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}

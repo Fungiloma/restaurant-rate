@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { InviteInfo } from '../../shared/types.ts';
+import type { GroupData, InviteInfo } from '../../shared/types.ts';
 import { plural } from '../lib.ts';
 import { go } from '../router.ts';
 import { api, attempt, clearLocal, refreshMe, selectGroup, sync, toast, useStore } from '../store.ts';
 import { Empty, Sheet } from '../ui.tsx';
+import { Data } from './Data.tsx';
 
 export function SignIn({ to = location.pathname }: { to?: string }) {
   const { me } = useStore();
@@ -20,18 +21,19 @@ export function SignIn({ to = location.pathname }: { to?: string }) {
 const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
 const Install = () => (installed ? null : <p className="hint">Para instalarla, ábrela en Chrome (Android) o Safari (iPhone) y elige «Añadir a pantalla de inicio».</p>);
 
-export function Account() {
+export function Account({ data }: { data: GroupData | null }) {
   const { me, pending } = useStore();
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
-  if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p><Install /></>;
+  if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p>{data && <Data data={data} key={data.group.id} />}<Install /></>;
   const leave = (method: string, path: string) => attempt(async () => { await api(method, path); clearLocal(); go('/', true); await sync(); });
   return (
     <>
       <form className="inline" onSubmit={(e) => { e.preventDefault(); void attempt(async () => { await api('PATCH', '/me', { name }); await refreshMe(); toast('Nombre guardado'); }); }}>
         <label>Tu nombre<input value={name} maxLength={60} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={!name.trim() || name === me.user.name}>Guardar</button></form>
       <p className="hint">{me.user.email}. <a href="/privacidad"><u>Privacidad</u></a></p>
-      <div className="actions"><button className="btn" onClick={() => (pending.length ? setAsk('out') : leave('POST', '/logout'))}>Cerrar sesión</button><button className="btn danger" onClick={() => setAsk('delete')}>Borrar cuenta</button></div>
+      {data && <Data data={data} key={data.group.id} />}
+      <section className="block"><h2>Sesión</h2><div className="actions"><button className="btn" onClick={() => (pending.length ? setAsk('out') : leave('POST', '/logout'))}>Cerrar sesión</button><button className="btn danger" onClick={() => setAsk('delete')}>Borrar cuenta</button></div></section>
       <Install />
       {ask && <Sheet title={ask === 'out' ? '¿Cerrar sesión?' : '¿Borrar tu cuenta?'} onClose={() => setAsk(null)}>
         {pending.length > 0 && <p><strong>Perderás {plural(pending.length, 'visita')} sin subir.</strong></p>}

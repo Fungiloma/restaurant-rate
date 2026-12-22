@@ -68,7 +68,7 @@ function App() {
   const full = section === 'puntuar' || section === 'unirse';
   let view;
   if (section === 'unirse') view = <Join token={a} />;
-  else if (section === 'cuenta') view = <Account key={s.me?.user?.id} />;
+  else if (section === 'cuenta') view = <Account data={data} key={s.me?.user?.id} />;
   else if (!data) view = waiting;
   else if (section === 'puntuar') view = <Rate data={data} />;
   else if (section === 'visita') view = <VisitDetail data={data} id={b} key={b} />;
@@ -104,4 +104,6 @@ function App() {
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
 startSync();
+// Cierra el teclado antes de enviar: si el botón se desactiva con el foco dentro, algunos móviles dejan la página encogida.
+addEventListener('submit', () => (document.activeElement as HTMLElement | null)?.blur(), true);
 if ('serviceWorker' in navigator && import.meta.env.PROD) void navigator.serviceWorker.register('/sw.js');

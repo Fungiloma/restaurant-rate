@@ -4,7 +4,7 @@ import { fmt, tone } from './lib.ts';
 const PATHS = {
   list: 'M4 6h16M4 12h16M4 18h10', rank: 'M5 20v-7M12 20V4M19 20v-11', plus: 'M12 5v14M5 12h14', group: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.4a3.5 3.5 0 0 1 0 6.2M18 14.6c2.1.8 3.5 2.7 3.5 5.4',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20.5c0-4 3.4-6.5 7.5-6.5s7.5 2.5 7.5 6.5', back: 'M15 5l-7 7 7 7', down: 'M6 9l6 6 6-6', close: 'M6 6l12 12M18 6L6 18', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4',
-  minus: 'M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5', share: 'M12 15V4M8 7.5L12 3.5l4 4M5 13v6.5h14V13',
+  filter: 'M4 7h16M7 12h10M10 17h4', minus: 'M5 12h14', check: 'M5 12.5l4.5 4.5L19 7.5', share: 'M12 15V4M8 7.5L12 3.5l4 4M5 13v6.5h14V13',
 } as const;
 export const Icon = ({ name }: { name: keyof typeof PATHS }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>

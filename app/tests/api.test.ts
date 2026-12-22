@@ -36,7 +36,7 @@ const invite = async (role: string, personId: string) => {
 beforeEach(async () => {
   await db.batch(TABLES.map((t) => db.prepare(`DELETE FROM ${t}`)));
   await db.batch([
-    db.prepare("INSERT INTO groups (id, name, is_public, created_at) VALUES ('fundadores', 'La Ley', 1, 1)"),
+    db.prepare("INSERT INTO groups (id, name, is_public, created_at) VALUES ('fundadores', 'Constitución', 1, 1)"),
     ...['p1', 'p2', 'p3'].map((p) => db.prepare("INSERT INTO people (id, group_id, name, created_at) VALUES (?, 'fundadores', ?, 1)").bind(p, p)),
   ]);
   [owner, founder, ana, bea] = await Promise.all(['Owner', 'Founder', 'Ana', 'Bea'].map(login)) as [Client, Client, Client, Client];

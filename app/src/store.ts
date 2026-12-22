@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react';
+import type { Kept } from './draft.ts';
 import { breakdown } from '../shared/scoring.ts';
 import type { GroupData, Me, Visit, VisitInput } from '../shared/types.ts';
 
 /** Visita guardada en el móvil y aún no confirmada por el servidor. */
 export interface Pending { gid: string; visit: VisitInput; baseVersion: number; error?: string; status?: number }
-export interface Draft { gid: string; visit: VisitInput; baseVersion: number; step: number }
-interface State { me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; toast: { text: string; id: number } | null }
+export interface Draft { gid: string; visit: VisitInput; baseVersion: number; step: number; kept?: Kept }
+interface State { me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -24,7 +25,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 
 const KEY = 'restaurant-rater';
 const PERSISTED = ['me', 'gid', 'data', 'pending', 'draft'] as const;
-const empty: State = { me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, toast: null };
+const empty: State = { me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
 const load = (): State => {
   try { return { ...empty, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return empty; }
 };

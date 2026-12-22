@@ -24,6 +24,7 @@ export function Ranking({ data }: { data: GroupData }) {
   const [country, setCountry] = useState('');
   const [q, setQ] = useState('');
   const [f, setF] = useState(NONE);
+  const [open, setOpen] = useState(false);
   if (!data.visits.length) return <Empty title="Todavía no hay ranking"><p>Aparecerá con el primer restaurante puntuado.</p></Empty>;
 
   const inZone = (v: Visit, zone = f.zone) => !zone || norm(v.country) === norm(zone) || zoneOf(v.country, v.city).name === zone;
@@ -35,7 +36,13 @@ export function Ranking({ data }: { data: GroupData }) {
     </select>
   );
   const show = (t: Tab) => { setTab(t); setCountry(''); setF(NONE); setQ(''); scrollTo(0, 0); };
-  const top = <Segmented label="Ver el ranking por" value={tab} options={[['places', 'Restaurantes'], ['areas', 'GeoRanking']]} onChange={show} />;
+  const active = Object.values(f).filter(Boolean).length + (q.trim() ? 1 : 0);
+  const top = (
+    <div className="rank-top">
+      <Segmented label="Ver el ranking por" value={tab} options={[['places', 'Restaurantes'], ['areas', 'GeoRanking']]} onChange={show} />
+      {tab === 'places' && <button className="filter-btn" aria-expanded={open} aria-controls="filtros" onClick={() => setOpen(!open)}><Icon name="filter" />Filtrar{active > 0 && <b><span className="sr">, activos: </span>{active}</b>}</button>}
+    </div>
+  );
 
   if (tab === 'areas') {
     // Medias por visita, como en la v3: un sitio con dos visitas pesa el doble.
@@ -64,16 +71,16 @@ export function Ranking({ data }: { data: GroupData }) {
     <>
       {top}
       {country && <button className="crumb" onClick={() => { setTab('areas'); setF(NONE); }}><Icon name="back" />{country}</button>}
-      <div className="filters">
+      {open && <div className="filters" id="filtros">
         <label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar" aria-label="Buscar" /></label>
         <div className="filter-row">
           {select('zone', 'Zona', zones)}
           {select('city', 'Ciudad', labels(data.visits.filter((v) => inZone(v)), (v) => v.city))}
           {select('category', 'Cocina', labels(data.visits, (v) => v.category))}
         </div>
-      </div>
+      </div>}
       <p className="count" aria-live="polite"><span>{plural(items.length, 'restaurante')}{avg !== null && `, media ${fmt(avg)}`}</span>
-        {(Object.values(f).some(Boolean) || !!q.trim()) && <button className="text-btn" onClick={() => { setF(NONE); setQ(''); setCountry(''); }}>Quitar filtros</button>}</p>
+        {active > 0 && <button className="text-btn" onClick={() => { setF(NONE); setQ(''); setCountry(''); }}>Quitar filtros</button>}</p>
       {items.length ? <Board items={items} /> : <Empty title="Nada con esos filtros"><p>Prueba con otra zona o cocina.</p></Empty>}
     </>
   );
