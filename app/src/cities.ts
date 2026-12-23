@@ -21,10 +21,17 @@ export const extend = (shown: City[], more: City[]) => more.reduce((l, c) => (l.
 export function useCities(text: string, known: City[]) {
   const [ready, setReady] = useState(core.rows.length > 0);
   const [remote, setRemote] = useState<{ q: string; hits: City[] }>({ q: '', hits: [] });
-  const seen = useRef<{ q: string; list: City[] }>({ q: '', list: [] });
+  const seen = useRef<{ q: string; list: City[]; closed?: boolean }>({ q: '', list: [] });
   const q = cityKey(text);
-  // Con cada letra se vuelve a intentar si la lista no llegó a cargar.
-  useEffect(() => { if (!ready) void loadCities().then(() => setReady(core.rows.length > 0)); }, [q, ready]);
+  const [gaveUp, setGaveUp] = useState('');
+  // Con cada letra se vuelve a intentar si la lista no llegó a cargar. Si falla o tarda, se sigue sin ella: siempre queda «No está».
+  useEffect(() => {
+    if (ready) return;
+    let on = true;
+    const stop = () => { if (on) setGaveUp(q); }, late = setTimeout(stop, 4000);
+    void loadCities().then(() => (core.rows.length ? setReady(true) : stop()));
+    return () => { on = false; clearTimeout(late); };
+  }, [q, ready]);
   useEffect(() => {
     if (q.length < 3) return;
     const stop = new AbortController(), done = (hits: City[]) => { if (!stop.signal.aborted) setRemote({ q, hits }); };
@@ -40,7 +47,8 @@ export function useCities(text: string, known: City[]) {
   // Las que ya usa el grupo y no están en la lista también se pueden elegir.
   const own = known.map((k): CityRow => [k.city, k.region, k.country]).filter((r) => searchRows([r], text).length && !canonical(core.rows, r[0], r[2]));
   const phone = searchRows([...own, ...core.rows], text);
-  const list = extend(extend(seen.current.list, phone), remote.q === q ? remote.hits : []);
-  seen.current.list = list;
-  return { options: list, countries: core.countries, searching: q.length >= 3 && remote.q !== q };
+  const searching = (!ready && gaveUp !== q) || (q.length >= 3 && remote.q !== q);
+  // Con «No está» ya a la vista no se añade nada más: se movería bajo el dedo.
+  if (!seen.current.closed) seen.current = { q, list: extend(extend(seen.current.list, phone), remote.q === q ? remote.hits : []), closed: !searching };
+  return { options: seen.current.list, countries: core.countries, searching };
 }

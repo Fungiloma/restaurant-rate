@@ -756,6 +756,26 @@ await run(async () => {
     await page.context().close();
   });
 
+  await step('sin la lista de ciudades cargada, «No está» espera, pero nunca falta', async () => {
+    const input = 'text=Ciudad >> input', none = 'text=No está: usar «Bilbao»';
+    const start = async (answer) => {
+      const page = await device(); await page.context().route('**/ciudades.json', answer);
+      await login(page, 'Ana'); await page.waitForSelector('.diary'); await plus(page); await page.fill(input, 'Bilbao');
+      return page;
+    };
+    let load; const loaded = new Promise((ok) => { load = ok; });
+    await Promise.all([
+      // Tarda: primero llega el servidor, sin nada, y «No está» no sale hasta que está la lista.
+      start(async (r) => { await loaded; await r.continue(); }).then(async (page) => {
+        await page.waitForTimeout(1500); assert.equal(await page.locator('[role=option]').count(), 0);
+        load(); await page.waitForSelector('[role=option] >> text=Bilbao >> nth=0'); await page.waitForSelector(none);
+        assert.match((await page.$$eval('[role=option]', (l) => l.map((x) => x.textContent))).at(-1), /^No está/); await page.context().close();
+      }),
+      // No carga o no contesta: se puede seguir igual.
+      ...[(r) => r.abort(), () => {}].map((answer) => start(answer).then(async (page) => { await page.click(none); await page.selectOption('.city select', 'España'); await page.context().close(); })),
+    ]);
+  });
+
   await step('un fichero que no existe da 404 y no se guarda; las rutas de la app siguen abriendo', async () => {
     const no = await fetch(`${BASE}/assets/no-existe.js`);
     assert.deepEqual([no.status, no.headers.get('cache-control')], [404, 'no-store']);
