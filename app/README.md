@@ -33,10 +33,18 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 
 `node scripts/import-legacy.ts copia.json fundadores.import.sql --owner=… --founders=… --base-url=…` genera el SQL y se detiene si cambia alguna nota. La salida contiene datos personales e invitaciones: está en `.gitignore` y no se sube.
 
+Para volver a copiarlo todo sobre un grupo que ya existe, se añade `--replace`: cambia sus visitas por las de la copia y conserva cuentas, miembros, comensales vinculados y los demás grupos. Antes, `wrangler d1 export DB --remote`. Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un principal individual contaba en la v3 y aquí no) y con `--fix` se corrigen datos de visitas concretas.
+
+## Ciudades
+
+La ciudad se elige de una lista, para que cada una se escriba siempre igual. `public/ciudades.json` lleva España y las ciudades grandes, y funciona sin conexión; la tabla `cities` de D1 tiene unas 228.000 de todo el mundo, agrupadas por prefijo para que cada búsqueda lea una sola fila. Dentro de un país no hay dos con el mismo nombre: la mayor se lo queda y las demás llevan la región entre paréntesis. Lo que no está se puede escribir a mano con su país, y el servidor lo cambia por el nombre de la lista si lo reconoce.
+
+`scripts/cities.ts` genera las dos cosas a partir de GeoNames (CC BY 4.0), el INE y Natural Earth. `ciudades.sql` no se sube al repositorio: se carga con `wrangler d1 execute DB --remote --file ciudades.sql`. Sin esa carga la app funciona, pero solo con la lista del móvil.
+
 ## Despliegue
 
 1. `wrangler d1 create restaurant-rater --location weur` y copiar el `database_id` a `wrangler.jsonc`.
-2. `wrangler d1 migrations apply DB --remote` e importar el SQL.
+2. `wrangler d1 migrations apply DB --remote`, cargar `ciudades.sql` e importar el SQL.
 3. Cliente OAuth de Google con la redirección `https://<host>/auth/callback`; `GOOGLE_CLIENT_ID` en `vars` de `wrangler.jsonc` (es público) y `wrangler secret put GOOGLE_CLIENT_SECRET`.
 4. `npm run check && wrangler deploy`.
 
