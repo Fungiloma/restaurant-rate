@@ -49,9 +49,15 @@ SELECT
 
 Los cambios de nombre no se pueden contar, porque no queda el anterior: se comparan con la copia los de `SELECT id, name FROM people WHERE group_id = 'fundadores'`.
 
-1. `wrangler d1 export DB --remote --output=antes.import.sql`, para poder volver atrás (lleva datos personales).
-2. La consulta de arriba. Si algo no se puede perder, se pasa antes a la v3, o se descarga desde la app y se importa después.
-3. `wrangler d1 execute DB --remote --file fundadores.import.sql`. Si un comensal o una visita tiene el identificador de otro grupo, o quedarían dos comensales activos con el mismo nombre, se para con «PARADO: …» antes de tocar nada.
+1. **Cerrar la v3.** Todos los que puntúan pulsan «Sincronizar» y dejan de usarla. Después, las reglas de Firebase pasan a solo lectura. Lo que se guarde en ella más tarde no llegaría aquí.
+2. **Sacar la copia de Firebase**, ya cerrada, y generar el SQL con `--replace`. Vale la exportación de la base entera, no el fichero del botón «Exportar» de la v3. Hay que leer lo que dice el script: las notas y las ciudades que cambian, y las que no están en la lista.
+3. **Poder volver atrás.** `wrangler d1 time-travel info DB` da el marcador de ese momento: se apunta. Además, `wrangler d1 export DB --remote --output=antes.import.sql` (lleva datos personales).
+4. **La consulta de arriba.** Lo que no se pueda perder se pasa antes a la v3, y se vuelve al paso 1. Descargar el grupo desde la app e importarlo después solo sirve para visitas nuevas y quitando del fichero las demás: importar no cambia las que ya existen, así que las ediciones no volverían y sí las borradas en la v3.
+5. **Copiar.** `wrangler d1 execute DB --remote --file fundadores.import.sql`. Si un comensal o una visita tiene el identificador de otro grupo, o quedarían dos comensales activos con el mismo nombre, se para con «PARADO: …» antes de tocar nada.
+6. **Comprobar** el número de visitas, las notas y el ranking frente a la v3. Si algo no cuadra, volver atrás.
+7. **Abrir.** Se envían las invitaciones nuevas y la dirección antigua lleva a la nueva. La v3 y su base se conservan, en solo lectura.
+
+Para volver atrás: `wrangler d1 time-travel restore DB --bookmark=<marcador>`. Devuelve la base entera a ese momento, también lo que se haya hecho después en los demás grupos, y se puede deshacer. `antes.import.sql` es la segunda red: solo se puede cargar en una base vacía, cambiando luego el `database_id`.
 
 ## Ciudades
 
