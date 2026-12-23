@@ -140,6 +140,34 @@ await run(async () => {
     await ana.click('text=Atrás');
   });
 
+  await step('la ciudad se puede corregir y la lista no cambia bajo el dedo', async () => {
+    const input = 'text=Ciudad >> input', chosen = async () => { const v = (await local(ana)).draft.visit; return [v.city, v.country]; };
+    const options = () => ana.$$eval('[role=option]', (l) => l.map((x) => x.textContent));
+    let answer; const reply = new Promise((ok) => { answer = ok; });
+    // Al corregir la ciudad vuelve la lista y se borra el país, se eligiera como se eligiera.
+    await ana.fill(input, 'Aldea'); await ana.click('text=No está: usar «Aldea»'); await ana.selectOption('.city select', 'Italia');
+    await ana.fill(input, 'Bilbao');
+    assert.deepEqual(await chosen(), ['Bilbao', '']); assert.equal(await ana.locator('.city select').count(), 0);
+    await ana.click('[role=option] >> text=Bilbao >> nth=0'); assert.deepEqual(await chosen(), ['Bilbao', 'España']);
+    // El servidor tarda: lo suyo se añade detrás y «No está» solo sale al final.
+    await ana.route('**/api/cities?*', async (r) => { await reply; await r.fulfill({ json: [{ city: 'Vitoria', region: '', country: 'Chile' }] }); });
+    await ana.fill(input, 'Vitoria'); await ana.waitForSelector('[role=option] >> text=Vitoria-Gasteiz');
+    const before = await options(); assert.ok(before[0].startsWith('Vitoria-Gasteiz') && !before.some((t) => t.startsWith('No está')), before);
+    await ana.press(input, 'ArrowDown'); answer(); await ana.waitForSelector('text=No está: usar «Vitoria»');
+    assert.deepEqual(await options(), [...before, 'VitoriaChile', 'No está: usar «Vitoria»']);
+    assert.equal(await ana.getAttribute(input, 'aria-activedescendant'), 'city-1');
+    assert.match(await ana.textContent('.city [role=status]'), /^\d+ ciudades$/);
+    // Con el teclado, la opción activa siempre se ve.
+    for (let i = 0; i < before.length; i++) await ana.press(input, 'ArrowDown');
+    assert.ok(await ana.$eval('[aria-selected=true]', (x) => { const b = x.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; }));
+    await ana.unroute('**/api/cities?*');
+    // Si el servidor no contesta, no se espera para siempre.
+    await ana.route('**/api/cities?*', () => {});
+    await ana.fill(input, 'Ninguna Parte'); await ana.click('text=No está: usar «Ninguna Parte»'); await ana.unroute('**/api/cities?*');
+    // Un nombre de una letra también vale.
+    await ana.fill(input, 'Y'); await ana.click('text=No está: usar «Y»'); await ana.selectOption('.city select', 'Francia'); assert.deepEqual(await chosen(), ['Y', 'Francia']);
+  });
+
   await step('la fecha se puede escribir con el teclado', async () => {
     const date = ana.locator('input[type=date]'), year = async () => new Date((await local(ana)).draft.visit.visitedAt).getFullYear();
     const now = await year();

@@ -23,25 +23,30 @@ const isoDay = (t: number) => { const d = new Date(t); return `${d.getFullYear()
 /** Se elige de la lista para que cada ciudad se escriba siempre igual. Mientras no hay país, no hay ciudad elegida. */
 function CityField({ city, country, known, onChange }: { city: string; country: string; known: City[]; onChange: (p: { city?: string; country?: string }) => void }) {
   const [free, setFree] = useState(false), [active, setActive] = useState(0);
-  const { options, countries } = useCities(country || free ? '' : city, known);
-  const open = !country && !free && city.trim().length > 1;
+  const text = city.trim(), open = !country && !free && !!text;
+  const { options, countries, searching } = useCities(open ? text : '', known);
+  const list = useRef<HTMLUListElement>(null);
   const pick = (c: City) => { setFree(false); onChange({ city: c.city, country: c.country }); };
-  const rows = open ? options.length + 1 : 0, at = Math.min(active, rows - 1);
-  const choose = (i: number) => { const c = options[i]; if (c) pick(c); else setFree(true); };
+  // «No está» va la última y solo cuando ya no puede llegar nada: si no, se movería bajo el dedo.
+  const rows = open ? options.length + Number(!searching) : 0, at = Math.min(active, rows - 1);
+  const choose = (i: number) => { const c = options[i]; if (c) pick(c); else if (!searching) setFree(true); };
+  useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [active]);
   const keys = (e: React.KeyboardEvent) => {
     if (!open) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive((at + (e.key === 'ArrowDown' ? 1 : rows - 1)) % rows); }
+    if (rows && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setActive((at + (e.key === 'ArrowDown' ? 1 : rows - 1)) % rows); }
     if (e.key === 'Enter') { e.preventDefault(); choose(at); }
   };
   return (
     <div className="city">
-      <label>Ciudad<input value={city} maxLength={80} autoComplete="off" role="combobox" aria-expanded={open} aria-controls="cities" aria-autocomplete="list" aria-activedescendant={open ? `city-${at}` : undefined}
-        onKeyDown={keys} onChange={(e) => { setActive(0); onChange({ city: e.target.value, ...(!free && { country: '' }) }); }} /></label>
+      <label>Ciudad<input value={city} maxLength={80} autoComplete="off" role="combobox" aria-expanded={rows > 0} aria-controls="cities" aria-autocomplete="list" aria-activedescendant={rows ? `city-${at}` : undefined}
+        onKeyDown={keys} onChange={(e) => { setActive(0); setFree(false); onChange({ city: e.target.value, country: '' }); }} /></label>
       {country && !free && <p className="hint">{country}</p>}
-      {open && <ul id="cities" role="listbox" aria-label="Ciudades">
+      {rows > 0 && <ul id="cities" ref={list} role="listbox" aria-label="Ciudades">
         {options.map((c, i) => <li key={`${c.city}|${c.country}`} id={`city-${i}`} role="option" aria-selected={i === at} onClick={() => pick(c)}><strong>{c.city}</strong><small>{[c.region !== c.city && c.region, c.country].filter(Boolean).join(', ')}</small></li>)}
-        <li id={`city-${options.length}`} role="option" aria-selected={at === options.length} onClick={() => setFree(true)}><span>No está: usar «{city.trim()}»</span></li>
+        {!searching && <li id={`city-${options.length}`} role="option" aria-selected={at === options.length} onClick={() => setFree(true)}><span>No está: usar «{text}»</span></li>}
       </ul>}
+      {open && searching && <p className="hint">Buscando…</p>}
+      <p className="sr" role="status">{open && !searching ? (options.length ? plural(options.length, 'ciudad', 'ciudades') : 'Ninguna ciudad') : ''}</p>
       {free && <label>País<select value={country} onChange={(e) => onChange({ country: e.target.value })}><option value="">Elige uno</option>{[...new Set([...(country ? [country] : []), ...countries])].map((c) => <option key={c}>{c}</option>)}</select></label>}
     </div>
   );
