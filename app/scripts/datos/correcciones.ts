@@ -8,6 +8,8 @@ export const FIRST = ['Chilches', 'Suera'];
 /** Nombre que se muestra. */
 export const NAMES: Record<string, string> = {
   46250: 'Valencia',
+  // El oficial es «Castelló», que casi siempre es la capital de la provincia.
+  46257: 'Villanueva de Castellón',
   11042: 'Zahara de la Sierra',
   // Todos dicen Platja d'Aro; el oficial es «Castell d'Aro, Platja d'Aro i s'Agaró».
   17048: "Platja d'Aro",
@@ -59,15 +61,20 @@ export const ALSO: Record<string, string[]> = {
   '03017': ['Alquería de Aznar'],
   '03136': ['Valle de Gallinera'],
   '08023': ['Bigas y Riells', 'Bigues i Riells'],
+  '07064': ['Villacarlos', 'Villa Carlos'],
+  12040: ['Castelló'],
   12119: ['Torre Embesora'],
   12120: ['Torre Endoménech'],
   17028: ['Bruñola'],
   17034: ['Calonge y San Antonio'],
   46069: ['Benisuera'],
   46127: ['Fuente Encarroz'],
+  46150: ['Luchente'],
   46183: ['La Ollería'],
   46204: ['El Puig', 'Puig'],
-  46257: ['Villanueva de Castellón', 'Castellón de la Ribera'],
+  33024: ['Xixón'],
+  33044: ['Uviéu'],
+  46257: ['Castellón de la Ribera'],
   48002: ['Abanto y Ciérvana', 'Abanto'],
   48039: ['Garay'],
   48080: ['Valle de Trápaga', 'Trápaga', 'Trapagaran'],
@@ -79,9 +86,19 @@ export const ALSO: Record<string, string[]> = {
 /** Países que el navegador llama de otra forma. */
 export const COUNTRIES: Record<string, string> = { CI: 'Costa de Marfil', HK: 'Hong Kong', MO: 'Macao', MM: 'Myanmar', PS: 'Palestina', TL: 'Timor Oriental' };
 
-/** Localidades que se nombran como destino y no son municipio. La provincia sale del mapa. Coordenadas de su artículo en es.wikipedia (Mondello y Cap Ferret, en.wikipedia); Costa Ballena, Nueva Andalucía y Seminyak no las llevan allí y son aproximadas. Sin país, España. */
-export interface Locality { name: string; at: [number, number]; also?: string[]; country?: string; region?: string }
+/** Localidades que se nombran como destino y no son municipio. La provincia sale del mapa. Coordenadas de su artículo en es.wikipedia (Mondello y Cap Ferret, en.wikipedia); Canggu, Uluwatu, Cabo Roig y Santa Gertrudis, de otras fuentes; Costa Ballena, Nueva Andalucía, Lajares y Seminyak no las llevan allí y son aproximadas. Sin país, España. `island`: la isla entera, que se queda el nombre aunque lo lleve un pueblo. */
+export interface Locality { name: string; at: [number, number]; also?: string[]; country?: string; region?: string; island?: boolean }
 export const LOCALITIES: Locality[] = [
+  // Islas
+  { name: 'Mallorca', at: [39.617, 2.983], also: ['Isla de Mallorca'], island: true },
+  { name: 'Menorca', at: [39.967, 4.083], also: ['Isla de Menorca'], island: true },
+  { name: 'Gran Canaria', at: [27.959, -15.592], also: ['Isla de Gran Canaria'], island: true },
+  { name: 'Lanzarote', at: [29.035, -13.635], also: ['Isla de Lanzarote'], island: true },
+  { name: 'Fuerteventura', at: [28.4, -14], also: ['Isla de Fuerteventura'], island: true },
+  { name: 'Tenerife', at: [28.269, -16.606], also: ['Isla de Tenerife'], island: true },
+  { name: 'La Palma', at: [28.66, -17.86], also: ['Isla de La Palma'], island: true },
+  { name: 'La Gomera', at: [28.115, -17.225], also: ['Isla de La Gomera'], island: true },
+  { name: 'El Hierro', at: [27.75, -18], also: ['Isla de El Hierro', 'Isla del Hierro'], island: true },
   // Asturias
   { name: 'Luanco', at: [43.617, -5.788] },
   { name: 'Candás', at: [43.589, -5.766] },
@@ -90,7 +107,18 @@ export const LOCALITIES: Locality[] = [
   { name: 'Lastres', at: [43.514, -5.27], also: ['Llastres'] },
   { name: 'Tazones', at: [43.546, -5.4] },
   { name: 'Arenas de Cabrales', at: [43.306, -4.823], also: ['Las Arenas', 'Las Arenas de Cabrales'] },
+  { name: 'Puerto de Vega', at: [43.565, -6.649] },
+  { name: 'Covadonga', at: [43.312, -5.059], also: ['Cuadonga'] },
+  // Cantabria
+  { name: 'Somo', at: [43.449, -3.734] },
+  { name: 'Pedreña', at: [43.444, -3.768] },
+  { name: 'Unquera', at: [43.375, -4.515] },
   // Andalucía
+  { name: 'Almerimar', at: [36.692, -2.781] },
+  { name: 'Rodalquilar', at: [36.847, -2.042] },
+  { name: 'Villaricos', at: [37.248, -1.771] },
+  { name: 'El Portil', at: [37.211, -7.05] },
+  { name: 'Novo Sancti Petri', at: [36.347, -6.166] },
   { name: 'Los Caños de Meca', at: [36.186, -6.011], also: ['Caños de Meca'] },
   { name: 'Zahara de los Atunes', at: [36.136, -5.846] },
   { name: 'El Palmar (Cádiz)', at: [36.233, -6.067], also: ['El Palmar', 'El Palmar de Vejer'] },
@@ -114,6 +142,14 @@ export const LOCALITIES: Locality[] = [
   { name: 'Cabo de Palos', at: [37.636, -0.689] },
   { name: 'La Azohía', at: [37.553, -1.17] },
   { name: 'Puerto de Sagunto', at: [39.657, -0.22], also: ['Port de Sagunt', 'El Puerto de Sagunto', 'Grao de Murviedro'] },
+  { name: 'Puerto de Mazarrón', at: [37.565, -1.265] },
+  { name: 'Cabo Roig', at: [37.912, -0.724] },
+  { name: 'Tabarca', at: [38.165, -0.475], also: ['Isla de Tabarca', 'Nueva Tabarca'] },
+  { name: "L'Albir", at: [38.575, -0.068], also: ['El Albir'] },
+  // El puerto y la playa son el mismo núcleo.
+  { name: 'Grao de Gandia', at: [38.994, -0.162], also: ['Grau de Gandia', 'El Grao de Gandia', 'El Grao', 'Playa de Gandia', 'Platja de Gandia'] },
+  { name: 'El Grao de Castellón', at: [39.975, 0.012], also: ['El Grao', 'Grau de Castelló', 'Grao de Castelló'] },
+  { name: 'Alcossebre', at: [40.245, 0.277], also: ['Alcocéber', 'Alcocebre'] },
   { name: 'El Saler', at: [39.383, -0.333] },
   { name: 'El Palmar (Valencia)', at: [39.31, -0.318], also: ['El Palmar'] },
   { name: 'Port Saplaya', at: [39.512, -0.321] },
@@ -123,6 +159,9 @@ export const LOCALITIES: Locality[] = [
   { name: 'Calella de Palafrugell', at: [41.888, 3.183] },
   { name: 'Peratallada', at: [41.978, 3.09] },
   { name: 'Empuriabrava', at: [42.25, 3.117], also: ['Ampuriabrava'] },
+  { name: 'Miami Platja', at: [41.089, 0.961], also: ['Miami Playa'] },
+  { name: 'La Molina', at: [42.334, 1.935] },
+  { name: 'Arties', at: [42.701, 0.871] },
   { name: 'Baqueira', at: [42.699, 0.947], also: ['Baqueira-Beret', 'Vaquèira'] },
   { name: 'Taüll', at: [42.519, 0.849], also: ['Tahull'] },
   { name: 'Salardú', at: [42.707, 0.901] },
@@ -130,13 +169,23 @@ export const LOCALITIES: Locality[] = [
   { name: 'Formigal', at: [42.774, -0.361], also: ['El Formigal'] },
   { name: 'Candanchú', at: [42.788, -0.528] },
   { name: 'Astún', at: [42.81, -0.506] },
+  { name: 'Cerler', at: [42.595, 0.539] },
   // Illes Balears
   { name: 'Binibeca', at: [39.82, 4.24], also: ['Binibèquer', 'Binibeca Vell', 'Binibeca Viejo'] },
+  { name: 'Cala Galdana', at: [39.937, 3.963], also: ['Cala Santa Galdana', 'Santa Galdana'] },
+  { name: 'Fornells', at: [40.054, 4.128] },
+  { name: 'Sa Coma', at: [39.576, 3.373] },
+  { name: 'Santa Gertrudis', at: [38.998, 1.428], also: ['Santa Gertrudis de Fruitera'] },
   { name: 'Portals Nous', at: [39.534, 2.57] },
   { name: "Port d'Andratx", at: [39.544, 2.389], also: ['Puerto de Andratx', 'Puerto de Andraitx', 'Puerto de Andrach'] },
   // Canarias
   { name: 'Los Cristianos', at: [28.05, -16.717] },
   { name: 'Puerto de Mogán', at: [27.817, -15.765] },
+  { name: 'Arguineguín', at: [27.762, -15.684] },
+  { name: 'Meloneras', at: [27.74, -15.605], also: ['Las Meloneras'] },
+  { name: 'Caleta de Fuste', at: [28.384, -13.87] },
+  { name: 'Gran Tarajal', at: [28.212, -14.021] },
+  { name: 'Lajares', at: [28.68, -13.936] },
   { name: 'Morro Jable', at: [28.051, -14.353], also: ['Morro del Jable'] },
   { name: 'Famara', at: [29.118, -13.566], also: ['Caleta de Famara', 'La Caleta de Famara'] },
   { name: 'El Golfo', at: [28.982, -13.83] },
@@ -158,6 +207,15 @@ export const LOCALITIES: Locality[] = [
   { name: 'Melides', at: [38.147, -8.729], country: 'Portugal', region: 'Setúbal' },
   { name: 'Merzouga', at: [31.099, -4.012], country: 'Marruecos', region: 'Drâa-Tafilalet' },
   { name: 'Seminyak', at: [-8.691, 115.168], country: 'Indonesia', region: 'Bali' },
+  { name: 'Canggu', at: [-8.656, 115.134], country: 'Indonesia', region: 'Bali' },
+  { name: 'Uluwatu', at: [-8.833, 115.083], country: 'Indonesia', region: 'Bali' },
+  { name: 'Boracay', at: [11.975, 121.922], country: 'Filipinas', region: 'Western Visayas' },
+  { name: 'Ko Phi Phi', at: [7.744, 98.781], also: ['Koh Phi Phi', 'Phi Phi', 'Islas Phi Phi', 'Phi Phi Islands', 'Phi Phi Don'], country: 'Tailandia', region: 'Krabi' },
+  { name: 'Bayahibe', at: [18.367, -68.833], country: 'República Dominicana', region: 'La Altagracia' },
+  { name: 'Montecarlo', at: [43.739, 7.425], also: ['Monte-Carlo'], country: 'Mónaco' },
+  { name: 'Puerto Viejo', at: [9.656, -82.754], also: ['Puerto Viejo de Talamanca'], country: 'Costa Rica', region: 'Limón' },
+  { name: 'Monteverde', at: [10.29, -84.825], country: 'Costa Rica', region: 'Puntarenas' },
+  { name: 'José Ignacio', at: [-34.846, -54.633], country: 'Uruguay', region: 'Maldonado' },
   { name: 'Santorini', at: [36.415, 25.433], also: ['Santorín'], country: 'Grecia', region: 'South Aegean' },
 ];
 
@@ -212,6 +270,7 @@ export const SAME: Record<number, string> = {
   6269610: '31260', // Yerri
   3123054: '31092', // Erroibar, Erro en euskera
   3110098: '12101', // Sant Rafel del Maestrat
+  3119027: '20902', // Lasarte
 };
 
 /** Sitios cercanos con nombre parecido que sí son dos. */
@@ -226,4 +285,6 @@ export const APART: [string, string][] = [
   ['Alcanar', "Les Cases d'Alcanar"],
   ['Palafrugell', 'Calella de Palafrugell'],
   ['Cabrales', 'Arenas de Cabrales'],
+  ['Gandia', 'Grao de Gandia'],
+  ['Aranguren', 'Sarriguren'],
 ];

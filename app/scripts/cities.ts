@@ -20,7 +20,7 @@ import { capitals, flip, km, map, municipalities, notTowns, readJson, similar, s
 
 const dir = resolve(process.argv[2]!), ine = `${dir}/node_modules/all-spanish-cities/dist/data`;
 /** `known`: ciudad grande, capital o destino elegido a mano, que va en el móvil. `sure`: nombres oficiales y en castellano. `also`: los demás de GeoNames, menos fiables. */
-interface Entry { name: string; region: string; country: string; pop: number; at: Point; sure: Set<string>; also: Set<string>; code?: string; town?: string; local?: string; known?: boolean }
+interface Entry { name: string; region: string; country: string; pop: number; at: Point; sure: Set<string>; also: Set<string>; code?: string; town?: string; local?: string; known?: boolean; island?: boolean }
 
 const CORE_POP = 300_000;
 /** Países a los que más se va: en el móvil van también sus ciudades de más de 100.000. */
@@ -105,14 +105,14 @@ for (const p of spain) {
 
 // ── España: localidades que no son municipio ──
 const local = (name: string, at: Point, pop: number, also: string[] = []): Entry => { const code = ground.at(at)!; return { name, region: provinceOf(code), country: 'España', pop, at, sure: keysOf([name, ...also]), also: new Set(), town: townOf.get(code)?.name }; };
-const chosen = LOCALITIES.filter((l) => !l.country).map((l) => local(l.name, l.at, 1, l.also));
+const chosen = LOCALITIES.filter((l) => !l.country).map((l): Entry => ({ ...local(l.name, l.at, 1, l.also), island: l.island }));
 const big = [...seat].filter(([t]) => t.pop >= 150_000), villages: Entry[] = [];
 for (const p of spain) {
   if (used.has(p)) continue;
   const hit = [...chosen, ...villages].find((e) => km(e.at, p.at) < 5 && p.keys.some((k) => [...e.sure].some((n) => squash(n) === squash(k))));
   if (hit) { absorb(hit, p.g); continue; }
-  // Junto a una ciudad grande no es un pueblo, sino un barrio; y en Madrid, en todo el término.
-  if (big.some(([t, s]) => km(s.at, p.at) < 9 || (t.pop > 1_000_000 && p.home === t))) continue;
+  // En el término de una ciudad grande y cerca de ella no es un pueblo, sino un barrio; y en Madrid, en todo el término.
+  if (big.some(([t, s]) => p.home === t && (km(s.at, p.at) < 9 || t.pop > 1_000_000))) continue;
   const e = local(NAMES[p.g.geonameid] ?? p.g.name.split('/')[0]!.replace(/^./, (c) => c.toUpperCase()), p.at, p.g.population); absorb(e, p.g); villages.push(e);
 }
 
@@ -136,7 +136,7 @@ for (const g of geo) {
 }
 
 // ── Un nombre, un sitio: dentro de un país el mayor se queda el nombre y los demás llevan la región ──
-const all = [...towns, ...[...chosen, ...villages, ...world].sort((a, b) => b.pop - a.pop)];
+const all = [...towns, ...[...chosen, ...villages, ...world].sort((a, b) => Number(!!b.island) - Number(!!a.island) || b.pop - a.pop)];
 all.splice(0, towns.length, ...towns.sort((a, b) => b.pop - a.pop));
 const id = (k: string, e: Entry) => `${k}|${e.country}`;
 // «Frankfurt» es antes la grande, aunque se llame «Fráncfort»: la pequeña lleva la región.
@@ -144,7 +144,7 @@ const famous = new Map<string, Entry>();
 for (const e of all) if (e.pop >= (e.country === 'España' ? 5000 : CORE_POP)) for (const k of e.country === 'España' ? e.sure : [...e.sure, ...e.also]) if (!famous.has(id(k, e))) famous.set(id(k, e), e);
 const taken = new Map<string, Entry>(), final: Entry[] = [], lost: string[] = [];
 for (const e of all) {
-  const own = cityKey(e.name), star = famous.get(id(own, e)), shy = !e.code && star && star !== e && star.pop >= 10 * e.pop;
+  const own = cityKey(e.name), star = famous.get(id(own, e)), shy = !e.code && !e.island && star && star !== e && star.pop >= 10 * e.pop;
   // Si el otro es de la misma provincia, la provincia no los distingue: va el municipio.
   const near = e.town && [star, taken.get(id(own, e))].some((x) => x && x !== e && x.region === e.region);
   const name = [...(shy ? [] : [e.name]), ...(e.region && !near ? [`${e.name} (${e.region})`] : []), ...(e.town ? [`${e.name} (${e.town})`] : [])].find((n) => !taken.has(id(cityKey(n), e)));
@@ -162,11 +162,14 @@ const forms = (e: Entry) => { const own = cityKey(e.name), ks = new Set([bare(ow
 const named = new Set(final.map((e) => cityKey(e.name)));
 for (const e of final) for (const k of forms(e)) { const l = owners.get(id(k, e)); if (l) l.push(e); else owners.set(id(k, e), [e]); }
 // «San Juan» también puede ser San Juan de Aznalfarache.
-const starts = new Map<string, number>();
-for (const e of final) if (e.country === 'España') for (const n of new Set([cityKey(e.name), ...e.sure])) { const w = n.split(' '); for (let i = 1; i < w.length; i++) { const k = w.slice(0, i).join(' '); starts.set(k, Math.max(starts.get(k) ?? 0, e.pop)); } }
+const starts = new Map<string, Entry[]>();
+for (const e of final) if (e.country === 'España') for (const k of new Set([cityKey(e.name), ...e.sure].flatMap((n) => [n, bare(n)]).flatMap((n) => { const w = n.split(' '); return w.slice(1).map((_, i) => w.slice(0, i + 1).join(' ')); }))) starts.set(k, [...(starts.get(k) ?? []), e]);
 const clear = (e: Entry, k: string) => {
   // Las formas raras de GeoNames ceden ante la ciudad que se llama así en cualquier país («Cancún» no es Changchun).
-  if (taken.has(id(k, e)) || (e.country !== 'España' && !e.sure.has(k) && named.has(k)) || (e.country === 'España' && !cityKey(e.name).startsWith(`${k} `) && (starts.get(k) ?? 0) * 10 > e.pop)) return false;
+  if (taken.has(id(k, e)) || (e.country !== 'España' && !e.sure.has(k) && named.has(k))) return false;
+  // El nombre a medias («Mollet») solo es de una ciudad diez veces mayor que las demás que empiezan así («Jerez»). A muchos pueblos les falta la población: uno pequeño no se compara.
+  const half = [cityKey(e.name), ...e.sure].some((n) => [n, bare(n)].some((m) => m.startsWith(`${k} `)));
+  if (e.country === 'España' && starts.get(k)?.some((x) => (half ? x !== e && (e.pop < 20_000 || 10 * x.pop > e.pop) : 10 * x.pop > e.pop))) return false;
   const rest = owners.get(id(k, e))!.filter((x) => x !== e);
   return rest.every((x) => (e.sure.has(k) && !x.sure.has(k)) || (e.pop >= 20_000 && e.pop >= 10 * x.pop && (e.sure.has(k) || !x.sure.has(k))));
 };
@@ -177,7 +180,8 @@ const heads = (e: Entry) => {
   return e.country !== 'España' || e.pop < 5000 ? [] : own.slice(1).map((_, i) => own.slice(0, i + 1)).filter((w) => words(w.at(-1)!).length && !GENERIC.test(w.at(-1)!) && w.join('').length > 3).map((w) => w.join(' ')).filter((k) => e.pop >= 20_000 || !famed.has(k));
 };
 const rows = new Map(final.map((e): [Entry, CityRow] => {
-  const short = bare(cityKey(e.name)), out = [...forms(e)].flatMap((k) => (clear(e, k) ? (k === short ? [] : [k]) : [`~${k}`]));
+  // Las que son solo el principio del nombre ya se encuentran sin ponerlas: así, al buscar, no se cuela la pequeña delante de la grande.
+  const own = cityKey(e.name), short = bare(own), out = [...forms(e)].flatMap((k) => (clear(e, k) ? (k === short ? [] : [k]) : e.country === 'España' && own.startsWith(`${k} `) ? [] : [`~${k}`]));
   for (const k of heads(e)) if (k !== short && !out.includes(k) && !out.includes(`~${k}`)) out.push(`~${k}`);
   // Fuera de España la región solo hace falta si va en el nombre.
   return [e, [e.name, e.country === 'España' ? e.region : '', e.country, ...out]];

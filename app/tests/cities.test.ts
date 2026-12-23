@@ -29,7 +29,6 @@ test('el nombre de la lista no cambia al volver a pasarlo, y sin certeza no se t
   for (const r of rows) expect(canonical([r], r[0], r[2])?.city).toBe(r[0]);
   expect(canonical(rows, 'Torino', 'Italia')?.city).toBe('Turín');
   expect(canonical(rows, 'Torino', 'España')).toBeUndefined();
-  expect(canonical(rows, 'Menorca', 'España')).toBeUndefined();
 });
 
 test('toda la lista española tiene el color de su comunidad', () => {
@@ -78,7 +77,7 @@ test('la ciudad conocida va primero y con su nombre en español', () => {
 });
 
 test('una forma que también podría ser otro sitio sirve para buscar, no para renombrar', () => {
-  for (const q of ['San Juan', 'San Martín', 'Santa María', 'Las Arenas', 'San Lorenzo', 'Santiago', 'Menorca']) expect([q, written(q)]).toEqual([q, undefined]);
+  for (const q of ['San Juan', 'San Martín', 'Santa María', 'Las Arenas', 'San Lorenzo', 'Santiago']) expect([q, written(q)]).toEqual([q, undefined]);
   expect(first('Santiago')).toBe('Santiago de Compostela');
   expect(searchRows(rows, 'San Juan').map((c) => c.city)).not.toContain('Poio');
   const row: CityRow[] = [['Uno', '', 'España', 'claro', '~dudoso'], ['La Duda', '', 'España', '~duda']];
@@ -89,15 +88,33 @@ test('una forma que también podría ser otro sitio sirve para buscar, no para r
   for (const r of rows) for (const k of r.slice(3)) if (!k!.startsWith('~')) { const id = `${k}|${r[2]}`; expect([k, owner.get(id)?.[0] ?? r[0]]).toEqual([k, r[0]]); owner.set(id, r); }
 });
 
+test('un nombre a medias no guarda otro pueblo, y al buscar va antes el mayor', () => {
+  const names = { Mollet: ['Mollet del Vallès', 'Mollet de Peralada'], Monforte: ['Monforte de Lemos', 'Monforte del Cid'], Zahara: ['Zahara de la Sierra', 'Zahara de los Atunes'], 'La Roca': ['La Roca del Vallès', 'La Roca de la Sierra'], Corrales: ['Los Corrales de Buelna', 'Corrales del Vino'], Villaverde: ['Villaverde del Río', 'Villaverde de Íscar'], Sanlúcar: ['Sanlúcar de Barrameda', 'Sanlúcar la Mayor'], 'El Grao': ['El Grao de Castellón', 'Grao de Gandia'] };
+  for (const [q, order] of Object.entries(names)) expect([q, written(q), searchRows(rows, q).map((c) => c.city).filter((c) => order.includes(c))]).toEqual([q, undefined, order]);
+  // Con una diez veces mayor que las demás no hay duda.
+  for (const [q, city] of Object.entries({ Jerez: 'Jerez de la Frontera', 'San Sebastián': 'San Sebastián', 'Santa Cruz': 'Santa Cruz de Tenerife', Castellón: 'Castelló de la Plana', Castelló: 'Castelló de la Plana', 'Villanueva de Castellón': 'Villanueva de Castellón', Quart: 'Quart' })) expect([q, written(q), first(q)]).toEqual([q, city, city]);
+});
+
+test('una isla es un sitio propio, distinto de sus municipios', () => {
+  const zones = { Mallorca: 'Illes Balears', Menorca: 'Illes Balears', 'Gran Canaria': 'Canarias', Lanzarote: 'Canarias', Fuerteventura: 'Canarias', Tenerife: 'Canarias', 'La Palma': 'Canarias', 'La Gomera': 'Canarias', 'El Hierro': 'Canarias' };
+  for (const [q, zone] of Object.entries(zones)) expect([q, first(q), written(q), file.zones[byName.get(q)![1]]]).toEqual([q, q, q, zone]);
+  for (const [q, city] of Object.entries({ Ibiza: 'Eivissa', Formentera: 'Formentera', Palma: 'Palma', 'Santa Cruz de Tenerife': 'Santa Cruz de Tenerife', 'La Palma del Condado': 'La Palma del Condado' })) expect([q, first(q), written(q)]).toEqual([q, city, city]);
+});
+
+test('las formas muy usadas y lo que está junto a una ciudad grande, en otro término', () => {
+  for (const [q, city] of Object.entries({ Alcossebre: 'Alcossebre', Alcocéber: 'Alcossebre', Alcocebre: 'Alcossebre', Luchente: 'Llutxent', Villacarlos: 'Es Castell', Xixón: 'Gijón', Jijona: 'Jijona', Uviéu: 'Oviedo', Lugones: 'Lugones', Sarriguren: 'Sarriguren', 'Grao de Castellón': 'El Grao de Castellón', Lasarte: 'Lasarte-Oria', 'Playa de Gandia': 'Grao de Gandia', 'El Grao de Gandia': 'Grao de Gandia' })) expect([q, first(q), written(q)]).toEqual([q, city, city]);
+  for (const c of ['Llefià', 'Lasarte', 'Alcocéber']) expect([c, byName.has(c)]).toEqual([c, false]);
+});
+
 test('los nombres que ya están guardados no cambian', () => {
-  for (const c of ['Valencia', 'Las Palmas de Gran Canaria', 'Quart de Poblet', 'Maspalomas', 'Tejeda', 'Torreblanca', 'Noia', 'A Guarda', 'Lugo', 'Ribadeo', 'A Coruña', 'Muxía', 'Santiago de Compostela', 'Madrid']) expect(written(c)).toBe(c);
+  for (const c of ['Valencia', 'Las Palmas de Gran Canaria', 'Quart de Poblet', 'Maspalomas', 'Tejeda', 'Torreblanca', 'Noia', 'A Guarda', 'Lugo', 'Ribadeo', 'A Coruña', 'Muxía', 'Santiago de Compostela', 'Madrid', 'Menorca']) expect(written(c)).toBe(c);
   for (const c of ['Roma', 'Turín']) expect(written(c, 'Italia')).toBe(c);
 });
 
 test('cada sitio está una vez: ni parejas al lado ni partes del nombre cambiadas de orden', () => {
-  const once = ['Ciutadella de Menorca', 'Caravaca de la Cruz', 'Aínsa-Sobrarbe', 'La Ràpita', 'Vila-seca', 'Santa Fe', 'Torredelcampo', 'Salvaterra de Miño', 'Burgo de Osma-Ciudad de Osma', 'La Aldea de San Nicolás', 'Santa María de Guía de Gran Canaria', 'Villa de Otura', 'Villa de Mazo', 'El Puig de Santa Maria', 'La Vilavella', 'Castelló', 'La Zarza', 'Es Mercadal', 'A Illa de Arousa', 'Malpica de Tajo', 'Calonge i Sant Antoni', 'El Cuervo de Sevilla', 'El Boalo', 'A Fonsagrada', 'O Corgo', 'Torrenueva Costa'];
+  const once = ['Ciutadella de Menorca', 'Caravaca de la Cruz', 'Aínsa-Sobrarbe', 'La Ràpita', 'Vila-seca', 'Santa Fe', 'Torredelcampo', 'Salvaterra de Miño', 'Burgo de Osma-Ciudad de Osma', 'La Aldea de San Nicolás', 'Santa María de Guía de Gran Canaria', 'Villa de Otura', 'Villa de Mazo', 'El Puig de Santa Maria', 'La Vilavella', 'Villanueva de Castellón', 'La Zarza', 'Es Mercadal', 'A Illa de Arousa', 'Malpica de Tajo', 'Calonge i Sant Antoni', 'El Cuervo de Sevilla', 'El Boalo', 'A Fonsagrada', 'O Corgo', 'Torrenueva Costa'];
   for (const c of once) expect([c, byName.has(c)]).toEqual([c, true]);
-  for (const c of ['Ciutadella', 'Caravaca', 'Aínsa', 'Sant Carles de la Ràpita', "Castell-Platja d'Aro", 'Vilaseca', 'Santafé', 'Torre del Campo', 'Salvatierra de Miño', 'El Burgo de Osma', 'San Nicolás', 'Guia', 'Otura', 'Mazo', 'Puig', 'Villavieja', 'Villanueva de Castellón', 'Zarza de Alange', 'Mercadal', 'Illa de Arousa', 'Malpica', 'El Cuervo (Sevilla)', 'Boalo', 'Fonsagrada', 'Corgo', 'Torrenueva (Granada)']) expect([c, byName.has(c)]).toEqual([c, false]);
+  for (const c of ['Ciutadella', 'Caravaca', 'Aínsa', 'Sant Carles de la Ràpita', "Castell-Platja d'Aro", 'Vilaseca', 'Santafé', 'Torre del Campo', 'Salvatierra de Miño', 'El Burgo de Osma', 'San Nicolás', 'Guia', 'Otura', 'Mazo', 'Puig', 'Villavieja', 'Castelló', 'Zarza de Alange', 'Mercadal', 'Illa de Arousa', 'Malpica', 'El Cuervo (Sevilla)', 'Boalo', 'Fonsagrada', 'Corgo', 'Torrenueva (Granada)']) expect([c, byName.has(c)]).toEqual([c, false]);
   for (const c of ["Platja d'Aro", 'Camallera i Llampaies Saus', "Cruïlles, Monells i Sant Sadurní de l'Heura"]) expect(spain.some((r) => cityKey(r[0]) === cityKey(c)), c).toBe(!c.startsWith('Camallera'));
   // scripts/cities.ts se detiene si dos sitios cercanos tienen nombres parecidos: aquí, que las excepciones siguen siendo dos.
   for (const c of APART.flat()) expect([c, byName.has(c)]).toEqual([c, true]);
@@ -109,6 +126,7 @@ test('cada sitio está una vez: ni parejas al lado ni partes del nombre cambiada
 
 test('las localidades que se nombran como destino están, con su provincia', () => {
   const where: Record<string, string> = { Luanco: 'Asturias', Candás: 'Asturias', Luarca: 'Asturias', Arriondas: 'Asturias', Lastres: 'Asturias', Tazones: 'Asturias', 'Arenas de Cabrales': 'Asturias', 'Los Caños de Meca': 'Cádiz', 'Zahara de los Atunes': 'Cádiz', 'Cabo de Palos': 'Murcia', 'La Azohía': 'Murcia', 'Cabo de Gata': 'Almería', 'Las Negras': 'Almería', 'Agua Amarga': 'Almería', 'Puerto Banús': 'Málaga', 'Nueva Andalucía': 'Málaga', 'La Cala de Mijas': 'Málaga', 'Calahonda (Málaga)': 'Málaga', Benajarafe: 'Málaga', 'Caleta de Vélez': 'Málaga', Sabinillas: 'Málaga', Sotogrande: 'Cádiz', 'Costa Ballena': 'Cádiz', 'El Rocío': 'Huelva', 'Isla Canela': 'Huelva', 'Puerto de Sagunto': 'Valencia', 'El Saler': 'Valencia', 'El Palmar (Valencia)': 'Valencia', 'El Palmar (Cádiz)': 'Cádiz', 'Port Saplaya': 'Valencia', Llafranc: 'Girona', Tamariu: 'Girona', 'Calella de Palafrugell': 'Girona', Peratallada: 'Girona', Empuriabrava: 'Girona', Baqueira: 'Lleida', Taüll: 'Lleida', Salardú: 'Lleida', Formigal: 'Huesca', Candanchú: 'Huesca', Astún: 'Huesca', Binibeca: 'Illes Balears', 'Portals Nous': 'Illes Balears', "Port d'Andratx": 'Illes Balears', 'Los Cristianos': 'Santa Cruz de Tenerife', 'Puerto de Mogán': 'Las Palmas', 'Morro Jable': 'Las Palmas', Famara: 'Las Palmas', 'El Golfo': 'Las Palmas', 'La Toja': 'Pontevedra', Panxón: 'Pontevedra', Algorta: 'Bizkaia', Neguri: 'Bizkaia',
+    'Puerto de Mazarrón': 'Murcia', Arguineguín: 'Las Palmas', 'Caleta de Fuste': 'Las Palmas', 'Gran Tarajal': 'Las Palmas', Lajares: 'Las Palmas', Meloneras: 'Las Palmas', Almerimar: 'Almería', Rodalquilar: 'Almería', Villaricos: 'Almería', 'El Portil': 'Huelva', 'Novo Sancti Petri': 'Cádiz', 'Grao de Gandia': 'Valencia', "L'Albir": 'Alicante', 'Cabo Roig': 'Alicante', Tabarca: 'Alicante', 'Miami Platja': 'Tarragona', 'Cala Galdana': 'Illes Balears', 'Sa Coma': 'Illes Balears', Fornells: 'Illes Balears', 'Santa Gertrudis': 'Illes Balears', Somo: 'Cantabria', Pedreña: 'Cantabria', Unquera: 'Cantabria', 'Puerto de Vega': 'Asturias', Covadonga: 'Asturias', Cerler: 'Huesca', Arties: 'Lleida', 'La Molina': 'Girona',
     // Provincias que estaban mal.
     Murgia: 'Araba', Éller: 'Lleida', 'Villalgordo del Júcar': 'Albacete', 'San Enrique de Guadiaro': 'Cádiz', 'La Vall de Gallinera': 'Alicante', Argençola: 'Barcelona', 'Vila-seca': 'Tarragona' };
   for (const [city, region] of Object.entries(where)) expect([city, byName.get(city)?.[1], first(city)]).toEqual([city, region, city]);
