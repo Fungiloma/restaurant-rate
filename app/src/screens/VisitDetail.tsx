@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { breakdown, plateScore } from '../../shared/scoring.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
 import { byScore, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
-import { api, discardPending, editDraft, forcePending, loadGroup, openDraft, retryPending, set, toast, useAction, useStore } from '../store.ts';
+import { api, discardPending, editDraft, forcePending, get, loadGroup, openDraft, retryPending, set, toast, useAction, useStore } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
@@ -15,6 +15,8 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const [share, shareSheet] = useShare('Enlace copiado');
   const [busy, run] = useAction();
   const v = data.visits.find((x) => x.id === id);
+  // Salir a media animación, con «atrás», la da por vista.
+  useEffect(() => () => { if (get().reveal === id && !location.pathname.endsWith(`/${id}`)) set({ reveal: null }); }, [id]);
   if (!v) return <><header className="topbar"><button className="icon-btn" onClick={() => back()} aria-label="Volver"><Icon name="back" /></button></header><Empty title="Esta visita ya no está"><p>Puede que se haya borrado.</p><a className="btn" {...link('/')}>Ver restaurantes</a></Empty></>;
 
   const b = breakdown(v);

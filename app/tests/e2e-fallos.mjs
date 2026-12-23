@@ -716,6 +716,46 @@ await run(async () => {
     await ana.context().setOffline(false);
   });
 
+  await step('la nota final: ni fiesta sin motivo, ni cerrada sin verla, ni otra vez al volver', async () => {
+    const page = await device();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await login(page, 'Olga'); await page.click('.switcher');
+    await page.fill('text=Crear un grupo privado >> input', 'Suspense'); await page.click('dialog >> text="Crear"'); await page.waitForSelector('.switcher >> text=Suspense');
+    /** Puntúa y para en la animación, cuando ya admite toques. */
+    const rate = async (name, score) => {
+      await plus(page); await page.fill('text=Nombre >> input', name); await page.locator('text=Ciudad >> input').focus();
+      // Un sitio ya conocido se completa solo.
+      if (!await page.inputValue('text=Ciudad >> input')) await fill(page, name);
+      await next(page);
+      if (!await page.locator('.chip[aria-pressed=true]').count()) await page.click('.chip >> text=Olga');
+      await next(page); await page.click('text=Sin entrantes'); await next(page);
+      if (score === null) await page.locator('text=No probó').first().click(); else await page.locator('input[type=range]').first().fill(String(score));
+      await next(page); await page.click('text=Sin postre'); await next(page); await next(page);
+      if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así');
+      await page.waitForSelector('text=Contando los votos'); await page.waitForTimeout(800);
+    };
+    const line = () => page.textContent('.reveal-line'), extras = () => page.$$eval('.crown, .rain, .fly', (l) => l.map((x) => x.getAttribute('class')).sort()), tap = () => page.mouse.click(195, 20);
+    await rate('Casa Sin Nota', null);
+    // El vapor sale por encima de la campana: no se puede recortar.
+    assert.equal(await page.$eval('.cloche', (e) => getComputedStyle(e).overflow), 'visible');
+    await tap(); assert.equal(await line(), 'Nota final: –. Sin nota');
+    await page.keyboard.press('Escape'); await page.waitForSelector('.reveal', { state: 'detached' });
+    // Dos toques seguidos donde va a salir el botón no lo pulsan, pero el foco y el teclado siguen.
+    await rate('Casa Nueve', 9);
+    const { x, y, width, height } = await page.locator('.reveal .btn').boundingBox();
+    for (const wait of [200, 0]) { await page.mouse.click(x + width / 2, y + height / 2); await page.waitForTimeout(wait); }
+    assert.match(await line(), /^Nota final: 9,00\. ¡Directo al número 1!Número 1 en Suspense$/); assert.deepEqual(await extras(), ['crown', 'rain']);
+    await page.focus('.reveal .btn'); await page.waitForTimeout(800); await page.keyboard.press('Enter'); await page.waitForSelector('.reveal', { state: 'detached' });
+    // Ya era el número 1 y lo sigue siendo por la media, no por este 3.
+    await rate('Casa Nueve', 3); await tap();
+    assert.match(await line(), /^Nota final: 3,00\. Con el hambre que traíamos…Número 1 en Suspense, por la media de sus 2 visitas$/); assert.deepEqual(await extras(), ['fly']);
+    await seen(page);
+    // Salir a medias con «atrás» la da por vista.
+    await rate('Casa Atrás', 5); await page.goBack(); await page.waitForSelector('.reveal', { state: 'detached' });
+    await page.goForward(); await page.waitForSelector('text=Editar visita'); assert.equal(await page.textContent('h1'), 'Casa Atrás'); assert.equal(await page.locator('.reveal').count(), 0);
+    await page.context().close();
+  });
+
   await step('un fichero que no existe da 404 y no se guarda; las rutas de la app siguen abriendo', async () => {
     const no = await fetch(`${BASE}/assets/no-existe.js`);
     assert.deepEqual([no.status, no.headers.get('cache-control')], [404, 'no-store']);
