@@ -95,7 +95,7 @@ await run(async () => {
     await ana.waitForSelector('.reveal strong');
     assert.equal(await ana.textContent('.reveal strong'), '6,69');
     await ana.waitForSelector('text=Puesto 2 de 2 en Constitución');
-    await a11y(ana, 'nota final');
+    await ana.waitForSelector('.skyline .near'); await a11y(ana, 'nota final');
     await ana.click('text=Ver el detalle');
     await ana.waitForSelector('.reveal', { state: 'detached' });
     await ana.waitForSelector('text=Se subirá cuando haya conexión');
