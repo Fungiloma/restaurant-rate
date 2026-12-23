@@ -1,3 +1,4 @@
+import { cityKey } from '../shared/cities.ts';
 import { norm } from './lib.ts';
 
 /** Color temático de cada zona: fondo y tinta de la nota. */
@@ -62,14 +63,18 @@ const find = (rows: Row[], text: string, not = '') => {
   const hit = rows.find((r) => new RegExp(`\\b(${r[3]})\\b${not}`.replace('\\b(^', '(^')).test(text));
   return hit && row(hit);
 };
+const named = (zone?: string) => { const r = SPAIN.find((x) => x[0] === zone); return r && row(r); };
 const inSpain = (city: string) => (ELSEWHERE.test(city) ? undefined : find(SPAIN, city, "(?! del? | d['’])"));
 const cache = new Map<string, Zone>();
+let known = new Map<string, string>();
+/** Con la lista de ciudades cargada (src/cities.ts), la comunidad es la oficial. Lo de arriba queda para lo que no está en ella. */
+export const cityZones = (m: Map<string, string>) => { known = m; cache.clear(); };
 export function zoneOf(country: string, city = ''): Zone {
   const key = `${country}|${city}`;
   let z = cache.get(key);
   if (!z) {
     const nation = find(COUNTRIES, norm(country));
-    z = (nation?.name === 'España' && city ? inSpain(norm(city)) : undefined) ?? nation ?? spare(country);
+    z = (nation?.name === 'España' && city ? named(known.get(cityKey(city))) ?? inSpain(norm(city)) : undefined) ?? nation ?? spare(country);
     cache.set(key, z);
   }
   return z;

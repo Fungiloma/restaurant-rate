@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
 import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts';
+import type { City } from '../../shared/cities.ts';
 import { CATEGORIES } from '../../shared/visit.ts';
+import { useCities } from '../cities.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
 import { go } from '../router.ts';
@@ -17,6 +19,33 @@ export const newDraft = (gid: string): Draft => ({
 /** Qué pesa cada parte según lo que haya habido. */
 const weights = (s: boolean, d: boolean) => (s && d ? '25 % entrantes, 50 % principales y 25 % postres' : s ? '33 % entrantes y 67 % principales' : d ? '67 % principales y 33 % postres' : 'solo cuentan los principales');
 const isoDay = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** Se elige de la lista para que cada ciudad se escriba siempre igual. Mientras no hay país, no hay ciudad elegida. */
+function CityField({ city, country, known, onChange }: { city: string; country: string; known: City[]; onChange: (p: { city?: string; country?: string }) => void }) {
+  const [free, setFree] = useState(false), [active, setActive] = useState(0);
+  const { options, countries } = useCities(country || free ? '' : city, known);
+  const open = !country && !free && city.trim().length > 1;
+  const pick = (c: City) => { setFree(false); onChange({ city: c.city, country: c.country }); };
+  const rows = open ? options.length + 1 : 0, at = Math.min(active, rows - 1);
+  const choose = (i: number) => { const c = options[i]; if (c) pick(c); else setFree(true); };
+  const keys = (e: React.KeyboardEvent) => {
+    if (!open) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive((at + (e.key === 'ArrowDown' ? 1 : rows - 1)) % rows); }
+    if (e.key === 'Enter') { e.preventDefault(); choose(at); }
+  };
+  return (
+    <div className="city">
+      <label>Ciudad<input value={city} maxLength={80} autoComplete="off" role="combobox" aria-expanded={open} aria-controls="cities" aria-autocomplete="list" aria-activedescendant={open ? `city-${at}` : undefined}
+        onKeyDown={keys} onChange={(e) => { setActive(0); onChange({ city: e.target.value, ...(!free && { country: '' }) }); }} /></label>
+      {country && !free && <p className="hint">{country}</p>}
+      {open && <ul id="cities" role="listbox" aria-label="Ciudades">
+        {options.map((c, i) => <li key={`${c.city}|${c.country}`} id={`city-${i}`} role="option" aria-selected={i === at} onClick={() => pick(c)}><strong>{c.city}</strong><small>{[c.region !== c.city && c.region, c.country].filter(Boolean).join(', ')}</small></li>)}
+        <li id={`city-${options.length}`} role="option" aria-selected={at === options.length} onClick={() => setFree(true)}><span>No está: usar «{city.trim()}»</span></li>
+      </ul>}
+      {free && <label>País<select value={country} onChange={(e) => onChange({ country: e.target.value })}><option value="">Elige uno</option>{[...new Set([...(country ? [country] : []), ...countries])].map((c) => <option key={c}>{c}</option>)}</select></label>}
+    </div>
+  );
+}
 
 function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person[]; onChange: (p: Plate) => void }) {
   return (
@@ -68,15 +97,16 @@ export function Rate({ data }: { data: GroupData }) {
   /** Al terminar de escribir un restaurante ya conocido, rellena lo que siga vacío. Hacerlo antes confundiría «Casa Paco» con «Casa». */
   const complete = () => patch((d) => {
     const hit = known.find((p) => norm(p.latest.restaurant) === norm(d.restaurant))?.latest;
-    return hit ? Object.fromEntries((['category', 'city', 'country'] as const).filter((k) => !d[k].trim()).map((k) => [k, hit[k]])) : {};
+    return hit ? { ...(!d.category && { category: hit.category }), ...(!d.city.trim() && { city: hit.city, country: hit.country }) } : {};
   });
 
   const move = (to: number) => {
     const v = get().draft?.visit ?? draft.visit;
     if (to > step) {
       if (step === 0) {
-        const missing = ([['restaurant', 'el nombre'], ['category', 'la cocina'], ['city', 'la ciudad'], ['country', 'el país']] as const).find(([k]) => !v[k].trim());
+        const missing = ([['restaurant', 'el nombre'], ['category', 'la cocina'], ['city', 'la ciudad']] as const).find(([k]) => !v[k].trim());
         if (missing) return toast(`Falta ${missing[1]}`);
+        if (!v.country) return toast('Elige la ciudad en la lista, o el país si no está');
       }
       // Añadirlo sin más podría sumar un nombre a medio escribir, y sin red no se puede.
       if (step === 1 && adding.name.trim()) return toast(`«${adding.name.trim()}» está sin añadir. Pulsa «Añadir» o borra el nombre`);
@@ -133,12 +163,7 @@ export function Rate({ data }: { data: GroupData }) {
         <label>Nombre<input value={v.restaurant} maxLength={120} list="known" autoComplete="off" onChange={(e) => patch({ restaurant: e.target.value })} onBlur={complete} /></label>
         <datalist id="known">{known.map((p) => <option key={p.key} value={p.latest.restaurant}>{p.latest.city}</option>)}</datalist>
         <label>Cocina<select value={v.category} onChange={(e) => patch({ category: e.target.value })}><option value="">Elige una</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
-        <div className="pair">
-          <label>Ciudad<input value={v.city} maxLength={80} list="cities" autoComplete="off" onChange={(e) => { const hit = known.find((p) => p.latest.city === e.target.value)?.latest; patch({ city: e.target.value, ...(hit && !v.country ? { country: hit.country } : {}) }); }} /></label>
-          <label>País<input value={v.country} maxLength={80} list="countries" autoComplete="off" onChange={(e) => patch({ country: e.target.value })} /></label>
-        </div>
-        <datalist id="cities">{[...new Set(known.map((p) => p.latest.city))].map((c) => <option key={c} value={c} />)}</datalist>
-        <datalist id="countries">{[...new Set(known.map((p) => p.latest.country))].map((c) => <option key={c} value={c} />)}</datalist>
+        <CityField city={v.city} country={v.country} known={known.map((p) => ({ city: p.latest.city, country: p.latest.country, region: '' }))} onChange={patch} />
         <label>Fecha<input type="date" required key={draft.baseVersion} defaultValue={isoDay(v.visitedAt)} min="1970-01-02" max={isoDay(Date.now())} onChange={(e) => { if (e.target.value && e.target.validity.valid && e.target.value !== isoDay(v.visitedAt)) patch({ visitedAt: new Date(`${e.target.value}T14:00`).getTime() }); }} /></label>
       </>}
 

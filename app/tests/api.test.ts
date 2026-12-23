@@ -13,7 +13,7 @@ const TABLES = ['visit_history', 'visits', 'invites', 'people', 'memberships', '
 beforeAll(async () => {
   proxy = await getPlatformProxy({ persist: false });
   db = proxy.env.DB;
-  const sql = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8').replace(/--.*$/gm, '');
+  const sql = ['0001_init', '0002_cities'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8')).join('\n').replace(/--.*$/gm, '');
   await db.batch(sql.split(';').map((s) => s.trim()).filter(Boolean).map((s) => db.prepare(s)));
 });
 afterAll(() => proxy.dispose());
@@ -571,4 +571,29 @@ test.each<[string, boolean, number, (o: { gid: string; v: Input; first: Input; o
   expect(r.pending).toEqual([[status, 'Segunda']]);
   expect(before).toContain(`"version":${r.version}`);
   expect(r.note).not.toBe('Segunda');
+});
+
+test('las ciudades se buscan por prefijo y lo escrito a mano se guarda con el nombre de la lista', async () => {
+  const rows = [['Turín', '', 'Italia', 'torino', 'turin'], ['Turis', 'Valencia', 'España', 'torino falso']];
+  await db.batch([['tor', rows], ['mux', [['Muxía', 'A Coruña', 'España', 'mugia']]], ['qua', [['Quart', 'Girona', 'España'], ['Quart de Poblet', 'Valencia', 'España']]]]
+    .map(([p, r]) => db.prepare('INSERT OR REPLACE INTO cities (prefix, rows) VALUES (?, ?)').bind(p as string, JSON.stringify(r))));
+  expect((await guest('GET', '/api/cities?q=Torino')).body[0]).toEqual({ city: 'Turín', region: '', country: 'Italia' });
+  expect((await guest('GET', '/api/cities?q=to')).body).toEqual([]);
+  expect((await guest('GET', '/api/cities')).body).toEqual([]);
+  const put = async (city: string, country: string) => { const v = visit(['p1'], undefined, { city, country }); const r = await save(owner, 'fundadores', v); expect((await save(owner, 'fundadores', v)).status).toBe(200); return [r.body.city, r.body.country, r.body.version]; };
+  expect(await put('torino', 'italia')).toEqual(['Turín', 'Italia', 1]);
+  expect(await put('MUXIA', 'España')).toEqual(['Muxía', 'España', 1]);
+  // Otro país, un nombre a medias o algo que no está se respetan.
+  expect(await put('Torino', 'Argentina')).toEqual(['Torino', 'Argentina', 1]);
+  expect(await put('Quart de Pob', 'España')).toEqual(['Quart de Pob', 'España', 1]);
+  expect(await put('Menorca', 'España')).toEqual(['Menorca', 'España', 1]);
+});
+
+test('volver a mostrar a alguien no deja dos comensales con el mismo nombre', async () => {
+  const active = (id: string, on: boolean) => owner('PUT', `/api/groups/fundadores/people/${id}/active`, { active: on });
+  await active('p3', false);
+  await owner('POST', '/api/groups/fundadores/people', { id: crypto.randomUUID(), name: 'P3' });
+  expect((await active('p3', true)).status).toBe(409);
+  await owner('PATCH', '/api/groups/fundadores/people/p3', { name: 'Otro' });
+  expect((await active('p3', true)).status).toBe(204);
 });

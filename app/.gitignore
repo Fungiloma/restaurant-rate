@@ -3,4 +3,5 @@ dist/
 .wrangler/
 .dev.vars
 *.import.sql
+ciudades.sql
 .inline

@@ -49,8 +49,12 @@ await run(async () => {
     await ana.waitForSelector('text=Falta el nombre');
     await ana.fill('text=Nombre >> input', 'Casa Prueba');
     await ana.selectOption('text=Cocina >> select', 'Española');
-    await ana.fill('text=Ciudad >> input', 'Valencia');
-    await ana.fill('text=País >> input', 'España');
+    // La ciudad se elige de la lista, también sin conexión y escrita de otra forma.
+    await ana.fill('text=Ciudad >> input', 'valència');
+    await ana.waitForSelector('[role=option] >> text=Valencia'); await a11y(ana, 'ciudades');
+    await next(ana); await ana.waitForSelector('text=Elige la ciudad en la lista');
+    await ana.press('text=Ciudad >> input', 'Enter');
+    assert.equal(await ana.inputValue('text=Ciudad >> input'), 'Valencia'); await ana.waitForSelector('.city .hint >> text=España');
     await next(ana);
     await ana.click('.chip >> text=Ana'); await ana.click('.chip >> text=Carlos');
     await a11y(ana, 'puntuar 2');

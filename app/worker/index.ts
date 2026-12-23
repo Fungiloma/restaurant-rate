@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { canonical, cityKey, MAX_PREFIX, searchRows, type CityRow } from '../shared/cities.ts';
 import { convert, type LegacyVisit } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 import { visitSchema, type GroupSummary, type InviteInfo, type Me, type Person, type Role, type Visit, type VisitInput } from '../shared/types.ts';
@@ -102,6 +103,18 @@ async function listGroups(db: D1Database, user: User | null): Promise<GroupSumma
   results.sort((a, b) => b.is_public - a.is_public || Number(!a.role) - Number(!b.role) || byName(a, b));
   return results.map((g) => ({ id: g.id, name: g.name, isPublic: !!g.is_public, role: g.role ?? (g.founder ? 'founder' : 'guest') }));
 }
+
+// ── Ciudades ────────────────────────────────────────────────────────────────
+async function cityRows(db: D1Database, text: string): Promise<CityRow[]> {
+  const q = cityKey(text), prefixes = Array.from({ length: Math.min(q.length, MAX_PREFIX) - 2 }, (_, i) => q.slice(0, i + 3));
+  if (q.length < 3) return [];
+  const rows = await db.prepare('SELECT rows FROM cities WHERE prefix IN (SELECT value FROM json_each(?)) ORDER BY length(prefix) DESC LIMIT 1').bind(JSON.stringify(prefixes)).first<string>('rows');
+  return rows ? JSON.parse(rows) : [];
+}
+app.get('/api/cities', async (c) => {
+  const q = (c.req.query('q') ?? '').slice(0, 80);
+  return c.json(searchRows(await cityRows(c.env.DB, q), q));
+});
 
 // ── Cuenta ──────────────────────────────────────────────────────────────────
 app.get('/api/me', async (c) => c.json<Me>({ user: c.var.user, groups: await listGroups(c.env.DB, c.var.user), devLogin: devLoginEnabled(c) }));
@@ -215,6 +228,10 @@ app.patch('/api/groups/:gid/people/:pid', async (c) => {
 app.put('/api/groups/:gid/people/:pid/active', async (c) => {
   const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
   const { active } = parse(z.object({ active: z.boolean() }), await json(c));
+  if (active) {
+    const name = await c.env.DB.prepare('SELECT name FROM people WHERE id = ? AND group_id = ?').bind(c.req.param('pid'), group.id).first<string>('name');
+    if (name) await requireFreeName(c.env.DB, group.id, name, c.req.param('pid'));
+  }
   const r = await c.env.DB.prepare('UPDATE people SET deleted_at = ? WHERE id = ? AND group_id = ?').bind(active ? null : Date.now(), c.req.param('pid'), group.id).run();
   if (!r.meta.changes) stop(404, 'No existe esa persona');
   return c.body(null, 204);
@@ -409,7 +426,9 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const db = c.env.DB;
   const a = await requireMember(db, c.var.user, c.req.param('gid'));
   const body = parse(z.object({ visit: visitSchema, baseVersion: z.number().int().min(0) }), await json(c));
-  const v = tidy(body.visit);
+  // Lo escrito a mano, por ejemplo sin conexión, se guarda con el nombre de la lista si está en ella.
+  const listed = canonical(await cityRows(db, body.visit.city), body.visit.city, body.visit.country);
+  const v = tidy({ ...body.visit, ...(listed && { city: listed.city, country: listed.country }) });
   if (v.id !== c.req.param('vid')) stop(400, 'El identificador no coincide');
 
   const { results } = await db.prepare('SELECT id FROM people WHERE group_id = ?').bind(a.group.id).all<{ id: string }>();

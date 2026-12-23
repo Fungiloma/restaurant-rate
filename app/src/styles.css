@@ -189,3 +189,4 @@ html { background: var(--bg); overflow-x: clip; }
   .plate li { grid-template-columns: minmax(0, 1fr) auto; } .plate .bar { grid-area: 2 / 1 / auto / -1; }
   .btn { padding-block: 8px; } .rate-foot { flex-wrap: wrap; }
 }
+.city ul { list-style: none; margin: 8px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; } .city li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 11px 14px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; } .city li + li { border-top: 1px solid var(--line); } .city li[aria-selected=true] { background: var(--sunk); } .city li strong { font-weight: 600; } .city small { color: var(--soft); }

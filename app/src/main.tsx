@@ -10,6 +10,7 @@ import { Places } from './screens/Places.tsx';
 import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
+import { loadCities } from './cities.ts';
 import { api, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
 import { Empty, Icon, Sheet, Toast } from './ui.tsx';
 
@@ -123,6 +124,8 @@ function App() {
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
 startSync();
+// Con la lista cargada, el color de cada ciudad española es el de su comunidad.
+void loadCities().then(() => set({}));
 // Cierra el teclado antes de enviar: si el botón se desactiva con el foco dentro, algunos móviles dejan la página encogida.
 addEventListener('submit', () => (document.activeElement as HTMLElement | null)?.blur(), true);
 if ('serviceWorker' in navigator && import.meta.env.PROD) void navigator.serviceWorker.register('/sw.js');

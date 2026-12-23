@@ -7,11 +7,11 @@ const local = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k))
 const server = async (page, gid = 'fundadores') => (await page.evaluate((g) => fetch(`/api/groups/${g}`).then((r) => r.json()), gid)).visits;
 const call = (page, method, path, body) => page.evaluate(([method, path, body]) => fetch(`/api${path}`, { method, body: body && JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) })), [method, path, body]);
 const plus = (page) => page.click('[aria-label="Puntuar un restaurante"]');
+const city = async (page, name) => { await page.locator('text=Ciudad >> input').focus(); await page.fill('text=Ciudad >> input', name); await page.click(`[role=option] >> text="${name}" >> nth=0`); };
 const fill = async (page, name) => {
   await page.fill('text=Nombre >> input', name);
   await page.selectOption('text=Cocina >> select', 'Bar');
-  await page.fill('text=Ciudad >> input', 'Lugo');
-  await page.fill('text=País >> input', 'España');
+  await city(page, 'Lugo');
 };
 /** Puntúa hasta el final con todo por defecto. */
 const finish = async (page, who = 'Ana') => {
@@ -124,13 +124,20 @@ await run(async () => {
     await plus(ana);
     await ana.fill('text=Ciudad >> input', 'Oporto');
     await ana.locator('text=Nombre >> input').pressSequentially('Casa Dos Pestañas Bis');
-    await ana.locator('text=País >> input').focus();
+    await ana.locator('text=Ciudad >> input').focus();
     assert.equal(await ana.inputValue('text=Ciudad >> input'), 'Oporto');
     assert.equal(await ana.inputValue('text=Cocina >> select'), '');
     // Con el nombre exacto se completa solo lo que falta.
     await ana.fill('text=Nombre >> input', 'Casa Dos Pestañas');
-    await ana.locator('text=País >> input').focus();
-    assert.deepEqual([await ana.inputValue('text=Ciudad >> input'), await ana.inputValue('text=Cocina >> select'), await ana.inputValue('text=País >> input')], ['Oporto', 'Bar', 'España']);
+    await ana.locator('text=Ciudad >> input').focus();
+    assert.deepEqual([await ana.inputValue('text=Ciudad >> input'), await ana.inputValue('text=Cocina >> select')], ['Oporto', 'Bar']);
+    // El país de otra ciudad no se le pone a la escrita: hay que elegirla.
+    await next(ana); await visibleToast(ana, 'Elige la ciudad en la lista');
+    // Lo que no está se puede usar igual, eligiendo el país.
+    await ana.fill('text=Ciudad >> input', 'Aldea Inventada'); await ana.click('text=No está: usar «Aldea Inventada»');
+    await ana.selectOption('.city select', 'Portugal'); await next(ana); await ana.waitForSelector('text=¿Quién ha comido?');
+    assert.deepEqual([(await local(ana)).draft.visit.city, (await local(ana)).draft.visit.country], ['Aldea Inventada', 'Portugal']);
+    await ana.click('text=Atrás');
   });
 
   await step('la fecha se puede escribir con el teclado', async () => {
@@ -305,13 +312,13 @@ await run(async () => {
 
   await step('después de editar y guardar basta un «Volver»', async () => {
     await ana.click('nav >> text=Ranking'); await ana.click('.board >> text=Bar "El Ñu"'); await ana.click('text=Editar visita');
-    await ana.fill('text=Ciudad >> input', 'Alboraya'); for (let i = 0; i < 6; i++) await next(ana);
+    await city(ana, 'Alboraya'); for (let i = 0; i < 6; i++) await next(ana);
     await ana.waitForSelector('.hero >> text=Alboraya');
     await ana.waitForSelector('main .notice', { state: 'detached' });
     await ana.click('[aria-label=Volver]');
     await ana.waitForSelector('.board');
     // Desde el aviso de la portada no hay ficha debajo: se vuelve a la portada.
-    await ana.click('.board >> text=Bar "El Ñu"'); await ana.click('text=Editar visita'); await ana.fill('text=Ciudad >> input', 'Valencia');
+    await ana.click('.board >> text=Bar "El Ñu"'); await ana.click('text=Editar visita'); await city(ana, 'Valencia');
     await ana.click('[aria-label=Salir]'); await ana.click('text=Dejar en borrador'); await ana.click('text=Continuar');
     for (let i = 0; i < 6; i++) await next(ana);
     await ana.waitForSelector('.hero >> text=Valencia'); await ana.click('[aria-label=Volver]'); await ana.waitForSelector('.diary');
@@ -366,7 +373,7 @@ await run(async () => {
 
   await step('lo rechazado se puede reintentar después de restaurar la visita', async () => {
     await ana.context().setOffline(true);
-    await ana.click('text=Editar visita'); await ana.fill('text=Ciudad >> input', 'Burgos'); for (let i = 0; i < 6; i++) await next(ana);
+    await ana.click('text=Editar visita'); await city(ana, 'Burgos'); for (let i = 0; i < 6; i++) await next(ana);
     const { id } = (await local(ana)).pending[0].visit;
     await call(elsewhere, 'DELETE', `/groups/${g.id}/visits/${id}`);
     await ana.context().setOffline(false);
@@ -643,7 +650,7 @@ await run(async () => {
     await plus(page); await fill(page, 'Casa Eco'); await finish(page); await seen(page);
     await page.waitForSelector('text=Se subirá cuando haya conexión');
     assert.equal((await server(elsewhere)).filter((v) => v.restaurant === 'Casa Eco').length, 1);
-    await page.click('text=Editar visita'); await page.fill('text=Ciudad >> input', 'Soria'); for (let i = 0; i < 6; i++) await next(page);
+    await page.click('text=Editar visita'); await city(page, 'Soria'); for (let i = 0; i < 6; i++) await next(page);
     await page.waitForSelector('.hero >> text=Soria');
     await page.context().setOffline(false);
     await page.waitForFunction((k) => { const [p] = JSON.parse(localStorage.getItem(k)).pending; return !p || p.error; }, KEY);
