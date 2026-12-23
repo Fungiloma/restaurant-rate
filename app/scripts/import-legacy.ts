@@ -2,53 +2,74 @@
 // Uso: node scripts/import-legacy.ts <firebase.json> <salida.import.sql> --owner=<persona> --founders=<a,b> [--base-url=https://…] [--replace] [--accept-changes] [--fix=arreglos.json]
 // --replace vuelve a copiar todo sobre un grupo que ya existe: cambia sus visitas por las de la copia y conserva cuentas, miembros y los demás grupos.
 // --accept-changes sigue aunque cambie alguna nota, por ejemplo por «No probó» en un principal individual, que aquí no cuenta. Antes las enseña.
-// --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Las ciudades que están en la lista toman solas su nombre.
+// Lo que se ha creado o cambiado en la app nueva se pierde: antes de aplicarlo, la consulta del README dice cuánto es. Si algún comensal o visita choca con otro grupo, el SQL se para antes de tocar nada.
+// --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
 // La salida contiene datos personales e invitaciones: no se sube al repositorio.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { z } from 'zod';
 import { canonical, type CityRow } from '../shared/cities.ts';
 import { convert, type LegacyDb } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
-import type { VisitInput } from '../shared/types.ts';
+import { plateSchema, visitSchema } from '../shared/types.ts';
+import { CATEGORIES, tidy } from '../shared/visit.ts';
 
 const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'Constitución' }, founders: { type: 'string', default: '' }, replace: { type: 'boolean', default: false }, 'accept-changes': { type: 'boolean', default: false }, fix: { type: 'string' }, 'base-url': { type: 'string', default: 'http://localhost:8787' } } });
 if (!input || !output || !o.owner) throw new Error('Faltan argumentos');
 
 const db = JSON.parse(readFileSync(input, 'utf8')) as LegacyDb;
 const rows = convert(db);
-const drift = rows.filter((r) => Math.abs(breakdown(r.visit).final! - r.legacyScore) > 1e-9);
-if (drift.length) {
-  const list = drift.map((r) => `${r.visit.restaurant}: ${r.legacyScore.toFixed(2)} → ${breakdown(r.visit).final?.toFixed(2) ?? 'sin nota'}`).join('\n');
-  if (!o['accept-changes']) throw new Error(`Cambian ${drift.length} notas. Si es lo esperado, repite con --accept-changes:\n${list}`);
-  console.log(`Cambian ${drift.length} notas:\n${list}`);
-}
-const fixes = o.fix ? JSON.parse(readFileSync(o.fix, 'utf8')) as Record<string, Partial<VisitInput>> : {};
+const listed = JSON.parse(readFileSync(new URL('../public/ciudades.json', import.meta.url), 'utf8')) as { countries: string[]; cities: CityRow[] };
+const cities = listed.cities.map((r): CityRow => [r[0], r[1], r[2] || 'España', ...r.slice(3)]);
+
+// ── Arreglos: solo campos de la visita y con valores que valen ──
+const { id: _, ...fields } = visitSchema.shape, plates = z.array(z.strictObject(plateSchema.shape));
+const fixSchema = z.record(z.string(), z.strictObject({ ...fields, category: z.enum(CATEGORIES), country: z.enum(listed.countries), starters: plates, mains: plates, desserts: plates }).partial());
+const checked = fixSchema.safeParse(o.fix ? JSON.parse(readFileSync(o.fix, 'utf8')) : {});
+if (!checked.success) throw new Error(`Arreglos que no valen:\n${z.prettifyError(checked.error)}`);
+const fixes = checked.data;
 const lost = Object.keys(fixes).filter((id) => !rows.some((r) => r.visit.id === id));
 if (lost.length) throw new Error(`Hay arreglos para visitas que no existen: ${lost.join(', ')}`);
-const cities = (JSON.parse(readFileSync(new URL('../public/ciudades.json', import.meta.url), 'utf8')).cities as CityRow[]).map((r): CityRow => [r[0], r[1], r[2] || 'España', ...r.slice(3)]);
 const unlisted = new Set<string>();
 for (const { visit: v } of rows) {
   const before = `${v.city}, ${v.country}`;
-  Object.assign(v, fixes[v.id]);
+  if (fixes[v.id]) Object.assign(v, tidy(visitSchema.parse({ ...v, ...fixes[v.id] })));
   const hit = canonical(cities, v.city, v.country);
   if (hit) Object.assign(v, { city: hit.city, country: hit.country }); else unlisted.add(`${v.city}, ${v.country}`);
   if (before !== `${v.city}, ${v.country}`) console.log(`${v.restaurant}: ${before} → ${v.city}, ${v.country}`);
 }
 if (unlisted.size) console.log(`Ciudades que no están en la lista: ${[...unlisted].join('; ')}`);
+const drift = rows.filter((r) => !(Math.abs((breakdown(r.visit).final ?? NaN) - r.legacyScore) <= 1e-9));
+if (drift.length) {
+  const list = drift.map((r) => `${r.visit.restaurant}: ${r.legacyScore.toFixed(2)} → ${breakdown(r.visit).final?.toFixed(2) ?? 'sin nota'}`).join('\n');
+  if (!o['accept-changes']) throw new Error(`Cambian ${drift.length} notas. Si es lo esperado, repite con --accept-changes:\n${list}`);
+  console.log(`Cambian ${drift.length} notas:\n${list}`);
+}
 
 const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replaceAll("'", "''")}'`);
 const insert = (table: string, row: Record<string, string | number | null>) => `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(q).join(', ')});`;
 const now = Date.now();
 const G = 'fundadores';
+const people = Object.values(db.people), fold = (name: string) => name.normalize('NFC').trim().toLowerCase();
+const repeated = people.filter((p, i) => people.findIndex((x) => fold(x.name) === fold(p.name)) !== i);
+if (repeated.length) throw new Error(`Hay comensales repetidos en la copia: ${repeated.map((p) => p.name).join(', ')}`);
+/** Si la consulta encuentra algo, SQLite falla con ese texto y no se ejecuta nada de lo que viene detrás. */
+const stopIf = (what: string, from: string) => `SELECT json_extract('{}', ${what}) FROM ${from} LIMIT 1;`;
+const list = (xs: string[]) => `(${xs.map(q).join(', ')})`;
+// lower() de SQLite se salta las letras con tilde.
+const folded = [...'ÁÉÍÓÚÜÑÇÀÈÒÏ'].reduce((e, c) => `replace(${e}, '${c}', '${c.toLowerCase()}')`, 'lower(trim(name))');
 // Al repetir la copia los comensales no se borran: así cada cuenta sigue unida al suyo.
 const sql = o.replace ? [
+  stopIf(`'PARADO: el comensal ' || name || ' de la copia tiene el identificador de alguien de otro grupo'`, `people WHERE group_id <> ${q(G)} AND id IN ${list(people.map((p) => p.id))}`),
+  stopIf(`'PARADO: la visita a ' || restaurant || ' tiene el identificador de una de otro grupo'`, `visits WHERE group_id <> ${q(G)} AND id IN ${list(rows.map((r) => r.visit.id))}`),
+  stopIf(`'PARADO: ya hay otro comensal llamado ' || name || '. Cambiale el nombre u ocultalo en la app'`, `people WHERE group_id = ${q(G)} AND deleted_at IS NULL AND id NOT IN ${list(people.map((p) => p.id))} AND ${folded} IN ${list(people.map((p) => fold(p.name)))}`),
   `UPDATE groups SET name = ${q(o.name!)} WHERE id = ${q(G)};`,
   `DELETE FROM visit_history WHERE visit_id IN (SELECT id FROM visits WHERE group_id = ${q(G)});`,
   `DELETE FROM visits WHERE group_id = ${q(G)};`,
   `DELETE FROM invites WHERE group_id = ${q(G)} AND used_at IS NULL;`,
 ] : [insert('groups', { id: G, name: o.name!, is_public: 1, created_at: now })];
-for (const p of Object.values(db.people)) sql.push(insert('people', { id: p.id, group_id: G, name: p.name, created_at: p.createdAt ?? now }).replace(/;$/, o.replace ? ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL;' : ';'));
+for (const p of people) sql.push(insert('people', { id: p.id, group_id: G, name: p.name, created_at: p.createdAt ?? now }).replace(/;$/, o.replace ? ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL WHERE people.group_id = excluded.group_id;' : ';'));
 for (const { visit: v, updatedAt } of rows) {
   const { diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note } = v;
   const data = JSON.stringify({ diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note });

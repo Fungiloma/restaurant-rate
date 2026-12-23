@@ -33,13 +33,36 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 
 `node scripts/import-legacy.ts copia.json fundadores.import.sql --owner=… --founders=… --base-url=…` genera el SQL y se detiene si cambia alguna nota. La salida contiene datos personales e invitaciones: está en `.gitignore` y no se sube.
 
-Para volver a copiarlo todo sobre un grupo que ya existe, se añade `--replace`: cambia sus visitas por las de la copia y conserva cuentas, miembros, comensales vinculados y los demás grupos. Antes, `wrangler d1 export DB --remote`. Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un principal individual contaba en la v3 y aquí no) y con `--fix` se corrigen datos de visitas concretas.
+Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un principal individual contaba en la v3 y aquí no). Con `--fix` se corrigen datos de visitas concretas, antes de comparar las notas; un campo que no existe o un valor que no vale lo detienen.
+
+### El día del cambio
+
+`--replace` vuelve a copiarlo todo sobre el grupo que ya existe. Conserva cuentas, miembros, comensales vinculados y los demás grupos, pero **lo hecho en la app nueva dentro de este grupo se pierde**: borra las visitas creadas o editadas en ella, anula las invitaciones sin usar, vuelve a mostrar a los comensales ocultos y deshace los cambios de nombre. El script no consulta la base, así que antes de aplicar el SQL hay que mirar cuánto es:
+
+```sql
+SELECT
+  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND NOT EXISTS (SELECT 1 FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import')) AS visitas_nuevas,
+  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND v.version > 1 AND EXISTS (SELECT 1 FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import')) AS visitas_cambiadas,
+  (SELECT count(*) FROM invites WHERE group_id = 'fundadores' AND used_at IS NULL AND expires_at > unixepoch() * 1000) AS invitaciones_sin_usar,
+  (SELECT count(*) FROM people WHERE group_id = 'fundadores' AND deleted_at IS NOT NULL) AS comensales_ocultos;
+```
+
+Los cambios de nombre no se pueden contar, porque no queda el anterior: se comparan con la copia los de `SELECT id, name FROM people WHERE group_id = 'fundadores'`.
+
+1. `wrangler d1 export DB --remote --output=antes.import.sql`, para poder volver atrás (lleva datos personales).
+2. La consulta de arriba. Si algo no se puede perder, se pasa antes a la v3, o se descarga desde la app y se importa después.
+3. `wrangler d1 execute DB --remote --file fundadores.import.sql`. Si un comensal o una visita tiene el identificador de otro grupo, o quedarían dos comensales activos con el mismo nombre, se para con «PARADO: …» antes de tocar nada.
 
 ## Ciudades
 
-La ciudad se elige de una lista, para que cada una se escriba siempre igual. `public/ciudades.json` lleva España y las ciudades grandes, y funciona sin conexión; la tabla `cities` de D1 tiene unas 228.000 de todo el mundo, agrupadas por prefijo para que cada búsqueda lea una sola fila. Dentro de un país no hay dos con el mismo nombre: la mayor se lo queda y las demás llevan la región entre paréntesis. Lo que no está se puede escribir a mano con su país, y el servidor lo cambia por el nombre de la lista si lo reconoce.
+La ciudad se elige de una lista, para que cada una se escriba siempre igual. `public/ciudades.json` lleva España, las capitales y las ciudades grandes, y funciona sin conexión; la tabla `cities` de D1 tiene unas 227.500 de todo el mundo, agrupadas por prefijo para que cada búsqueda lea una sola fila.
 
-`scripts/cities.ts` genera las dos cosas a partir de GeoNames (CC BY 4.0), el INE y Natural Earth. `ciudades.sql` no se sube al repositorio: se carga con `wrangler d1 execute DB --remote --file ciudades.sql`. Sin esa carga la app funciona, pero solo con la lista del móvil.
+- **Un nombre, un sitio.** Dentro de un país no hay dos con el mismo nombre: la mayor se lo queda y las demás llevan la región entre paréntesis. Tampoco se lo queda una pequeña si así se conoce a otra mucho mayor: «Figueras» es Figueres y la otra, «Figueras (Asturias)».
+- **Cada punto, en su municipio.** Los sitios de GeoNames se sitúan en el mapa municipal del IGN. Solo se unen a un municipio si se llaman como él y están al lado; si no, son otra localidad, con la provincia que les toca.
+- **Escrito de otra forma.** Lo que no está se puede escribir a mano con su país, y el servidor lo cambia por el nombre de la lista si no hay duda. Las formas que también podrían ser otro sitio van marcadas con «~» en los datos: sirven para buscar, no para renombrar.
+- **La lista no se mueve.** Lo del móvil sale al momento y lo del servidor se añade detrás.
+
+`scripts/cities.ts` genera las dos cosas a partir de GeoNames, el INE, el IGN y Natural Earth; su cabecera dice de dónde sale cada fichero y con qué versión. Los nombres en castellano que faltan ahí vienen de es.wikipedia (`scripts/datos/wikipedia.json`) y lo corregido a mano está en `scripts/datos/correcciones.ts`. `ciudades.sql` no se sube al repositorio: se carga con `wrangler d1 execute DB --remote --file ciudades.sql`. Sin esa carga la app funciona, pero solo con la lista del móvil.
 
 ## Despliegue
 

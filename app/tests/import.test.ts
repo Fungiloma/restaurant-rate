@@ -40,6 +40,9 @@ INSERT INTO visit_history VALUES ('t', 1, 'create', 'u1', '{}', 1);
 UPDATE visits SET deleted_at = 5 WHERE id = 'v2';`);
   // Sin --replace no toca nada.
   await expect(apply(run(legacy()).sql)).rejects.toThrow();
+  // La consulta del README dice lo que se va a perder.
+  const [query] = /(?<=```sql\n)[^`]+/.exec(readFileSync(new URL('../README.md', import.meta.url), 'utf8'))!;
+  expect(await db.prepare(query).first()).toEqual({ visitas_nuevas: 1, visitas_cambiadas: 0, invitaciones_sin_usar: 1, comensales_ocultos: 0 });
   const next = legacy();
   next.people.b.name = 'Beatriz';
   await apply(run(next, '--replace').sql);
@@ -67,4 +70,38 @@ test('las ciudades toman el nombre de la lista y las demás se avisan o se corri
   expect(run(legacy(), `--fix=${dir}/fix.json`).out).toContain('Dos: Isla Rara, España → Lugo, España');
   writeFileSync(`${dir}/fix.json`, JSON.stringify({ nada: { city: 'Lugo' } }));
   expect(() => run(legacy(), `--fix=${dir}/fix.json`)).toThrow(/no existen: nada/);
+});
+
+test('si un comensal, una visita o un nombre chocan se para antes de tocar nada', async () => {
+  const dump = async () => JSON.stringify(await Promise.all(['groups', 'people', 'visits', 'visit_history', 'invites'].map(async (t) => (await db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all()).results)));
+  const copy = run(legacy(), '--replace').sql, before = await dump();
+  const blocked = async (conflict: string, undo: string, why: RegExp) => {
+    await apply(conflict);
+    const now = await dump();
+    await expect(apply(copy)).rejects.toThrow(why);
+    expect(await dump()).toBe(now);
+    await apply(undo);
+    expect(await dump()).toBe(before);
+  };
+  await blocked(`UPDATE people SET group_id = 'otro' WHERE id = 'b'`, `UPDATE people SET group_id = 'fundadores' WHERE id = 'b'`, /PARADO: el comensal Beatriz de la copia/);
+  await blocked(`UPDATE visits SET group_id = 'otro' WHERE id = 'v1'`, `UPDATE visits SET group_id = 'fundadores' WHERE id = 'v1'`, /PARADO: la visita a Uno/);
+  await blocked(`INSERT INTO people (id, group_id, name, created_at) VALUES ('n', 'fundadores', 'ANA', 1)`, `DELETE FROM people WHERE id = 'n'`, /PARADO: ya hay otro comensal llamado ANA/);
+  // Oculto o en otro grupo no molesta.
+  await apply(`INSERT INTO people (id, group_id, name, created_at, deleted_at) VALUES ('n', 'fundadores', 'Ana', 1, 1), ('m', 'otro', 'Ana', 1, NULL)`);
+  await apply(copy);
+  const accents = legacy();
+  accents.people.b.name = 'Ángel';
+  await apply(`INSERT INTO people (id, group_id, name, created_at) VALUES ('z', 'fundadores', 'ÁNGEL', 1)`);
+  await expect(apply(run(accents, '--replace').sql)).rejects.toThrow(/llamado ÁNGEL/);
+  accents.people.a.name = 'ángel';
+  expect(() => run(accents, '--replace')).toThrow(/repetidos en la copia/);
+});
+
+test('los arreglos solo cambian campos que existen, con valores que valen, y antes de comparar las notas', () => {
+  const fix = (o: object) => { writeFileSync(`${dir}/fix.json`, JSON.stringify({ v1: o })); return () => run(legacy(), `--fix=${dir}/fix.json`); };
+  for (const bad of [{ ciudad: 'Lugo' }, { id: 'v2' }, { city: '' }, { city: 7 }, { country: 'Narnia' }, { category: 'Bares' }, { visitedAt: 'ayer' }, { diners: ['a'] }, { mains: [{ id: 'm1', name: 'x', nota: 9, scores: {}, skipped: [] }] }]) expect(fix(bad), JSON.stringify(bad)).toThrow();
+  expect(fix({ ciudad: 'Lugo' })).toThrow(/ciudad/);
+  expect(fix({ restaurant: 'Otro', city: 'Lugo', pricePerPerson: 20 })().sql).toContain("'Otro', 'Bar', 'Lugo'");
+  // Una nota corregida también cuenta como cambio.
+  expect(fix({ mains: [{ id: 'm1', name: 'x', dinerId: 'a', scores: { a: 1 }, skipped: [] }, { id: 'm2', name: 'y', dinerId: 'b', scores: { b: 5 }, skipped: [] }] })).toThrow(/Uno: 7\.00 → 3\.00/);
 });
