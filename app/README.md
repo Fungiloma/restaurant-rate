@@ -79,3 +79,11 @@ La ciudad se elige de una lista, para que cada una se escriba siempre igual. `pu
 4. `npm run check && wrangler deploy`.
 
 Si la subida de assets devuelve 401 (pasa detrás de un proxy que sustituye `Authorization`): `npm run build && node scripts/inline.mjs && npx wrangler deploy -c .inline/wrangler.json`.
+
+## Pendiente
+
+- **Ranking por plato.** Buscar la mejor hamburguesa o el mejor tiramisú: una pestaña «Platos» en el ranking, con las familias más repetidas y un buscador.
+  - Se agrupa por familia, no por nombre exacto: «Cheeseburger» y «Hamburguesa pollo» son hamburguesas; «Croqueta de jamón» y «Croquetas de marisco», croquetas. Hace falta una lista de familias con sus sinónimos, sin tocar los nombres guardados.
+  - Se ordena por la nota del plato, no la del restaurante. Si en una visita hay varios de la misma familia, o se repite sitio, se enseña el mejor y se puede desplegar el resto.
+  - No cuenta «No probó» ni salen los nombres automáticos («Entrante 1»).
+  - Se calcula en el móvil con lo ya descargado: funciona sin conexión, no cambia la base y vale también para los grupos privados.
