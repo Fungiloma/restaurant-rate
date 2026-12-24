@@ -6,8 +6,8 @@ import { CATEGORIES } from '../../shared/visit.ts';
 import { useCities } from '../cities.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
-import { go } from '../router.ts';
-import { addPerson, editDraft, get, isEdit, openDraft, owner, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
+import { focusOn, go } from '../router.ts';
+import { addPerson, claimDraft, editDraft, foreign, get, isEdit, openDraft, owner, sameAsBefore, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
@@ -75,6 +75,20 @@ function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person
   );
 }
 
+/** Lo que otra cuenta dejó a medias en este móvil: sin preguntar, lo guardado quedaría a su nombre y sin subir. */
+function Foreign({ draft }: { draft: Draft }) {
+  const edit = isEdit(get(), draft), name = (draft.original ?? draft.visit).restaurant.trim() || (edit ? 'una visita' : 'una visita sin nombre');
+  return (
+    <div className="rate">
+      <header className="topbar"><button type="button" className="icon-btn" onClick={() => go('/', true)} aria-label="Salir"><Icon name="close" /></button></header>
+      <h1>{draft.by ? `Borrador de ${draft.by.name}` : 'Borrador de otra cuenta'}</h1>
+      <p>{draft.by ? `${draft.by.name} dejó a medias en este móvil ${edit ? 'la edición de ' : ''}` : `No se sabe con qué cuenta se dejó a medias en este móvil ${edit ? 'la edición de ' : ''}`}<strong>{name}</strong>. {draft.by ? 'Puede terminarlo cuando vuelva a entrar con su cuenta. ' : ''}Si sigues tú, se guardará con la tuya.</p>
+      <div className="actions"><button type="button" className="btn primary" onClick={() => { claimDraft(); focusOn('.rate h1'); }}>Seguir con mi cuenta</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar el borrador</button></div>
+      <p className="hint">Solo cabe un borrador: para puntuar otro restaurante hay que terminar este o descartarlo. Descartado, no se puede recuperar.</p>
+    </div>
+  );
+}
+
 export function Rate({ data }: { data: GroupData }) {
   const s = useStore();
   const { draft } = s;
@@ -87,10 +101,11 @@ export function Rate({ data }: { data: GroupData }) {
   useEffect(() => { scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
   // La visita ha cambiado desde que se empezó a editar: sin nada escrito se abre la actual; si no, se pregunta.
   const newer = draft && isEdit(s, draft) ? data.visits.find((x) => x.id === draft.visit.id && x.version > draft.baseVersion) : undefined;
-  const reopen = newer && unchanged(draft!);
+  const reopen = newer && unchanged(draft!), same = newer && !reopen && sameAsBefore(draft!, newer);
   const restart = () => set((s) => (newer && s.draft?.visit.id === newer.id ? { draft: editDraft(s.draft.gid, newer, s.draft.step) } : {}));
-  useEffect(() => { if (reopen) restart(); }, [reopen]);
+  useEffect(() => { if (reopen) restart(); else if (same) set((s) => (s.draft?.visit.id === newer.id ? { draft: { ...s.draft, baseVersion: newer.version } } : {})); }, [reopen, same]);
   if (!draft) return null;
+  if (foreign(s, draft)) return <Foreign draft={draft} />;
 
   const v = draft.visit;
   // Sobre el borrador más reciente, y solo si sigue siendo este: otra pestaña puede haberlo cambiado.
@@ -142,6 +157,8 @@ export function Rate({ data }: { data: GroupData }) {
     else saveVisit(draft.gid, visit, draft.baseVersion);
     go(detail, true);
   };
+  /** Al enviar se suelta el foco (main.tsx), así que el diálogo no sabe a qué botón devolverlo. */
+  const review = () => { setUntouched(0); focusOn('.rate-foot .primary'); };
   const add = () => run(async () => {
     await addPerson(draft.gid, adding);
     patch((d) => ({ diners: [...d.diners.filter((x) => x !== adding.id), adding.id] }));
@@ -209,8 +226,8 @@ export function Rate({ data }: { data: GroupData }) {
       </footer>
 
       {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}
-      {newer && !reopen && <Sheet title="Esta visita ha cambiado" onClose={() => go(detail, true)}><p>Alguien la ha guardado después de que empezaras a editarla. Si guardas tus cambios, sustituirán a los suyos. Si editas la versión actual, perderás los tuyos.</p><div className="actions"><button type="button" className="btn primary" onClick={restart}>Editar la versión actual</button><button type="button" className="btn danger" onClick={() => change(() => ({ baseVersion: newer.version, original: editDraft(draft.gid, newer).visit }))}>Seguir con mis cambios</button></div></Sheet>}
-      {untouched > 0 && <Sheet title={`${plural(untouched, 'nota')} sin tocar`} onClose={() => setUntouched(0)}><p>Contarán como un 5. Si alguien no comió un plato, marca «No probó».</p><div className="actions"><button type="button" className="btn primary" onClick={() => save(true)}>Guardar así</button><button type="button" className="btn" onClick={() => setUntouched(0)}>Revisar</button></div></Sheet>}
+      {newer && !reopen && !same && <Sheet title="Esta visita ha cambiado" onClose={() => go(detail, true)}><p>Alguien la ha guardado después de que empezaras a editarla. Si guardas tus cambios, sustituirán a los suyos. Si editas la versión actual, perderás los tuyos.</p><div className="actions"><button type="button" className="btn primary" onClick={restart}>Editar la versión actual</button><button type="button" className="btn danger" onClick={() => change(() => ({ baseVersion: newer.version, original: editDraft(draft.gid, newer).visit }))}>Seguir con mis cambios</button></div></Sheet>}
+      {untouched > 0 && <Sheet title={`${plural(untouched, 'nota')} sin tocar`} onClose={review}><p>Contarán como un 5. Si alguien no comió un plato, marca «No probó».</p><div className="actions"><button type="button" className="btn primary" onClick={() => save(true)}>Guardar así</button><button type="button" className="btn" onClick={review}>Revisar</button></div></Sheet>}
     </form>
   );
 }

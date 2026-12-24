@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { fmt, tone } from './lib.ts';
 import { toast, useStore } from './store.ts';
 
@@ -23,7 +23,8 @@ export function Toast() {
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
+  // Se cierra antes de quitarlo de la página: si no, el navegador no devuelve el foco a lo que lo abrió.
+  useLayoutEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
   return (
     <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
       <div className="sheet-body">

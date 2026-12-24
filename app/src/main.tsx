@@ -78,7 +78,8 @@ function App() {
     }
     const now = get(), group = now.data[target()]?.group;
     const draft = kept();
-    if (draft && isEdit(now, draft)) return setOther(true);
+    // De otra cuenta, lo pregunta la propia pantalla.
+    if (draft && isEdit(now, draft) && !foreign(now, draft)) return setOther(true);
     if (!draft) {
       if (now.me && !now.me.user) return setSignIn(true);
       if (!group) return toast(error);
@@ -124,8 +125,8 @@ function App() {
         </header>}
         {tab && !s.online && <p className="notice" role="status">Sin conexión. Ves los últimos datos guardados.</p>}
         {tab && alien.length > 0 && <div className="notice bad" role="status">En este móvil hay visitas sin subir que no se guardaron con tu cuenta. Ábrelas para decidir qué hacer.{open(alien)}</div>}
-        {tab && own.length > 0 && <div className={`notice ${stuck.length ? 'bad' : ''}`} role="status">{stuck.length ? <>Hay visitas que no se han podido subir. Ábrelas para resolverlo.{open(stuck)}</> : s.me?.user ? 'Subiendo visitas guardadas en este móvil…' : 'Inicia sesión para subir las visitas guardadas en este móvil.'}</div>}
-        {path === '/' && draft && <button className="notice draft" onClick={() => go('/puntuar')}><span><strong>{isEdit(s, draft) ? `Edición de ${draftName}` : draftName} a medias</strong></span>Continuar</button>}
+        {tab && own.length > 0 && <div className={`notice ${stuck.length ? 'bad' : ''}`} role="status">{stuck.length ? <>Hay visitas que no se han podido subir. Ábrelas para resolverlo.{open(stuck)}</> : s.me?.user ? (s.online ? 'Subiendo visitas guardadas en este móvil…' : 'Hay visitas guardadas en este móvil. Se subirán cuando haya conexión.') : 'Inicia sesión para subir las visitas guardadas en este móvil.'}</div>}
+        {path === '/' && draft && <button className="notice draft" onClick={() => go('/puntuar')}><span><strong>{isEdit(s, draft) ? `Edición de ${draftName}` : draftName} a medias{foreign(s, draft) && `, ${draft.by ? `de ${draft.by.name}` : 'de otra cuenta'}`}</strong></span>Continuar</button>}
         {view}
       </main>
       {!full && <nav className="tabs" aria-label="Principal">

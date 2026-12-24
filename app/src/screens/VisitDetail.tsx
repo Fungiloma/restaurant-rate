@@ -44,7 +44,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     if (!s.data[data.group.id]?.visits.some((x) => x.id === id)) go('/', true);
     discardPending(pending!);
   };
-  const other = draft?.visit.restaurant.trim() || 'otra visita';
+  const other = `${draft?.visit.restaurant.trim() || 'otra visita'}${draft && foreign(s, draft) ? `, que dejó ${draft.by?.name ?? 'otra cuenta'} en este móvil` : ''}`;
 
   const Course = ({ title, plates: ps, score }: { title: string; plates: Plate[]; score: number | null }) => ps.length ? (
     <section className="course"><header><h2>{title}</h2><Score value={score} size="s" /></header>

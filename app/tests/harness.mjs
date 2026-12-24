@@ -57,7 +57,8 @@ export const a11y = async (page, where) => {
   if (over > 0) problems.push(`${where}: desborda ${over}px`);
 };
 export const login = (page, name, path = '/') => page.goto(`${BASE}/auth/dev?name=${name}&return=${encodeURIComponent(path)}`);
-export const step = async (name, f) => { const t = Date.now(); await f(); console.log(`✓ ${name} (${Date.now() - t} ms)`); };
+/** Con ONLY solo se recorren los pasos cuyo nombre encaja. */
+export const step = async (name, f) => { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; const t = Date.now(); await f(); console.log(`✓ ${name} (${Date.now() - t} ms)`); };
 // Con el teclado: dos toques seguidos en «Siguiente» son un doble toque y el segundo no cuenta.
 export const next = (page) => page.press('.rate-foot .primary', 'Enter');
 /** El servidor sigue aceptando conexiones pero no contesta, como con mala cobertura. */

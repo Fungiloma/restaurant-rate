@@ -15,11 +15,11 @@ let down: boolean, user: object | null, puts: string[], groups: string[], saved:
 let busy: boolean, clash: boolean;
 /** Las próximas subidas llegan al servidor, pero su respuesta se pierde. */
 let lost: number;
-let calls: string[], disk: Map<string, string>, full: boolean, on: Record<string, ((e: object) => void)[]>;
+let calls: string[], disk: Map<string, string>, full: boolean, quota: number, on: Record<string, ((e: object) => void)[]>;
 beforeEach(() => {
-  down = false; busy = false; clash = false; lost = 0; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; on = {};
+  down = false; busy = false; clash = false; lost = 0; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; quota = Infinity; on = {};
   const listen = (t: string, f: (e: object) => void) => (on[t] ??= []).push(f);
-  vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error('lleno'); disk.set(k, v); }, removeItem: (k: string) => disk.delete(k) });
+  vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full || size() - (disk.get(k)?.length ?? 0) + v.length > quota) throw new Error('lleno'); disk.set(k, v); check(); }, removeItem: (k: string) => { disk.delete(k); check(); } });
   vi.stubGlobal('addEventListener', listen);
   vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: listen });
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -46,6 +46,11 @@ beforeEach(() => {
   });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+/** Lo que ocupa localStorage, y algo que se mira tras cada escritura. */
+const size = () => [...disk].reduce((n, [k, v]) => n + k.length + v.length, 0);
+let check = () => {};
+afterEach(() => { check = () => {}; });
 
 /** Cada copia del módulo es una pestaña: comparten localStorage y nada más. */
 const tab = async () => { vi.resetModules(); return import('../src/store.ts'); };
@@ -97,6 +102,79 @@ test('sin espacio en el móvil lo pendiente sigue en memoria', async () => {
   a.saveVisit('g1', visit('v1'), 0);
   a.set({ syncing: false });
   expect(a.get().pending).toHaveLength(1);
+});
+
+/** Las notas de lo que se recuperaría al volver a abrir la app en este momento. */
+const kept = () => [...stored().pending.map((p: { visit: VisitInput }) => p.visit.note), ...(stored().draft ? [stored().draft.visit.note] : [])];
+
+test('con el móvil lleno, volver a guardar una visita pendiente no deja nunca las dos versiones sin guardar', async () => {
+  const a = await tab();
+  await a.sync();
+  down = true;
+  a.saveVisit('g1', visit('v1', 'primera'), 0); await a.sync();
+  let least = Infinity;
+  check = () => { least = Math.min(least, kept().length); };
+  // No cabe ni encima de la anterior: la anterior se queda hasta que quepa.
+  full = true;
+  a.saveVisit('g1', visit('v1', 'segunda'), 0); await a.sync();
+  expect(kept()).toEqual(['primera']);
+  expect(a.get().pending).toMatchObject([{ visit: { note: 'segunda' } }]);
+  expect(a.get().toast?.text).toContain('no tiene espacio');
+  // Que otra pestaña guarde algo no hace que se dé por sobrante.
+  full = false; quota = Infinity;
+  const b = await tab();
+  full = true; b.set({}); a.set({}); full = false;
+  expect(kept()).toEqual(['primera']);
+  a.set({ gid: 'g1' });
+  expect(kept()).toEqual(['segunda']);
+  // Cabe encima de la anterior, pero no además de ella.
+  quota = size() + 600;
+  a.saveVisit('g1', visit('v1', 'tercera'), 0); await a.sync();
+  expect(kept()).toEqual(['tercera']);
+  expect(a.get().pending).toMatchObject([{ visit: { note: 'tercera' } }]);
+  expect(least).toBe(1);
+  check = () => {};
+  down = false; quota = Infinity;
+  await a.sync();
+  expect(saved.get('v1')).toMatchObject({ visit: { note: 'tercera' } });
+  expect(stored().pending).toEqual([]);
+});
+
+test('lo que se guarda encima de una visita que se está subiendo no se da por subido', async () => {
+  const a = await tab();
+  await a.sync();
+  const release = holding('/visits/');
+  a.saveVisit('g1', visit('v1', 'primera'), 0);
+  await until(() => calls.some((c) => c.startsWith('PUT')));
+  quota = size() + 600;
+  a.saveVisit('g1', visit('v1', 'segunda'), 0);
+  expect(kept()).toEqual(['segunda']);
+  release();
+  await a.sync();
+  expect(saved.get('v1')).toMatchObject({ version: 2, visit: { note: 'segunda' } });
+  expect(a.get().pending).toEqual([]);
+});
+
+test('con el móvil lleno, el borrador no se quita hasta que la visita está guardada, y antes se sacrifica lo descargado', async () => {
+  const a = await tab(), draft = (id: string, note: string) => ({ by: { id: 'u', name: 'U' }, gid: 'g1', visit: visit(id, note), baseVersion: 0, step: 5 });
+  await a.sync();
+  a.set({ draft: draft('v1', 'terminada') });
+  down = true; full = true;
+  a.saveVisit('g1', visit('v1', 'terminada'), 0); await a.sync();
+  expect([stored().pending.length, stored().draft.visit.note]).toEqual([0, 'terminada']);
+  // Otro borrador no ocupa su sitio mientras tanto.
+  full = false; quota = 0;
+  a.set({ draft: draft('v2', 'otra') });
+  expect(kept()).toEqual(['terminada']);
+  quota = Infinity;
+  a.set({ gid: 'g1' });
+  expect(kept()).toEqual(['terminada', 'otra']);
+  // Los datos del grupo se vuelven a descargar; una visita sin subir, no.
+  a.set({ data: { g1: { group: { id: 'g1', name: 'g1', isPublic: false, role: 'member' }, people: [], visits: [{ ...visit('x', 'z'.repeat(2000)), score: 7, version: 1, createdBy: 'u', canEdit: true }] } } });
+  quota = size() + 50;
+  a.saveVisit('g1', visit('v3', 'nueva'), 0);
+  expect(kept().sort()).toEqual(['nueva', 'terminada']);
+  expect(a.get().data.g1!.visits).toHaveLength(1);
 });
 
 test('cambiar de grupo durante una sincronización carga el nuevo', async () => {

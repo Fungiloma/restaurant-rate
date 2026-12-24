@@ -426,7 +426,6 @@ await run(async () => {
     await ana.waitForSelector('text=Esta visita está en la papelera');
     await call(elsewhere, 'POST', `/groups/${g.id}/visits/${id}/restore`);
     await ana.click('text=Reintentar');
-    await ana.click('text=Guardar la mía');
     await ana.waitForSelector('main .notice', { state: 'detached' });
     assert.equal((await server(ana, g.id)).find((x) => x.id === id).city, 'Burgos');
   });
@@ -945,6 +944,79 @@ await run(async () => {
     assert.equal(await page.locator('text=Editar visita').count(), 0);
     await page.click('text=Subir con mi cuenta'); await page.waitForSelector('main .notice', { state: 'detached' });
     assert.ok((await server(page, gid)).some((v) => v.restaurant === 'Casa Pendiente')); assert.deepEqual((await local(page)).pending, []);
+    await page.context().close();
+  });
+
+  await step('el borrador que dejó otra cuenta dice de quién es y pregunta antes de seguirlo', async () => {
+    const { page, gid } = await group('Olga', 'De dos');
+    const { url } = (await call(page, 'POST', `/groups/${gid}/invites`, {})).body;
+    const leave = async (name) => { await plus(page); await fill(page, name); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador'); await page.waitForSelector(`.notice.draft >> text=/^${name} a medias$/`); };
+    await leave('Casa de Olga');
+    // Caduca su sesión y entra otra persona del grupo.
+    await page.context().clearCookies(); await login(page, 'Raúl', new URL(url).pathname); await page.click('text=Unirme como Raúl');
+    await page.waitForSelector('.notice.draft >> text=Casa de Olga a medias, de Olga'); await a11y(page, 'portada con borrador ajeno');
+    for (const open of [() => plus(page), () => page.click('.notice.draft')]) {
+      await open(); await page.waitForSelector('h1 >> text=Borrador de Olga'); await page.waitForSelector('text=Olga dejó a medias en este móvil Casa de Olga');
+      assert.equal(await page.locator('text=Nombre >> input').count(), 0);
+      await a11y(page, 'borrador ajeno'); await shot(page, 'borrador-ajeno');
+      await page.click('[aria-label=Salir]'); await page.waitForSelector('.notice.draft');
+    }
+    assert.equal((await local(page)).draft.by.name, 'Olga');
+    await plus(page); await page.click('text=Seguir con mi cuenta'); assert.equal(await page.inputValue('text=Nombre >> input'), 'Casa de Olga');
+    await page.waitForFunction(() => document.activeElement?.matches('.rate h1'));
+    await finish(page, 'Raúl'); await seen(page); await page.waitForFunction(() => !globalThis.stored().pending.length);
+    assert.ok((await server(page, gid)).find((v) => v.restaurant === 'Casa de Olga')?.canEdit);
+    // Descartarlo deja sitio al propio.
+    await page.evaluate(() => { const k = 'restaurant-rater:borrador', id = crypto.randomUUID(); localStorage.setItem(k, JSON.stringify({ by: { id: 'x', name: 'Olga' }, gid: globalThis.stored().gid, baseVersion: 0, step: 0, visit: { id, restaurant: 'Otra', category: '', city: '', country: '', visitedAt: 1, diners: [], mainShared: false, starters: [], mains: [], desserts: [], adjustments: {}, pricePerPerson: null, note: '' } })); });
+    await page.goto(BASE); await plus(page); await page.click('text=Descartar el borrador'); await page.waitForSelector('.diary');
+    assert.equal(await page.locator('.notice.draft').count(), 0);
+    await plus(page); assert.equal(await page.inputValue('text=Nombre >> input'), '');
+    await page.context().close();
+  });
+
+  await step('restaurar sin cambios lo que se estaba editando no es un cambio', async () => {
+    const { page, gid } = await group('Pilar', 'Papelera');
+    await plus(page); await fill(page, 'Casa Vuelta'); await finish(page, 'Pilar'); await seen(page); await page.waitForFunction(() => !globalThis.stored().pending.length);
+    const { id } = (await server(page, gid))[0], path = `/groups/${gid}/visits/${id}`;
+    await page.click('text=Editar visita'); await city(page, 'Soria');
+    await call(page, 'DELETE', path); await call(page, 'POST', `${path}/restore`);
+    await page.reload(); await page.waitForFunction(() => globalThis.stored().draft?.baseVersion === 3);
+    assert.equal(await page.locator('dialog').count(), 0); assert.equal(await page.inputValue('text=Ciudad >> input'), 'Soria');
+    await finish(page, 'Pilar'); await page.waitForSelector('.hero >> text=Soria'); await page.waitForFunction(() => !globalThis.stored().pending.length);
+    assert.deepEqual((await server(page, gid)).map((v) => [v.city, v.version]), [['Soria', 4]]);
+    await page.context().close();
+  });
+
+  await step('sin red, la portada dice que lo pendiente se subirá después, y no que se está subiendo', async () => {
+    const { page } = await group('Nuria', 'Sin red');
+    await page.context().setOffline(true); await plus(page); await fill(page, 'Casa Lejos'); await finish(page, 'Nuria'); await seen(page);
+    await page.click('nav >> text=Cuenta'); await page.waitForSelector('text=Se subirán cuando haya conexión');
+    assert.equal(await page.locator('text=Subiendo visitas').count(), 0); await a11y(page, 'pendiente sin red'); await shot(page, 'pendiente-sin-red');
+    await page.context().setOffline(false); await page.waitForSelector('main .notice', { state: 'detached' });
+    await page.context().close();
+  });
+
+  await step('al cerrar una hoja con Escape el foco vuelve al botón que la abrió', async () => {
+    const { page } = await group('Irene', 'Foco'), focused = (selector) => page.waitForFunction((s) => document.activeElement?.matches(s), selector);
+    await page.focus('.switcher'); await page.keyboard.press('Enter'); await page.waitForSelector('dialog'); await page.keyboard.press('Escape'); await focused('.switcher');
+    await plus(page); await fill(page, 'Casa Foco'); await next(page);
+    if (!await page.locator('.chip[aria-pressed=true]').count()) await page.click('.chip >> text=Irene');
+    for (let i = 0; i < 5; i++) await next(page);
+    await page.waitForSelector('dialog >> text=Guardar así'); await page.keyboard.press('Escape'); await page.waitForSelector('dialog', { state: 'detached' }); await focused('.rate-foot .primary');
+    await page.keyboard.press('Enter'); await page.click('dialog >> text=Revisar'); await focused('.rate-foot .primary');
+    await page.context().close();
+  });
+
+  await step('a 320 px los filtros se leen enteros', async () => {
+    const page = await device();
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 568 }); await page.goto(`${BASE}/ranking`); if (!await page.locator('.filter-btn[aria-expanded=true]').count()) await page.click('.filter-btn'); await page.waitForSelector('.filter-row select');
+      const short = await page.evaluate(() => [...document.querySelectorAll('.filter-row select')].filter((e) => {
+        const s = getComputedStyle(e), c = document.createElement('canvas').getContext('2d'); c.font = s.font;
+        return c.measureText(e.options[0].text).width > e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+      }).map((e) => e.options[0].text));
+      assert.deepEqual([width, short], [width, []]); await shot(page, `filtros-${width}`);
+    }
     await page.context().close();
   });
 

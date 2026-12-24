@@ -99,7 +99,7 @@ a.row:hover, button.row:hover { background: var(--sunk); }
 .filter-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 input:not([type=range]), select, textarea { width: 100%; min-height: 46px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); margin-top: 6px; }
 select { appearance: none; padding-right: 36px; text-overflow: ellipsis; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%238a7650' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center; }
-.filter-row select { margin: 0; } select[data-on=true] { border-color: var(--brand); font-weight: 600; }
+.filter-row select { margin: 0; } @media (max-width: 24em) { .filter-row { gap: 6px; } .filter-row select { padding-inline: 11px 23px; background-position: right 9px center; } } select[data-on=true] { border-color: var(--brand); font-weight: 600; }
 textarea { resize: vertical; } ::placeholder { color: var(--soft); opacity: .8; }
 label { display: block; font-weight: 600; font-size: .9375rem; } label :is(input, select, textarea) { font-weight: 400; font-size: 1rem; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
