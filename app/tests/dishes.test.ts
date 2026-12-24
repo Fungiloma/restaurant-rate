@@ -39,6 +39,24 @@ test('en ninguna de las listas de prueba cae un plato en una familia ajena', () 
   expect(cases.filter((c) => c.families && !c.is).length).toBeLessThan(5);
 });
 
+test('la pasta se reconoce por cualquiera de sus formas, y los tallarines de un asiático no lo son', () => {
+  const of = (names: string, category?: string) => [...new Set(names.split('|').map((n) => `${one(n, category)}`))];
+  const shapes = 'Spaghettoni|Mezze maniche|Mezzi rigatoni|Pennette|Bavette|Bigoli|Scialatielli|Conchiglioni|Capellini|Fagottini|Sacchetti|Sacottini|Saquitos|Fiocchi|Fetuchini|Tagliattelle|Tortiglioni|Crespelle|Nidos|Medallones de pasta';
+  for (const names of [shapes, shapes.replace(/(?=\||$)/g, ' con trufa')]) for (const kind of ['Bar', 'Italiana', 'Pizzería']) expect([kind, of(names, kind)]).toEqual([kind, ['Pasta']]);
+  expect(of('Fagottini de pera y queso|Sacchetti de pera|Fiocchi de pera|Saquitos de pasta rellenos de pera|Saquitos de queso|Nidos de tagliatelle|Crespelle de espinacas y ricotta|Conchiglioni rellenos de carne|Bavette al pesto|Tallarines con gambas')).toEqual(['Pasta']);
+  // Las mismas palabras, cuando dicen otra cosa.
+  expect(of('Bavette de ternera|Bavette de angus|Bavette a la brasa|Saquitos de hojaldre|Saquitos crujientes de langostinos|Saquitos de pasta filo|Nidos de patata|Nido de golondrina|Medallones de solomillo|Medallones de merluza|Crespelle de chocolate|Tallarines chinos|Lasaña de berenjena sin pasta')).toEqual(['']);
+  expect(of('Lasaña de berenjena sin pasta|Lasaña sin pasta de calabacín', 'Pizzería')).toEqual(['']);
+  for (const kind of ['China', 'Japonesa', 'Tailandesa', 'Sushi']) {
+    expect([kind, of('Tallarines|Tallarines fritos con pollo|Wok de tallarines|Tallarines de arroz|Fideos|Fideos fritos|Noodles|Noodles con gambas|Saquitos', kind)]).toEqual([kind, ['']]);
+    expect([kind, of('Pad thai|Tallarines pad thai', kind), of('Tallarines al curry|Fideos al curry|Noodles al curry', kind)]).toEqual([kind, ['Pad thai'], ['Curry']]);
+  }
+});
+
+test('nombres corrientes que se quedaban sin familia', () => {
+  for (const [name, family] of [['Patates braves', 'Patatas bravas'], ['Patatas braves', 'Patatas bravas'], ['Lasaña de berenjena', 'Pasta'], ['Lasaña de berenjenas con carne', 'Pasta'], ['Jamón con melón', 'Jamón y cecina'], ['Jamón ibérico con melón', 'Jamón y cecina']] as const) expect([name, one(name)]).toEqual([name, [family]]);
+});
+
 test('un núcleo delicado con un alimento que lo cambia no entra en su familia', () => {
   const wrong: string[] = [], missing: string[] = [];
   for (const [core, family, right, unclear = []] of CRUCES) for (const [kind, foods] of Object.entries(ALIMENTOS)) for (const food of foods.split('|')) {
