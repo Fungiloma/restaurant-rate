@@ -2,9 +2,11 @@ import { expect, test } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { bestByPlace, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
 import { bestAndWorst, fmt, fmtDelta, norm, places, tone } from '../src/lib.ts';
+import { ALIMENTOS, CRUCES } from './alimentos.ts';
 import { CARTAS } from './cartas.ts';
 import { NUEVOS } from './nuevos.ts';
 import { PLATOS } from './platos.ts';
+import { TANDAS } from './tandas.ts';
 
 const plate = (name: string, scores: Record<string, number>, o: Partial<Plate> = {}): Plate => ({ id: name + Math.random(), name, scores, skipped: [], ...o });
 const visit = (restaurant: string, o: Partial<Visit>) => ({ id: restaurant + Math.random(), restaurant, category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1, diners: ['a', 'b'], mainShared: true, starters: [], mains: [], desserts: [], adjustments: {}, pricePerPerson: null, note: '', score: 5, version: 1, ...o }) as unknown as Visit;
@@ -26,6 +28,24 @@ test('los nombres de cartas reales van a la familia que diría una persona', () 
   expect(cases.map(([name]) => [name, one(name!)!.join(', ')])).toEqual(cases);
   // En una pizzería también son pasta, y no pizzas.
   for (const name of ['Spaguettis', 'Espaguettis', 'Spaguetti', 'Papardelle']) expect([name, one(name, 'Pizzería')]).toEqual([name, ['Pasta']]);
+});
+
+test('en ninguna de las listas de prueba cae un plato en una familia ajena', () => {
+  const cases = TANDAS.flatMap(([families, names]) => names.split('|').map((n) => ({ n, families, is: one(n)!.join(', ') })));
+  expect(cases.length).toBeGreaterThan(8500);
+  expect(cases.filter((c) => c.is && c.is !== c.families)).toEqual([]);
+  // Que falte alguno es aceptable; que falten muchos, no.
+  expect(cases.filter((c) => c.families && !c.is).length).toBeLessThan(30);
+});
+
+test('un núcleo delicado con un alimento que lo cambia no entra en su familia', () => {
+  const wrong: string[] = [], missing: string[] = [];
+  for (const [core, family, right, unclear = []] of CRUCES) for (const [kind, foods] of Object.entries(ALIMENTOS)) for (const food of foods.split('|')) {
+    if ((unclear as string[]).includes(kind)) continue;
+    const name = `${core}${/ (y|con)$/.test(core) ? '' : ' de'} ${food}`, is = one(name)!.join(', ');
+    if (!(right as string[]).includes(kind)) { if (is) wrong.push(name); } else if (is !== family) missing.push(name);
+  }
+  expect([wrong, missing]).toEqual([[], []]);
 });
 
 test('lo que sigue al núcleo, y la cocina del sitio, pueden convertirlo en otra cosa', () => {
