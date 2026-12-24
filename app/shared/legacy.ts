@@ -30,24 +30,29 @@ export function legacyScore(v: LegacyVisit, people: { id: string; name: string }
 const sortedDiners = (v: LegacyVisit, people: { id: string; name: string }[]) =>
   v.diners.map((id) => people.find((p) => p.id === id)).filter((p) => !!p).sort((a, b) => a.name.localeCompare(b.name, 'es')).map((p) => p.id);
 
-/** `fixes`: campos de la visita ya convertida que sustituyen a los de la copia. Van antes de validar, porque pueden ser justo lo que falta. */
+/** Una lista o un elemento estropeados pasan tal cual: así el esquema dice en qué campo están. */
+const each = <T,>(xs: T[] | undefined, f: (x: T, i: number) => unknown): any => (Array.isArray(xs) ? xs.map((x, i) => (x && typeof x === 'object' ? f(x, i) : x)) : xs ?? []);
+
+/** `fixes`: campos de la visita ya convertida que sustituyen a los de la copia. Van antes de recorrerla y de validar, porque pueden ser justo lo que falla. */
 export function convert(db: LegacyDb, fixes: Record<string, Partial<VisitInput>> = {}): { visit: VisitInput; legacyScore: number; updatedAt: number }[] {
   const people = Object.values(db.people);
   return Object.values(db.visits).map((v) => {
-    // Una copia estropeada puede no traer estas listas: que lo diga el esquema, con su campo.
-    v = { ...v, diners: v.diners ?? [], mains: v.mains ?? [] };
-    const owners = v.mainShared ? [] : sortedDiners(v, people);
+    const fix = fixes[v.id] ?? {}, diners = fix.diners ?? v.diners ?? [], mainShared = fix.mainShared ?? !!v.mainShared;
+    const owners = mainShared || !Array.isArray(diners) ? [] : sortedDiners({ ...v, diners }, people);
     const plate = (p: LegacyPlate, dinerId?: string): Plate => ({
       id: p.id, name: p.name ?? '', ...(dinerId ? { dinerId } : {}), scores: p.scores ?? {}, skipped: Object.entries(p.skipped ?? {}).filter(([, x]) => x).map(([id]) => id),
     });
     const visit = tidy(visitSchema.parse({
-      id: v.id, restaurant: v.restaurantName, category: v.category, city: v.city, country: v.country, visitedAt: v.date, diners: v.diners, mainShared: !!v.mainShared,
-      starters: v.hasStarter === false ? [] : (v.starters ?? []).map((p) => plate(p)),
-      mains: v.mains.map((p, i) => plate(p, owners[i])),
-      desserts: v.hasDessert === false ? [] : (v.desserts ?? []).map((p) => plate(p)),
-      adjustments: Object.fromEntries(Object.entries(v.adjustments ?? {}).map(([k, a]) => [k, { service: a.service ?? 0, price: a.price ?? 0 }])),
-      pricePerPerson: v.pricePerPerson ?? null, note: v.note ?? '', ...fixes[v.id],
+      id: v.id, restaurant: v.restaurantName, category: v.category, city: v.city, country: v.country, visitedAt: v.date, diners, mainShared,
+      starters: v.hasStarter === false ? [] : each(v.starters, (p) => plate(p)),
+      mains: each(v.mains, (p, i) => plate(p, owners[i])),
+      desserts: v.hasDessert === false ? [] : each(v.desserts, (p) => plate(p)),
+      adjustments: Object.fromEntries(Object.entries(v.adjustments ?? {}).map(([k, a]) => [k, a && { service: a.service ?? 0, price: a.price ?? 0 }])),
+      pricePerPerson: v.pricePerPerson ?? null, note: v.note ?? '', ...fix,
     }));
-    return { visit, legacyScore: legacyScore(v, people), updatedAt: v.updatedAt ?? v.date };
+    // Con una lista estropeada, la v3 tampoco sabría calcularla.
+    let before = NaN;
+    try { before = legacyScore(v, people); } catch { /* sin nota */ }
+    return { visit, legacyScore: before, updatedAt: v.updatedAt ?? visit.visitedAt };
   });
 }

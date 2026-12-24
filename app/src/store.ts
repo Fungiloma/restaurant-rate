@@ -258,8 +258,8 @@ const nextPending = () => { pull(); return state.pending.find((p) => !p.error &&
 const sameSave = (a: Pending, b: Pending) => a.key === b.key && a.baseVersion === b.baseVersion;
 const transient = (e: unknown) => e instanceof ApiError && (e.status <= 0 || e.status === 408 || e.status === 429 || e.status >= 500);
 
-/** `landed`: ya había entrado en una subida anterior y después ha cambiado; la visita es la de ahora. `deleted`: además está en la papelera. */
-type Saved = Visit & { mine?: boolean; landed?: boolean; deleted?: boolean };
+/** `landed`: ya había entrado en una subida anterior y después ha cambiado; la visita es la de ahora. `deleted`: además está en la papelera. `still`: ya había entrado y sigue igual, aunque haya pasado por la papelera. */
+type Saved = Visit & { mine?: boolean; landed?: boolean; deleted?: boolean; still?: boolean };
 /** Sube una visita. `all`: el servidor tiene lo último que se guardó y no hay nada más que subir. */
 async function upload(p: Pending): Promise<{ v: Saved; all: boolean }> {
   const put = (visit: VisitInput) => api<Saved>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion });
@@ -270,7 +270,7 @@ async function upload(p: Pending): Promise<{ v: Saved; all: boolean }> {
     // guardó esta misma cuenta. Si no, el conflicto es real. Una visita nueva solo ha podido crearla quien tiene su identificador.
     for (const visit of p.previous ?? []) {
       const v = await put(visit).catch((x: unknown) => { if (x instanceof ApiError && [400, 409].includes(x.status)) return null; throw x; });
-      if (v && !v.landed && v.version === p.baseVersion + 1 && (v.mine || !p.baseVersion)) return { v, all: false };
+      if (v && (v.still || (!v.landed && v.version === p.baseVersion + 1 && (v.mine || !p.baseVersion)))) return { v, all: false };
     }
     throw e;
   }
@@ -285,7 +285,7 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
     for (let p; session && (p = nextPending());) {
       const tried = p;
       try {
-        const { v: { mine: _m, landed, deleted, ...v }, all } = await upload(tried);
+        const { v: { mine: _m, still: _s, landed, deleted, ...v }, all } = await upload(tried);
         // Si otra persona la ha cambiado después de entrar la mía, lo que falte por subir parte de la mía: así salta el conflicto.
         const base = landed ? tried.baseVersion + 1 : v.version, same = (x: { visit: VisitInput; baseVersion: number; by?: Owner }) => x.visit.id === v.id && x.baseVersion === tried.baseVersion && x.by?.id === tried.by?.id;
         // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.

@@ -571,6 +571,11 @@ const editTwice = async (arrives: boolean, meanwhile: (o: { gid: string; v: Inpu
   return { base, version: row!.version, note: JSON.parse(row!.data).note, pending: phone.get().pending.map((p) => [p.status, p.visit.note]) };
 };
 
+const binned = async ({ gid, v, other }: { gid: string; v: Input; other: Client }) => { await other('DELETE', `/api/groups/${gid}/visits/${v.id}`); await other('POST', `/api/groups/${gid}/visits/${v.id}/restore`); };
+test.each([[true, 6], [false, 5]])('pasar por la papelera y volver sin cambios no es un conflicto (mi subida había entrado: %s)', async (arrives, version) => {
+  expect(await editTwice(arrives, binned)).toEqual({ base: 2, version, note: 'Segunda', pending: [] });
+});
+
 test('volver a editar una visita tras perderse la respuesta la sube sin avisar de un conflicto', async () => {
   const r = await editTwice(true, async () => {});
   expect(r).toEqual({ base: 2, version: 4, note: 'Segunda', pending: [] });
@@ -583,7 +588,8 @@ test.each<[string, boolean, number, (o: { gid: string; v: Input; first: Input; o
   ['guarda justo lo mismo que yo, sin que mi subida llegara', false, 409, ({ gid, first, other }) => save(other, gid, first, 2)],
   ['la manda a la papelera', true, 410, ({ gid, v, other }) => other('DELETE', `/api/groups/${gid}/visits/${v.id}`)],
   ['la manda a la papelera sin que mi subida llegara', false, 410, ({ gid, v, other }) => other('DELETE', `/api/groups/${gid}/visits/${v.id}`)],
-  ['la borra y la restaura', true, 409, async ({ gid, v, other }) => { await other('DELETE', `/api/groups/${gid}/visits/${v.id}`); await other('POST', `/api/groups/${gid}/visits/${v.id}/restore`); }],
+  ['la cambia, la borra y la restaura', true, 409, async (o) => { await save(o.other, o.gid, { ...o.first, note: 'Ajena' }, 3); await binned(o); }],
+  ['la borra, la restaura y la cambia', false, 409, async (o) => { await binned(o); await save(o.other, o.gid, { ...o.v, note: 'Ajena' }, 4); }],
 ])('si otra persona %s, se avisa siempre y no se pisa nada', async (_, arrives, status, meanwhile) => {
   let before = '';
   const r = await editTwice(arrives, async (o) => { await meanwhile(o); before = JSON.stringify(await db.prepare('SELECT * FROM visits WHERE id = ?').bind(o.v.id).first()); });

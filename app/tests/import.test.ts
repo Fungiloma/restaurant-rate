@@ -42,7 +42,14 @@ UPDATE visits SET deleted_at = 5 WHERE id = 'v2';`);
   await expect(apply(run(legacy()).sql)).rejects.toThrow();
   // La consulta del README dice lo que se va a perder.
   const [query] = /(?<=```sql\n)[^`]+/.exec(readFileSync(new URL('../README.md', import.meta.url), 'utf8'))!;
-  expect(await db.prepare(query).first()).toEqual({ visitas_nuevas: 1, visitas_cambiadas: 0, invitaciones_sin_usar: 1, comensales_ocultos: 0 });
+  const lost = () => db.prepare(query).first();
+  expect(await lost()).toEqual({ visitas_nuevas: 1, visitas_cambiadas: 0, invitaciones_sin_usar: 1, comensales_ocultos: 0 });
+  // Lo metido con «Importar copia» desde la app tampoco viene de la v3, aunque ya no se sepa qué cuenta lo hizo.
+  const visit = `INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, data, created_at, updated_at, version) VALUES`, shot = JSON.stringify({ restaurant: 'Traída', data: { diners: ['a'] } });
+  await apply(`${visit} ('i1', 'fundadores', 'Traída', 'Bar', 'Lugo', 'España', 1, '{}', 1, 1, 1), ('i2', 'fundadores', 'Traída', 'Bar', 'Lugo', 'España', 1, '{}', 1, 1, 2);
+INSERT INTO visit_history VALUES ('i1', 1, 'import', 'u1', '${shot}', 1), ('i2', 1, 'import', NULL, '${shot}', 1), ('i2', 2, 'update', NULL, '${shot}', 1);
+UPDATE visits SET version = version + 1 WHERE id = 'v1';`);
+  expect(await lost()).toMatchObject({ visitas_nuevas: 3, visitas_cambiadas: 1 });
   const next = legacy();
   next.people.b.name = 'Beatriz';
   await apply(run(next, '--replace').sql);
@@ -61,6 +68,25 @@ test('una visita que no vale se nombra con su campo, y --fix la arregla', () => 
   expect(() => run(legacy({ restaurantName: undefined, mains: undefined }))).toThrow(/v1 \(sin nombre\): restaurant: .*mains: /);
   writeFileSync(`${dir}/fix.json`, JSON.stringify({ v1: { city: 'Lugo' } }));
   expect(run(broken, `--fix=${dir}/fix.json`).sql).toContain("'Uno', 'Bar', 'Lugo'");
+});
+
+test('una lista estropeada se dice en qué visita y campo está, y --fix la arregla antes de recorrerla', () => {
+  const m1 = { id: 'm1', name: 'x', dinerId: 'a', scores: { a: 9 }, skipped: [] }, m2 = { ...m1, id: 'm2', dinerId: 'b', scores: { b: 5 } };
+  for (const [broken, field, fix] of [
+    [{ mains: [null, plate('m2', { b: 5 })] }, 'mains.0', { mains: [m1, m2] }], [{ mains: { x: plate('m1', { a: 9 }) } }, 'mains', { mains: [m1, m2] }], [{ hasStarter: true, starters: [null] }, 'starters.0', { starters: [] }], [{ hasDessert: true, desserts: 'no' }, 'desserts', { desserts: [] }],
+    [{ adjustments: { a: null } }, 'adjustments.a', { adjustments: {} }], [{ diners: { x: 'a' } }, 'diners', { diners: ['a', 'b'] }], [{ diners: [null, 'b'] }, 'diners.0', { diners: ['a', 'b'] }],
+  ] as const) {
+    expect(() => run(legacy(broken)), field).toThrow(new RegExp(`v1 \\(Uno\\): ${field.replace('.', '\\.')}: `));
+    writeFileSync(`${dir}/fix.json`, JSON.stringify({ v1: fix }));
+    expect(run(legacy(broken), `--fix=${dir}/fix.json`, '--accept-changes').out, field).toContain('2 visitas y 2 personas');
+  }
+  expect(() => run({ ...legacy(), visits: { v1: null } })).toThrow(/v1 \(sin nombre\): /);
+});
+
+test('avisa de los comensales que no están en la copia', () => {
+  const odd = legacy({ mainShared: true, diners: ['a', 'zz'] });
+  expect(run(odd, '--accept-changes').out).toContain('v1 (Uno): zz');
+  expect(run(legacy()).out).not.toContain('no están en la copia');
 });
 
 test('si cambia una nota se detiene y la enseña; solo sigue si se acepta', () => {
@@ -120,12 +146,27 @@ test('las visitas reemplazadas toman una versión mayor que cualquiera anterior,
   await apply(`UPDATE visits SET version = 7 WHERE id = 'v1'; UPDATE visits SET version = 4, deleted_at = 1 WHERE id = 'v2'; INSERT INTO visit_history VALUES ('v2', 9, 'delete', NULL, '{}', 1);`.replaceAll('; ', ';\n'));
   const copy = run(legacy(), '--replace').sql;
   await apply(copy);
-  expect(await versions()).toEqual([{ id: 'v1', version: 10, h: 10 }, { id: 'v2', version: 10, h: 10 }]);
+  const [first] = await versions(), n = first!.version;
+  expect(await versions()).toEqual([{ id: 'v1', version: n, h: n }, { id: 'v2', version: n, h: n }]);
+  expect(n).toBeGreaterThan(9);
   // Falta una en la copia siguiente y vuelve en la otra: tampoco repite número.
   const { visits: { v1 }, ...rest } = legacy();
   await apply(run({ ...rest, visits: { v1 } }, '--replace').sql);
-  expect((await versions()).map((v) => [v.id, v.version])).toEqual([['v1', 11]]);
+  const [second] = await versions();
+  expect(second!.version).toBeGreaterThan(n);
   await apply(copy);
-  expect(await versions()).toEqual([{ id: 'v1', version: 12, h: 12 }, { id: 'v2', version: 12, h: 12 }]);
+  const [third] = await versions();
+  expect(third!.version).toBeGreaterThan(second!.version);
+  expect(await versions()).toEqual(['v1', 'v2'].map((id) => ({ id, version: third!.version, h: third!.version })));
   expect(await db.prepare('SELECT deleted_at, created_by FROM visits WHERE id = ?').bind('v2').first()).toEqual({ deleted_at: null, created_by: null });
+});
+
+test('volver atrás la base y copiar otra vez no repite el número de versión', async () => {
+  // Como si se restaurara: la base queda como estaba antes de cada copia.
+  const back = () => apply(`DELETE FROM visit_history WHERE visit_id = 'v1';\nUPDATE visits SET version = 3 WHERE group_id = 'fundadores';`);
+  const version = () => db.prepare(`SELECT version FROM visits WHERE id = 'v1'`).first<number>('version');
+  const seen: unknown[] = [], copy = run(legacy(), '--replace').sql;
+  for (let i = 0; i < 2; i++) { await back(); await apply(copy); seen.push(await version()); }
+  expect(seen[1]).toBeGreaterThan(seen[0] as number);
+  expect(Number.isSafeInteger(seen[1])).toBe(true);
 });

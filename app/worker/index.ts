@@ -465,6 +465,12 @@ async function landed(db: D1Database, v: VisitInput, baseVersion: number, userId
   return JSON.stringify([s.restaurant, s.category, s.city, s.country, s.visitedAt, data]) === JSON.stringify([restaurant, category, city, country, visitedAt, JSON.parse(mine as string)]);
 }
 
+/** Desde esa versión solo ha entrado y salido de la papelera: el contenido es el mismo. */
+async function untouched(db: D1Database, id: string, from: number, to: number) {
+  const moves = await db.prepare("SELECT count(*) AS n FROM visit_history WHERE visit_id = ? AND version > ? AND version <= ? AND action IN ('delete', 'restore')").bind(id, from, to).first<number>('n');
+  return from > 0 && moves === to - from;
+}
+
 const rowById = (db: D1Database, gid: string, id: string) => db.prepare('SELECT * FROM visits WHERE id = ? AND group_id = ?').bind(id, gid).first<VisitRow>();
 
 /** Crea o actualiza. Es idempotente: la cola del móvil puede reenviar sin duplicar ni pisar cambios ajenos. */
@@ -485,7 +491,10 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(v.id).first<VisitRow>();
   if (old) {
     if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
-    if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, body.baseVersion, a.user.id)) return c.json({ ...toVisit(old, a.user, a), landed: true, ...(old.deleted_at && { deleted: true }) });
+    if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, body.baseVersion, a.user.id)) {
+      const still = !old.deleted_at && await untouched(db, v.id, body.baseVersion + 1, old.version);
+      return c.json({ ...toVisit(old, a.user, a), ...(still ? { still } : { landed: true }), ...(old.deleted_at && { deleted: true }) });
+    }
     if (old.deleted_at) stop(410, 'Esta visita está en la papelera');
     const same = [old.restaurant, old.category, old.city, old.country, old.visited_at, old.score, old.data].every((x, i) => x === fields[i]);
     if (same) {
@@ -494,7 +503,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
       return c.json({ ...toVisit(old, a.user, a), mine: !!mine });
     }
     if (!toVisit(old, a.user, a).canEdit) stop(403, 'Solo puede editarla quien la creó o quien administra el grupo');
-    if (old.version !== body.baseVersion) stop(409, 'Otra persona ha cambiado esta visita');
+    if (old.version !== body.baseVersion && !await untouched(db, v.id, body.baseVersion, old.version)) stop(409, 'Otra persona ha cambiado esta visita');
     const [r] = await db.batch([
       db.prepare('UPDATE visits SET restaurant = ?, category = ?, city = ?, country = ?, visited_at = ?, score = ?, data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL')
         .bind(...fields, now, v.id, old.version),

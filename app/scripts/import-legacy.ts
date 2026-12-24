@@ -3,7 +3,7 @@
 // --replace vuelve a copiar todo sobre un grupo que ya existe: cambia sus visitas por las de la copia y conserva cuentas, miembros y los demás grupos.
 // --accept-changes sigue aunque cambie alguna nota, por ejemplo por «No probó» en un principal individual, que aquí no cuenta. Antes las enseña.
 // Lo que se ha creado o cambiado en la app nueva se pierde: antes de aplicarlo, la consulta del README dice cuánto es. Si algún comensal o visita choca con otro grupo, el SQL se para antes de tocar nada.
-// --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de validar la visita y de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
+// --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de recorrer y validar la visita, y de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
 // La salida contiene datos personales e invitaciones: no se sube al repositorio.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -33,11 +33,16 @@ if (lost.length) throw new Error(`Hay arreglos para visitas que no existen: ${lo
 
 // ── Visitas: si alguna no vale, se dice cuál y por qué ──
 z.config(z.locales.es());
-const rows: ReturnType<typeof convert> = [], wrong: string[] = [];
+const rows: ReturnType<typeof convert> = [], wrong: string[] = [], strangers: string[] = [];
 for (const [id, v] of Object.entries(db.visits)) {
-  try { rows.push(...convert({ people: db.people, visits: { [id]: { ...v, id: v.id ?? id } } }, fixes)); }
-  catch (e) { wrong.push(`${id} (${v.restaurantName ?? 'sin nombre'}): ${e instanceof z.ZodError ? e.issues.map((i) => [i.path.join('.'), i.message].filter(Boolean).join(': ')).join('; ') : (e as Error).message}`); }
+  const named = `${id} (${v?.restaurantName ?? 'sin nombre'})`, diners: unknown = fixes[id]?.diners ?? v?.diners;
+  const unknown = Array.isArray(diners) ? diners.filter((d) => typeof d === 'string' && !Object.values(db.people).some((p) => p.id === d)) : [];
+  if (unknown.length) strangers.push(`${named}: ${unknown.join(', ')}`);
+  try { rows.push(...convert({ people: db.people, visits: { [id]: { ...v, id: v?.id ?? id } } }, fixes)); }
+  catch (e) { wrong.push(`${named}: ${e instanceof z.ZodError ? e.issues.map((i) => [i.path.join('.'), i.message].filter(Boolean).join(': ')).join('; ') : (e as Error).message}`); }
 }
+// La app los enseñaría como «Comensal eliminado».
+if (strangers.length) console.log(`Hay ${strangers.length} visitas con comensales que no están en la copia:\n${strangers.join('\n')}`);
 if (wrong.length) throw new Error(`Hay ${wrong.length} visitas que no valen. Se corrigen con --fix:\n${wrong.join('\n')}`);
 const before = new Map(Object.entries(db.visits).map(([id, v]) => [id, `${v.city}, ${v.country}`]));
 const unlisted = new Set<string>();
@@ -49,7 +54,7 @@ for (const { visit: v } of rows) {
 if (unlisted.size) console.log(`Ciudades que no están en la lista: ${[...unlisted].join('; ')}`);
 const drift = rows.filter((r) => !(Math.abs((breakdown(r.visit).final ?? NaN) - r.legacyScore) <= 1e-9));
 if (drift.length) {
-  const list = drift.map((r) => `${r.visit.restaurant}: ${r.legacyScore.toFixed(2)} → ${breakdown(r.visit).final?.toFixed(2) ?? 'sin nota'}`).join('\n');
+  const list = drift.map((r) => `${r.visit.restaurant}: ${Number.isNaN(r.legacyScore) ? 'sin nota' : r.legacyScore.toFixed(2)} → ${breakdown(r.visit).final?.toFixed(2) ?? 'sin nota'}`).join('\n');
   if (!o['accept-changes']) throw new Error(`Cambian ${drift.length} notas. Si es lo esperado, repite con --accept-changes:\n${list}`);
   console.log(`Cambian ${drift.length} notas:\n${list}`);
 }
@@ -59,6 +64,9 @@ type Value = string | number | null | { sql: string };
 const q = (v: Value) => (v === null ? 'NULL' : typeof v === 'object' ? v.sql : typeof v === 'number' ? String(v) : `'${v.replaceAll("'", "''")}'`);
 const insert = (table: string, row: Record<string, Value>) => `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(q).join(', ')});`;
 const now = Date.now();
+// La versión de lo copiado parte de la hora en que se aplica y es mayor que cualquiera que haya tenido el grupo. Así no se repite en otra copia, tampoco si
+// entre medias se vuelve atrás la base, y una edición sin subir hecha sobre lo anterior choca en vez de pisar lo copiado.
+const CLOCK = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
 const G = 'fundadores';
 const people = Object.values(db.people), fold = (name: string) => name.normalize('NFC').trim().toLowerCase();
 const repeated = people.filter((p, i) => people.findIndex((x) => fold(x.name) === fold(p.name)) !== i);
@@ -74,13 +82,12 @@ const sql = o.replace ? [
   stopIf(`'PARADO: la visita a ' || restaurant || ' tiene el identificador de una de otro grupo'`, `visits WHERE group_id <> ${q(G)} AND id IN ${list(rows.map((r) => r.visit.id))}`),
   stopIf(`'PARADO: ya hay otro comensal llamado ' || name || '. Cambiale el nombre u ocultalo en la app'`, `people WHERE group_id = ${q(G)} AND deleted_at IS NULL AND id NOT IN ${list(people.map((p) => p.id))} AND ${folded} IN ${list(people.map((p) => fold(p.name)))}`),
   `UPDATE groups SET name = ${q(o.name!)} WHERE id = ${q(G)};`,
-  // Todas pasan a una versión mayor que cualquiera que haya tenido el grupo: una edición sin subir hecha antes del cambio choca en vez de pisar lo copiado.
-  `UPDATE visits SET version = 1 + (SELECT max(n) FROM (SELECT version AS n FROM visits WHERE group_id = ${q(G)} UNION ALL SELECT h.version FROM visit_history h JOIN visits v ON v.id = h.visit_id WHERE v.group_id = ${q(G)})) WHERE group_id = ${q(G)};`,
+  `UPDATE visits SET version = max(${CLOCK}, 1 + (SELECT max(n) FROM (SELECT version AS n FROM visits WHERE group_id = ${q(G)} UNION ALL SELECT h.version FROM visit_history h JOIN visits v ON v.id = h.visit_id WHERE v.group_id = ${q(G)}))) WHERE group_id = ${q(G)};`,
   `DELETE FROM visit_history WHERE visit_id IN (SELECT id FROM visits WHERE group_id = ${q(G)});`,
   `DELETE FROM invites WHERE group_id = ${q(G)} AND used_at IS NULL;`,
 ] : [insert('groups', { id: G, name: o.name!, is_public: 1, created_at: now })];
 for (const p of people) sql.push(insert('people', { id: p.id, group_id: G, name: p.name, created_at: p.createdAt ?? now }).replace(/;$/, o.replace ? ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL WHERE people.group_id = excluded.group_id;' : ';'));
-const version = o.replace ? { sql: `coalesce((SELECT max(version) FROM visits WHERE group_id = ${q(G)}), 1)` } : 1;
+const version = { sql: `coalesce((SELECT max(version) FROM visits WHERE group_id = ${q(G)}), ${CLOCK})` };
 const KEEP = ['restaurant', 'category', 'city', 'country', 'visited_at', 'score', 'data', 'created_at', 'updated_at'];
 for (const { visit: v, updatedAt } of rows) {
   const { diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note } = v;

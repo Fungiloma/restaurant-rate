@@ -37,7 +37,7 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 
 `node scripts/import-legacy.ts copia.json fundadores.import.sql --owner=… --founders=… --base-url=…` genera el SQL y se detiene si cambia alguna nota. La salida contiene datos personales e invitaciones: está en `.gitignore` y no se sube.
 
-Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un principal individual contaba en la v3 y aquí no). Con `--fix` se corrigen datos de visitas concretas, antes de validarlas y de comparar las notas; un campo que no existe o un valor que no vale lo detienen. Si una visita no vale, dice cuál y qué campo.
+Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un principal individual contaba en la v3 y aquí no). Con `--fix` se corrigen datos de visitas concretas, antes de recorrerlas, validarlas y comparar las notas: vale también para una lista estropeada. Un campo que no existe o un valor que no vale lo detienen. Si una visita no vale, dice cuál y qué campo, y avisa si lleva un comensal que no está en la copia.
 
 ### El día del cambio
 
@@ -45,15 +45,17 @@ Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un prin
 
 ```sql
 SELECT
-  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND NOT EXISTS (SELECT 1 FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import')) AS visitas_nuevas,
-  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND v.version > (SELECT max(h.version) FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import')) AS visitas_cambiadas,
+  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND NOT EXISTS (SELECT 1 FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import' AND json_type(h.snapshot, '$.data') IS NULL)) AS visitas_nuevas,
+  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND v.version > (SELECT max(h.version) FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import' AND json_type(h.snapshot, '$.data') IS NULL)) AS visitas_cambiadas,
   (SELECT count(*) FROM invites WHERE group_id = 'fundadores' AND used_at IS NULL AND expires_at > unixepoch() * 1000) AS invitaciones_sin_usar,
   (SELECT count(*) FROM people WHERE group_id = 'fundadores' AND deleted_at IS NOT NULL) AS comensales_ocultos;
 ```
 
+Las visitas metidas en la app con «Importar copia» cuentan como nuevas: también se borran. En el historial se distinguen porque llevan `data`, y las que copió este script, no.
+
 Los cambios de nombre no se pueden contar, porque no queda el anterior: se comparan con la copia los de `SELECT id, name FROM people WHERE group_id = 'fundadores'`.
 
-Las visitas copiadas toman un número de versión mayor que cualquiera anterior del grupo. Así, una edición o un borrador que se quedara en un móvil avisa de un conflicto en vez de pisar lo corregido en la v3.
+Las visitas copiadas toman un número de versión que parte de la hora en que se aplica el SQL y es mayor que cualquiera anterior del grupo, así que no se repite aunque se vuelva atrás y se copie otra vez. Así, una edición o un borrador que se quedara en un móvil avisa de un conflicto en vez de pisar lo corregido en la v3.
 
 1. **Vaciar la app nueva y cerrar la v3.** En la app nueva, cada uno la abre con red hasta que no quede ninguna visita sin subir, y termina o descarta el borrador que tenga. En la v3, todos los que puntúan pulsan «Sincronizar» y dejan de usarla. Después, las reglas de Firebase pasan a solo lectura. Lo que se guarde en ella más tarde no llegaría aquí.
 2. **Sacar la copia de Firebase**, ya cerrada, y generar el SQL con `--replace`. Vale la exportación de la base entera, no el fichero del botón «Exportar» de la v3. Hay que leer lo que dice el script: las notas y las ciudades que cambian, y las que no están en la lista.
