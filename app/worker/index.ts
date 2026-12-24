@@ -122,21 +122,28 @@ async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: st
   return (city) => rows.get(longest(city)) ?? [];
 }
 type Place = Pick<VisitRow, 'id' | 'restaurant' | 'city' | 'country'>;
-const sameCity = (a: Pick<Place, 'city' | 'country'>, b: Pick<Place, 'city' | 'country'>) => norm(a.city) === norm(b.city) && norm(a.country) === norm(b.country);
-const groupPlaces = async (db: D1Database, gid: string) => (await db.prepare('SELECT id, restaurant, city, country FROM visits WHERE group_id = ? AND deleted_at IS NULL').bind(gid).all<Place>()).results;
-const namesakes = (used: Place[], v: VisitInput) => used.filter((u) => u.id !== v.id && norm(u.restaurant) === norm(v.restaurant));
+type City = Pick<Place, 'city' | 'country'>;
+type RowsOf = (city: string) => CityRow[];
+const groupPlaces = async (db: D1Database, gid: string) => (await db.prepare('SELECT id, restaurant, city, country FROM visits WHERE group_id = ? AND deleted_at IS NULL ORDER BY created_at, id').bind(gid).all<Place>()).results;
+const namesakes = (used: Place[], v: Pick<Place, 'id' | 'restaurant'>, name = norm(v.restaurant)) => used.filter((u) => u.id !== v.id && norm(u.restaurant) === name);
+const written = (p: City) => `${norm(p.city)}|${norm(p.country)}`;
+const listed = (rowsOf: RowsOf, p: City): City => canonical(rowsOf(p.city), p.city, p.country) ?? p;
+/** Lo mismo para todas las formas de escribir una ciudad. */
+const cityId = (rowsOf: RowsOf, p: City) => { const c = listed(rowsOf, p); return `${cityKey(c.city) || norm(c.city)}|${cityKey(c.country) || norm(c.country)}`; };
 /**
- * Lo escrito a mano, por ejemplo sin conexión, toma el nombre de la lista si está en ella, pero sin partir en dos un sitio que ya está de otra forma:
- * una edición que no toca la ciudad la deja como estaba y una visita nueva usa la de las demás de ese restaurante. `names`: con cuáles se puede haber guardado antes.
+ * Con qué ciudad se guarda una visita para que su restaurante quede en un solo sitio, aunque las copiadas lleven la ciudad escrita de otra forma.
+ * Una visita nueva toma la de las demás. Una edición, también, salvo que elija el nombre de la lista o corrija uno que no está en ella: entonces lo toman todas.
+ * Sin otras visitas, la que ya tenía o, si es nueva, la que use el grupo o la de la lista. `rename`: las demás que hay que cambiar.
  */
-function settle(v: VisitInput, rowsOf: (city: string) => CityRow[], used: Place[], old?: Place | null, isNew = true) {
-  const find = (p: Pick<Place, 'city' | 'country'>) => canonical(rowsOf(p.city), p.city, p.country), hit = find(v), same = namesakes(used, v);
-  const kept = old && [v, hit].some((c) => c?.city === old.city && c.country === old.country) ? old : undefined;
-  const found = kept ?? same.find((u) => sameCity(u, v)) ?? (hit && same.find((u) => sameCity(u, hit)))
-    ?? (isNew ? same.find((u) => { const h = find(u); return h && sameCity(h, hit ?? v); }) : undefined) ?? used.find((u) => u.id !== v.id && sameCity(u, v)) ?? hit ?? v;
-  const { city, country } = !kept && hit && sameCity(found, hit) ? hit : found;
-  return { visit: { ...v, city, country }, names: [{ city, country }, v, ...(hit ? [hit] : [])] };
+function settle<V extends Place>(v: V, rowsOf: RowsOf, used: Place[], old?: City | null) {
+  const id = cityId(rowsOf, v), hit = listed(rowsOf, v), same = written(v), is = (a: City) => (b: City) => a.city === b.city && a.country === b.country;
+  const twins = namesakes(used, v).filter((u) => cityId(rowsOf, u) === id), kept = old && cityId(rowsOf, old) === id ? old : undefined;
+  const chosen = kept && !is(kept)(v) && is(hit)(v);
+  const { city, country } = chosen ? hit : twins.find(is(hit)) ?? twins[0] ?? kept ?? used.find((u) => u.id !== v.id && written(u) === same) ?? hit;
+  return { visit: { ...v, city, country }, rename: twins.filter((u) => !is({ city, country })(u)) };
 }
+/** Es la misma ciudad escrita de otra forma: no cuenta como un cambio de la visita, así que no toca su versión. */
+const renameCity = (db: D1Database, ids: Place[], { city, country }: City) => ids.map((u) => db.prepare('UPDATE visits SET city = ?, country = ? WHERE id = ?').bind(city, country, u.id));
 app.get('/api/cities', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 80);
   return c.json(searchRows(await cityRows(c.env.DB, q), q));
@@ -348,7 +355,7 @@ app.post('/api/groups/:gid/import', async (c) => {
     const person = match ?? take((h) => sameName(h.name, p.name));
     ids.set(p.id, person?.id ?? id);
     if (person) continue;
-    sql.push(db.prepare('INSERT INTO people (id, group_id, name, created_at) VALUES (?, ?, ?, ?)').bind(id, a.group.id, p.name, now));
+    sql.push(db.prepare('INSERT INTO people (id, group_id, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(id, a.group.id, p.name, now));
     newPeople++;
   }
   const to = (id: string) => ids.get(id) ?? stop(400, 'Falta algún comensal en la copia');
@@ -358,11 +365,12 @@ app.post('/api/groups/:gid/import', async (c) => {
   for (const raw of visits) {
     const id = await own(rows, raw.id);
     if (rows.some((r) => r.id === id)) continue;
-    const { visit: v } = settle(raw, citiesOf, used);
-    used.push({ ...v, id });
+    const { visit: v, rename } = settle({ ...raw, id }, citiesOf, used);
+    for (const u of rename) Object.assign(u, { city: v.city, country: v.country });
+    used.push(v);
     rows.push({ id, group_id: a.group.id });
-    const m: VisitInput = { ...v, id, diners: v.diners.map(to), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) };
-    sql.push(insertVisit(db, a.group.id, m, a.user.id, now), history(db, id, 1, 'import', a.user.id, now));
+    const m: VisitInput = { ...v, diners: v.diners.map(to), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) };
+    sql.push(...renameCity(db, rename, v), insertVisit(db, a.group.id, m, a.user.id, now), history(db, id, 1, 'import', a.user.id, now));
     newVisits++;
   }
   if (sql.length) await db.batch(sql);
@@ -465,20 +473,21 @@ const visitFields = (v: VisitInput) => {
   return [v.restaurant, v.category, v.city, v.country, v.visitedAt, breakdown(v).final, JSON.stringify({ diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note })];
 };
 const insertVisit = (db: D1Database, gid: string, v: VisitInput, userId: string, now: number) =>
-  db.prepare('INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, score, data, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  db.prepare('INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, score, data, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
     .bind(v.id, gid, ...visitFields(v), userId, now, now);
 
 const history = (db: D1Database, id: string, version: number, action: string, userId: string, at: number) =>
   db.prepare(`INSERT INTO visit_history (visit_id, version, action, user_id, snapshot, at)
     SELECT id, version, ?3, ?4, json_object('restaurant', restaurant, 'category', category, 'city', city, 'country', country, 'visitedAt', visited_at, 'score', score, 'data', json(data)), ?5
-    FROM visits WHERE id = ?1 AND version = ?2 AND updated_at = ?5`).bind(id, version, action, userId, at);
+    FROM visits WHERE id = ?1 AND version = ?2 AND updated_at = ?5 ON CONFLICT DO NOTHING`).bind(id, version, action, userId, at);
 
 /** Si esta misma cuenta ya guardó justo esto sobre esa versión y se perdió la respuesta. Lo que haya pasado después no lo convierte en un conflicto. */
-async function landed(db: D1Database, v: VisitInput, names: Pick<Place, 'city' | 'country'>[], baseVersion: number, userId: string) {
+async function landed(db: D1Database, v: VisitInput, baseVersion: number, userId: string) {
   const shot = await db.prepare('SELECT snapshot FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ? AND action IN (\'create\', \'update\')').bind(v.id, baseVersion + 1, userId).first<string>('snapshot');
   if (!shot) return false;
   const { data, ...s } = JSON.parse(shot), [restaurant, category, , , visitedAt, , mine] = visitFields(v);
-  return names.some((n) => n.city === s.city && n.country === s.country) && JSON.stringify([s.restaurant, s.category, s.visitedAt, data]) === JSON.stringify([restaurant, category, visitedAt, JSON.parse(mine as string)]);
+  const rowsOf = await manyCityRows(db, [v.city, s.city]);
+  return cityId(rowsOf, s) === cityId(rowsOf, v) && JSON.stringify([s.restaurant, s.category, s.visitedAt, data]) === JSON.stringify([restaurant, category, visitedAt, JSON.parse(mine as string)]);
 }
 
 /** Desde esa versión solo ha entrado y salido de la papelera: el contenido es el mismo. */
@@ -500,40 +509,50 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const known = new Set(results.map((p) => p.id));
   if (body.visit.diners.some((d) => !known.has(d))) stop(400, 'Hay comensales que no son del grupo');
 
-  const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(body.visit.id).first<VisitRow>();
-  const used = await groupPlaces(db, a.group.id);
-  const { visit: v, names } = settle(tidy(body.visit), await manyCityRows(db, [body.visit, ...namesakes(used, body.visit)].map((x) => x.city)), used, old, !body.baseVersion);
-  const fields = visitFields(v), now = Date.now();
-  if (old) {
-    if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
-    if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, names, body.baseVersion, a.user.id)) {
-      const still = !old.deleted_at && await untouched(db, v.id, body.baseVersion + 1, old.version);
-      return c.json({ ...toVisit(old, a.user, a), ...(still ? { still } : { landed: true }), ...(old.deleted_at && { deleted: true }) });
+  // Si otra petición a la vez se ha adelantado, se vuelve a mirar: puede ser esta misma visita, repetida.
+  const write = async () => {
+    const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(body.visit.id).first<VisitRow>();
+    const used = await groupPlaces(db, a.group.id);
+    const rowsOf = await manyCityRows(db, [body.visit, ...(old ? [old] : []), ...namesakes(used, body.visit)].map((x) => x.city));
+    const { visit: v, rename } = settle(tidy(body.visit), rowsOf, used, old);
+    const fields = visitFields(v), now = Date.now();
+    if (old) {
+      if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
+      if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, body.baseVersion, a.user.id)) {
+        const still = !old.deleted_at && await untouched(db, v.id, body.baseVersion + 1, old.version);
+        return c.json({ ...toVisit(old, a.user, a), ...(still ? { still } : { landed: true }), ...(old.deleted_at && { deleted: true }) });
+      }
+      if (old.deleted_at) stop(410, 'Esta visita está en la papelera');
+      // En una subida repetida, la ciudad puede haberse guardado ya con la forma de las demás visitas.
+      const city = old.version !== body.baseVersion && cityId(rowsOf, old) === cityId(rowsOf, v) ? v : old;
+      const same = [old.restaurant, old.category, city.city, city.country, old.visited_at, old.score, old.data].every((x, i) => x === fields[i]);
+      if (same) {
+        // Quién guardó esta versión: así el móvil distingue su propia subida, si perdió la respuesta, de un cambio ajeno que coincide.
+        const mine = await db.prepare('SELECT 1 FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ?').bind(v.id, old.version, a.user.id).first();
+        return c.json({ ...toVisit(old, a.user, a), mine: !!mine });
+      }
+      if (!toVisit(old, a.user, a).canEdit) stop(403, 'Solo puede editarla quien la creó o quien administra el grupo');
+      if (old.version !== body.baseVersion && !await untouched(db, v.id, body.baseVersion, old.version)) stop(409, 'Otra persona ha cambiado esta visita');
+      const [r] = await db.batch([
+        db.prepare('UPDATE visits SET restaurant = ?, category = ?, city = ?, country = ?, visited_at = ?, score = ?, data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL')
+          .bind(...fields, now, v.id, old.version),
+        history(db, v.id, old.version + 1, 'update', a.user.id, now),
+        ...renameCity(db, rename, v),
+      ]);
+      if (!r!.meta.changes) return;
+    } else {
+      // Solo pasa si se ha vuelto a importar el grupo: guardarla ahora recuperaría una visita que ya no está.
+      if (body.baseVersion) stop(410, 'Esta visita ya no está en el grupo');
+      const [r] = await db.batch([
+        insertVisit(db, a.group.id, v, a.user.id, now),
+        history(db, v.id, 1, 'create', a.user.id, now),
+        ...renameCity(db, rename, v),
+      ]);
+      if (!r!.meta.changes) return;
     }
-    if (old.deleted_at) stop(410, 'Esta visita está en la papelera');
-    const same = [old.restaurant, old.category, old.city, old.country, old.visited_at, old.score, old.data].every((x, i) => x === fields[i]);
-    if (same) {
-      // Quién guardó esta versión: así el móvil distingue su propia subida, si perdió la respuesta, de un cambio ajeno que coincide.
-      const mine = await db.prepare('SELECT 1 FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ?').bind(v.id, old.version, a.user.id).first();
-      return c.json({ ...toVisit(old, a.user, a), mine: !!mine });
-    }
-    if (!toVisit(old, a.user, a).canEdit) stop(403, 'Solo puede editarla quien la creó o quien administra el grupo');
-    if (old.version !== body.baseVersion && !await untouched(db, v.id, body.baseVersion, old.version)) stop(409, 'Otra persona ha cambiado esta visita');
-    const [r] = await db.batch([
-      db.prepare('UPDATE visits SET restaurant = ?, category = ?, city = ?, country = ?, visited_at = ?, score = ?, data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL')
-        .bind(...fields, now, v.id, old.version),
-      history(db, v.id, old.version + 1, 'update', a.user.id, now),
-    ]);
-    if (!r!.meta.changes) stop(409, 'Otra persona ha cambiado esta visita');
-  } else {
-    // Solo pasa si se ha vuelto a importar el grupo: guardarla ahora recuperaría una visita que ya no está.
-    if (body.baseVersion) stop(410, 'Esta visita ya no está en el grupo');
-    await db.batch([
-      insertVisit(db, a.group.id, v, a.user.id, now),
-      history(db, v.id, 1, 'create', a.user.id, now),
-    ]);
-  }
-  return c.json(toVisit((await rowById(db, a.group.id, v.id))!, a.user, a), old ? 200 : 201);
+    return c.json(toVisit((await rowById(db, a.group.id, v.id))!, a.user, a), old ? 200 : 201);
+  };
+  return await write() ?? await write() ?? stop(409, 'Otra persona ha cambiado esta visita');
 });
 
 for (const [action, from, method] of [['delete', 'IS NULL', 'delete'], ['restore', 'IS NOT NULL', 'post']] as const) {
@@ -542,10 +561,12 @@ for (const [action, from, method] of [['delete', 'IS NULL', 'delete'], ['restore
     const a = await requireMember(db, c.var.user, c.req.param('gid')!);
     const row = await rowById(db, a.group.id, c.req.param('vid')!) ?? stop(404, 'No existe esa visita');
     if (!toVisit(row, a.user, a).canEdit) stop(403, 'Solo puede hacerlo quien la creó o quien administra el grupo');
-    const now = Date.now();
+    const now = Date.now(), used = action === 'restore' ? await groupPlaces(db, a.group.id) : [];
+    const { visit: { city, country }, rename } = settle(row, await manyCityRows(db, [row, ...namesakes(used, row)].map((x) => x.city)), used, row);
     await db.batch([
-      db.prepare(`UPDATE visits SET deleted_at = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at ${from}`).bind(action === 'delete' ? now : null, now, row.id, row.version),
+      db.prepare(`UPDATE visits SET deleted_at = ?, city = ?, country = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at ${from}`).bind(action === 'delete' ? now : null, city, country, now, row.id, row.version),
       history(db, row.id, row.version + 1, action, a.user.id, now),
+      ...renameCity(db, rename, { city, country }),
     ]);
     return c.body(null, 204);
   });

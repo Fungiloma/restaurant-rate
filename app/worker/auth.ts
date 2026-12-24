@@ -26,8 +26,17 @@ const cookie = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as c
 export async function currentUser(c: C): Promise<User | null> {
   const token = getCookie(c, SESSION);
   if (!token) return null;
-  return c.env.DB.prepare('SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
-    .bind(await sha256(token), Date.now()).first<User>();
+  const hash = await sha256(token), now = Date.now();
+  const row = await c.env.DB.prepare('SELECT u.id, u.email, u.name, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
+    .bind(hash, now).first<User & { expires_at: number }>();
+  if (!row) return null;
+  const { expires_at, ...user } = row;
+  // Se renueva con el uso, una vez al día como mucho: caduca a los 180 días sin entrar.
+  if (c.req.method === 'GET' && expires_at < now + SESSION_MS - DAY) {
+    await c.env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').bind(now + SESSION_MS, hash).run();
+    setCookie(c, SESSION, token, { ...cookie, maxAge: SESSION_MS / 1000 });
+  }
+  return user;
 }
 
 async function signIn(c: C, sub: string, email: string, name: string) {

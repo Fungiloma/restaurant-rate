@@ -4,6 +4,7 @@ import { getPlatformProxy } from 'wrangler';
 import app from '../worker/index.ts';
 import { sha256 } from '../worker/auth.ts';
 import type { GroupData, InviteInfo, Me, Person, Visit } from '../shared/types.ts';
+import { norm } from '../shared/visit.ts';
 
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
 let db: D1Database;
@@ -324,6 +325,28 @@ test('una sesión caducada no vale', async () => {
 });
 
 // ── Permisos ────────────────────────────────────────────────────────────────
+test('la sesión se renueva con el uso, como mucho una vez al día', async () => {
+  const ends = () => db.prepare("SELECT expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.name = 'Ana'").first<number>('expires_at');
+  const DAY = 86_400_000, first = (await ends())!;
+  expect((await ana('GET', '/api/me')).res.headers.get('set-cookie')).toBeNull();
+  expect(await ends()).toBe(first);
+  await db.prepare('UPDATE sessions SET expires_at = ?').bind(Date.now() + 5 * DAY).run();
+  expect((await ana('GET', '/api/me')).res.headers.get('set-cookie')).toMatch(/^__Host-session=.*Max-Age=15552000.*HttpOnly; Secure; SameSite=Lax/);
+  expect(await ends()).toBeGreaterThan(Date.now() + 179 * DAY);
+  // Al cerrarla no revive, y una caducada no se renueva.
+  await db.prepare('UPDATE sessions SET expires_at = ?').bind(Date.now() + 5 * DAY).run();
+  expect((await ana('POST', '/api/logout')).res.headers.get('set-cookie')).toMatch(/^__Host-session=; Max-Age=0/);
+  expect((await ana<Me>('GET', '/api/me')).body.user).toBeNull();
+  await db.prepare('UPDATE sessions SET expires_at = 1').run();
+  expect((await bea('GET', '/api/me')).res.headers.get('set-cookie')).toBeNull();
+});
+
+test('un precio importado con más de dos decimales se redondea, sea la copia de la v3 o de esta app', async () => {
+  const old = { id: 'e1', date: 1_600_000_000_000, restaurantName: 'Uno', category: 'Bar', city: 'Lugo', country: 'España', diners: ['p1'], mains: [{ id: 'a', name: 'A', scores: { p1: 9 } }], pricePerPerson: 23.4567 };
+  await owner('POST', '/api/groups/fundadores/import', { people: [{ id: 'p1', name: 'p1' }], visits: [old, visit(['p1'], 'e2', { pricePerPerson: 33.333333 })] });
+  expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits.map((v) => [v.id, v.pricePerPerson]).sort()).toEqual([['e1', 23.46], ['e2', 33.33]]);
+});
+
 test('una invitación caducada no vale', async () => {
   const { gid } = await newGroup(ana);
   const token = await link(ana, gid);
@@ -667,6 +690,96 @@ test('el servidor no parte un restaurante en dos al cambiar el nombre de su ciud
   const copy = { people: [{ id: 'p1', name: 'p1' }], visits: [visit(['p1'], 'i1', { restaurant: 'Casa Uno', city: 'Villar del Río' }), visit(['p1'], 'i2', { restaurant: 'Otro Sitio', city: 'torino', country: 'Italia' })] };
   expect((await owner('POST', '/api/groups/fundadores/import', copy)).body.visits).toBe(2);
   expect([await at('i1'), await at('i2')]).toEqual([['Villar', 1], ['Torino', 1]]);
+});
+
+/** Una visita como la deja el script, que no conoce la tabla de ciudades: la ciudad está como se escribió. */
+const copied = (id: string, restaurant: string, city: string, country = 'España') => db.prepare("INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, score, data, created_at, updated_at, version) VALUES (?, 'fundadores', ?, 'Bar', ?, ?, 1, 8, ?, 1, 1, 7)")
+  .bind(id, restaurant, city, country, JSON.stringify({ diners: ['p1'], mainShared: false, starters: [], mains: [], desserts: [], adjustments: {}, pricePerPerson: null, note: '' }));
+const cityTable = (...rows: [string, unknown[]][]) => db.batch(rows.map(([p, r]) => db.prepare('INSERT OR REPLACE INTO cities (prefix, rows) VALUES (?, ?)').bind(p, JSON.stringify(r))));
+const all = async () => (await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits;
+
+test('un restaurante no queda partido al elegir su ciudad en la lista, al corregir su nombre ni al restaurarlo', async () => {
+  await cityTable(['vil', [['Villar del Río', 'Soria', 'España', 'villar', 'villar del rio soria', '~villarejo']]]);
+  await db.batch([...['a1', 'a2'].map((id) => copied(id, 'Casa Uno', 'Villar')), copied('b1', 'Casa Dos', 'Villar'), copied('b2', 'Casa Doz', 'Villar del Río (Soria)'), copied('c1', 'Casa Tres', 'Villar'), copied('x1', 'Casa Uno', 'Villarejo'), copied('x2', 'Casa Uno', 'Villar', 'Italia')]);
+  const cities = async (restaurant: string) => (await all()).filter((v) => v.restaurant === restaurant).map((v) => `${v.id}: ${v.city}, ${v.country}`).sort();
+  const edit = (id: string, restaurant: string, city: string, base = 7) => save(owner, 'fundadores', visit(['p1'], id, { restaurant, city }), base);
+  // Quien elige el nombre bueno lo elige para todo el restaurante, sin tocar la versión de las demás. Repetirlo no choca.
+  const chosen = visit(['p1'], 'a1', { restaurant: 'Casa Uno', city: 'Villar del Río' });
+  for (const _ of [1, 2]) expect((await save(owner, 'fundadores', chosen, 7)).body).toMatchObject({ city: 'Villar del Río', version: 8 });
+  expect(await cities('Casa Uno')).toEqual(['a1: Villar del Río, España', 'a2: Villar del Río, España', 'x1: Villarejo, España', 'x2: Villar, Italia']);
+  // Quien tenía a medias otra visita, con la ciudad de antes, no choca ni la deshace.
+  expect((await edit('a2', 'Casa Uno', 'Villar')).body).toMatchObject({ city: 'Villar del Río', version: 8 });
+  // Al corregir el nombre se une a las demás.
+  expect((await edit('b2', 'Casa Dos', 'Villar del Río (Soria)')).status).toBe(200);
+  expect(await cities('Casa Dos')).toEqual(['b1: Villar, España', 'b2: Villar, España']);
+  // En la papelera, mientras el resto cambia.
+  await owner('DELETE', '/api/groups/fundadores/visits/c1');
+  await save(owner, 'fundadores', visit(['p1'], 'c2', { restaurant: 'Casa Tres', city: 'Villar del Río (Soria)' }));
+  await owner('POST', '/api/groups/fundadores/visits/c1/restore');
+  expect(await cities('Casa Tres')).toEqual(['c1: Villar del Río, España', 'c2: Villar del Río, España']);
+});
+
+test('con operaciones al azar, cada restaurante queda en un sitio por ciudad y dos distintos nunca se juntan', async () => {
+  await cityTable(['alt', [['Altamira', 'Soria', 'España', 'alta', 'alta mira'], ['Altamira', '', 'Italia', 'alta']]], ['bre', [['Breda', 'Girona', 'España', 'breda la vella', '~brea'], ['Brea', 'Zaragoza', 'España']]]);
+  // Todas las formas de cada ciudad. La última no está en la tabla.
+  const CITIES = [['Altamira', 'Alta', 'ALTA MIRA', 'alta-mira'], ['Breda', 'Breda la Vella'], ['Brea'], ['Lejos', 'LEJOS', 'lejos']].map((f) => f.map((city) => ({ city, country: 'España' }))).concat([['Altamira', 'alta'].map((city) => ({ city, country: 'Italia' }))]);
+  let seed = 7;
+  const r = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * n); }, pick = <T,>(xs: readonly T[]) => xs[r(xs.length)]!;
+  const NAMES = ['Casa Uno', 'casa  uno', 'Bar Dos'];
+  const truth = new Map<string, number>(), name = new Map<string, string>(), version = new Map<string, number>(), bin = new Set<string>();
+  const seedRows = Array.from({ length: 8 }, (_, i) => { const at = r(CITIES.length), c = pick(CITIES[at]!), n = pick(NAMES); truth.set(`s${i}`, at); name.set(`s${i}`, n); version.set(`s${i}`, 7); return copied(`s${i}`, n, c.city, c.country); });
+  await db.batch(seedRows);
+  const touched = new Set<string>(), spot = (id: string) => `${norm(name.get(id)!)}|${truth.get(id)}`;
+  const check = async (what: string) => {
+    const visits = await all(), key = (v: Visit) => [v.restaurant, v.city, v.country].map(norm).join('|'), forms = new Map<string, Set<string>>(), spots = new Map<string, Set<string>>();
+    expect(visits.length, what).toBe(truth.size - bin.size);
+    for (const v of visits) { forms.set(spot(v.id), (forms.get(spot(v.id)) ?? new Set()).add(key(v))); spots.set(key(v), (spots.get(key(v)) ?? new Set()).add(spot(v.id))); }
+    // De lo que ya venía partido no se responde hasta que se guarda algo de ese restaurante.
+    expect([what, [...forms].filter(([s, k]) => touched.has(s) && k.size > 1), [...spots].filter(([, s]) => s.size > 1)]).toEqual([what, [], []]);
+  };
+  for (let i = 0; i < 90; i++) {
+    const alive = [...truth.keys()].filter((id) => !bin.has(id)), op = r(10), at = r(CITIES.length), c = pick(CITIES[at]!), n = pick(NAMES);
+    let id = `n${i}`;
+    if (op < 3 || !alive.length) {
+      const v = visit(['p1'], id, { restaurant: n, ...c });
+      truth.set(id, at); name.set(id, n); version.set(id, 1);
+      expect([(await save(owner, 'fundadores', v)).status, (await save(owner, 'fundadores', v)).status]).toEqual([201, 200]);
+    } else if (op < 7) {
+      id = pick(alive);
+      const same = r(2) ? truth.get(id)! : at, v = visit(['p1'], id, { restaurant: n, ...pick(CITIES[same]!), note: `${i}` }), base = version.get(id)!;
+      truth.set(id, same); name.set(id, n); version.set(id, base + 1);
+      const [a, b] = [await save(owner, 'fundadores', v, base), await save(owner, 'fundadores', v, base)];
+      expect([i, a.status, b.status, b.body.version, b.body.city]).toEqual([i, 200, 200, base + 1, a.body.city]);
+    } else if (op < 8) { id = pick(alive); await owner('DELETE', `/api/groups/fundadores/visits/${id}`); bin.add(id); version.set(id, version.get(id)! + 1); }
+    else if (op < 9 && bin.size) { id = pick([...bin]); await owner('POST', `/api/groups/fundadores/visits/${id}/restore`); bin.delete(id); version.set(id, version.get(id)! + 1); }
+    else {
+      const two = [id, `${id}b`].map((x) => { const w = r(CITIES.length), m = pick(NAMES); truth.set(x, w); name.set(x, m); version.set(x, 1); return visit(['p1'], x, { restaurant: m, ...pick(CITIES[w]!) }); });
+      expect((await owner('POST', '/api/groups/fundadores/import', { people: [{ id: 'p1', name: 'p1' }], visits: two })).body.visits).toBe(2);
+      touched.add(spot(`${id}b`));
+    }
+    if (!bin.has(id)) touched.add(spot(id));
+    await check(`${i}: ${op} ${id}`);
+  }
+}, 60_000);
+
+test('la misma subida varias veces a la vez se guarda una vez y las demás responden como un reintento', async () => {
+  const v = visit(['p1']), six = (f: () => Promise<{ status: number; body: any }>) => Promise.all(Array.from({ length: 6 }, f));
+  const rows = async () => (await db.prepare('SELECT count(*) AS n FROM visit_history WHERE visit_id = ?').bind(v.id).first<number>('n'));
+  const made = await six(() => save(owner, 'fundadores', v));
+  expect(made.map((r) => r.status).sort()).toEqual([200, 200, 200, 200, 200, 201]);
+  expect(new Set(made.map((r) => r.body.version))).toEqual(new Set([1]));
+  expect(await rows()).toBe(1);
+  // Una edición, igual.
+  const changed = await six(() => save(owner, 'fundadores', { ...v, note: 'Otra' }, 1));
+  expect(changed.map((r) => [r.status, r.body.version])).toEqual(Array(6).fill([200, 2]));
+  expect(await rows()).toBe(2);
+  // Dos ediciones distintas a la vez, no: una entra y la otra avisa.
+  const clash = await Promise.all(['A', 'B'].map((note) => save(owner, 'fundadores', { ...v, note }, 2)));
+  expect(clash.map((r) => r.status).sort()).toEqual([200, 409]);
+  // Ni la misma copia importada dos veces a la vez.
+  const copy = { people: [{ id: 'q1', name: 'Quique' }], visits: [visit(['q1'], 'copia')] };
+  expect((await six(() => owner('POST', '/api/groups/fundadores/import', copy))).map((r) => r.status)).toEqual(Array(6).fill(200));
+  expect((await all()).filter((x) => x.id === 'copia')).toHaveLength(1);
 });
 
 test('volver a mostrar a alguien no deja dos comensales con el mismo nombre', async () => {
