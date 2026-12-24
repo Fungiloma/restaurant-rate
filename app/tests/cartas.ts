@@ -77,7 +77,7 @@ export const CARTAS: [families: string, names: string][] = [
   ['Sushi', 'Nigiri flambeado|Maki de salmón y aguacate|Uramaki tempurizado|Sashimi de atún rojo|Temaki de salmón picante'],
   ['Curry', 'Curry rojo con pato|Curry de pollo y arroz basmati|Pollo al curry de Madrás'],
   ['Chuletón y carnes a la brasa', 'Chuletón de vaca rubia gallega|Txuletón de Ávila|Entrecot madurado|Solomillo de vaca a la brasa|Entraña a la brasa|Presa con patatas|Secreto ibérico a la brasa|Chuletillas de cordero lechal|Tomahawk de ternera|Entrecôte café de París'],
-  ['Tarta de queso', 'Tarta de queso cremosa|Tarta de queso con frutos rojos|Tarta de quesos asturianos|Oreo cheesecake|Tarta de queso y calabaza'],
+  ['Tarta de queso', 'Tarta de queso cremosa|Tarta de queso con frutos rojos|La tarta de queso de Pepa|Tarta de quesos asturianos|Oreo cheesecake|Tarta de queso y calabaza'],
   ['Otras tartas', 'Tarta de almendras|Tarta Guinness|Tarta banoffee|Tarta de dulce de leche|Tarta de chocolate y naranja|Tarta de hojaldre y crema|Tarta caliente de manzana|Pastel de limón|Pastel de almendra|Tarta de ricotta|Tarta de melocotón'],
   ['Tacos', 'Tacos al pastor con piña|Tacos de carne asada|Tacos de pescado estilo Baja|Tacos veganos|Tacos de cochinita con cebolla'],
   ['Pulpo', 'Pulpo con patatas revolconas|Pulpo frito|Pata de pulpo glaseada'],
@@ -99,5 +99,5 @@ export const CARTAS: [families: string, names: string][] = [
   ['Kebab', 'Kebab en plato|Dürüm de ternera'],
   ['Pollo rebozado', 'Pollo crujiente con salsa agridulce|Nuggets de pollo caseros'],
   // Dados, o algo que solo se llama así.
-  ['', 'La tarta de queso de Pepa|Tacos de pollo|Tacos de ternera|Tacos de atún|Tacos de bacalao|Tacos de pescado rebozado|Canelón de aguacate y atún|Calamares de campo'],
+  ['', 'Tacos de pollo|Tacos de ternera|Tacos de atún|Tacos de bacalao|Tacos de pescado rebozado|Canelón de aguacate y atún|Calamares de campo'],
 ];

@@ -17,10 +17,10 @@ export const tone = (x: number | null, n = x === null ? null : round2(x)) => (n 
 export const personIn = (data: GroupData, id: string): Person => data.people.find((p) => p.id === id) ?? { id, name: 'Comensal eliminado', linked: false, isMe: false, active: false };
 export const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
-/** Quiénes son el mejor y el peor entre varias notas, según lo que se ve: todos los empatados, y nadie es a la vez lo uno y lo otro. */
+/** Quiénes son el mejor y el peor entre varias notas, según lo que se ve: todos los empatados, salvo que empaten todos. */
 export function bestAndWorst(scores: number[]) {
   const seen = scores.map(round2), top = Math.max(...seen), low = Math.min(...seen);
-  return { best: (s: number) => scores.length > 1 && round2(s) === top, worst: (s: number) => scores.length > 2 && low < top && round2(s) === low };
+  return { best: (s: number) => low < top && round2(s) === top, worst: (s: number) => scores.length > 2 && low < top && round2(s) === low };
 }
 
 export interface Place { key: string; latest: Visit; visits: Visit[]; score: number | null }
