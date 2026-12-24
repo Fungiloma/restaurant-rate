@@ -41,8 +41,7 @@ for (const [id, v] of Object.entries(db.visits)) {
   try { rows.push(...convert({ people: db.people, visits: { [id]: { ...v, id: v?.id ?? id } } }, fixes)); }
   catch (e) { wrong.push(`${named}: ${e instanceof z.ZodError ? e.issues.map((i) => [i.path.join('.'), i.message].filter(Boolean).join(': ')).join('; ') : (e as Error).message}`); }
 }
-// La app los enseñaría como «Comensal eliminado».
-if (strangers.length) console.log(`Hay ${strangers.length} visitas con comensales que no están en la copia:\n${strangers.join('\n')}`);
+if (strangers.length) console.log(`Hay ${strangers.length} visitas con comensales que no están en la copia. En la app saldrán como «Comensal eliminado» y esas visitas no se podrán volver a guardar mientras sigan en la mesa. Se arregla con --fix, poniendo en "diners" solo a quienes están en la copia:\n${strangers.join('\n')}`);
 if (wrong.length) throw new Error(`Hay ${wrong.length} visitas que no valen. Se corrigen con --fix:\n${wrong.join('\n')}`);
 const before = new Map(Object.entries(db.visits).map(([id, v]) => [id, `${v.city}, ${v.country}`]));
 const unlisted = new Set<string>();
