@@ -10,7 +10,7 @@ const visit = (restaurant: string, o: Partial<Visit>) => ({ id: restaurant + Mat
 const data = (...visits: Visit[]) => ({ visits, people: [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bea' }] }) as unknown as GroupData;
 /** Una carta: cada plato en un sitio, para buscar en ella. La nota baja con el orden. */
 const menu = (...names: string[]) => dishes(data(...names.map((n, i) => visit(`R${i}`, { starters: [plate(n, { a: 10 - i / 50, b: 10 - i / 50 })] }))));
-const find = (all: ReturnType<typeof menu>, q: string) => searchDishes(all, q).map((d) => d.name);
+const find = (all: ReturnType<typeof menu>, q: string) => { const { hits, also } = searchDishes(all, q); return [...hits, ...also].map((d) => d.name); };
 const one = (name: string, category = 'Bar') => dishes(data(visit('X', { category, mains: [plate(name, { a: 7, b: 7 })] })))[0]?.families;
 
 test('cada plato va a su familia, lo escriba cada uno como lo escriba', () => {
@@ -58,6 +58,17 @@ test('primero sale lo que es de lo buscado y después lo que solo lo lleva escri
   ] as const) expect([q, find(all, q)]).toEqual([q, names]);
   expect(find(all, 'pastel')).toContain('Pastel de pescado');
   expect(find(all, 'pastel')[0]).not.toBe('Pastel de pescado');
+});
+
+test('lo buscado y lo que solo lo lleva escrito van aparte, cada lista por nota', () => {
+  const { hits, also } = searchDishes(menu('Arroz con leche', 'Arroz negro', 'Croquetas con arroz', 'Paella'), 'arroz');
+  expect([hits.map((d) => d.name), also.map((d) => d.name)]).toEqual([['Arroz negro', 'Paella'], ['Arroz con leche', 'Croquetas con arroz']]);
+  for (const list of [hits, also]) expect(list.map((d) => d.score)).toEqual(list.map((d) => d.score).sort((a, b) => b - a));
+});
+
+test('presa, karaage y rigatoni se reconocen aunque se escriban de otra manera', () => {
+  for (const [name, families] of [['Presa de angus', ['Chuletón y carnes a la brasa']], ['Tori no karaage', ['Pollo rebozado']], ['Rigotonni a la carbonara', ['Carbonara', 'Pasta']], ['Presa de pato', []]] as const) expect([name, one(name)]).toEqual([name, families]);
+  expect(one('Provola', 'Pizzería')).toEqual(['Pizzas']);
 });
 
 test('a medio escribir, con cantidades o con un emoji también se encuentra', () => {
@@ -123,10 +134,10 @@ test('un puesto por restaurante, familias que se pueden comparar y búsqueda por
     visit('Y', { mains: [plate('Hamburguesa', { a: 6, b: 6 })], starters: [plate('Croqueta de jamón', { a: 7, b: 7 }), plate('Croqueta de setas', { a: 5, b: 5 })] }),
   ));
   expect(familiesIn(all)).toEqual(['Hamburguesas']);
-  expect(bestByPlace(searchDishes(all, 'hamburguesa')).map((r) => [r.best.name, r.others.map((o) => o.name)])).toEqual([['Cheeseburger', ['Hamburguesa doble']], ['Hamburguesa', []]]);
-  expect(searchDishes(all, 'burger')).toHaveLength(3);
-  expect(searchDishes(all, 'croquetas JAMON').map((d) => d.name)).toEqual(['Croqueta de jamón']);
-  expect(searchDishes(all, 'ramen')).toEqual([]);
+  expect(bestByPlace(searchDishes(all, 'hamburguesa').hits).map((r) => [r.best.name, r.others.map((o) => o.name)])).toEqual([['Cheeseburger', ['Hamburguesa doble']], ['Hamburguesa', []]]);
+  expect(searchDishes(all, 'burger').hits).toHaveLength(3);
+  expect(searchDishes(all, 'croquetas JAMON').hits.map((d) => d.name)).toEqual(['Croqueta de jamón']);
+  expect(searchDishes(all, 'ramen')).toEqual({ hits: [], also: [] });
 });
 
 test('los empates del tercer decimal se redondean hacia arriba', () => {

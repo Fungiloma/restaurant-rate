@@ -12,11 +12,11 @@ const SHORT = 30;
 interface Entry { key: string; title: string; sub: ReactNode; score: number | null; zone: Zone; href?: string; open?: () => void }
 
 /** El color del número 1 y las medallas dependen solo de la posición: si cambia el orden, cambian con él. */
-const Board = ({ items }: { items: Entry[] }) => (
+const Board = ({ items, plain }: { items: Entry[]; plain?: boolean }) => (
   <ol className="rows board">
     {items.map((it, i) => {
-      const inner = <><span className="pos">{i + 1}</span><span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
-      return <li key={it.key} className={i === 0 ? 'first' : undefined} style={zoneStyle(it.zone)}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <button className="row" onClick={it.open}>{inner}</button>}</li>;
+      const inner = <>{!plain && <span className="pos">{i + 1}</span>}<span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
+      return <li key={it.key} className={i === 0 && !plain ? 'first' : undefined} style={zoneStyle(it.zone)}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <button className="row" onClick={it.open}>{inner}</button>}</li>;
     })}
   </ol>
 );
@@ -80,7 +80,7 @@ export function Ranking({ data }: { data: GroupData }) {
   if (tab === 'dishes') {
     if (!menu.length) return <>{top}<Empty title="Aún no hay platos con nombre"><p>Al puntuar, cambia «Entrante 1» o «Principal de…» por el nombre del plato y aparecerá aquí.</p></Empty></>;
     const here = new Set(shown.map((p) => p.key)), list = chosen ? menu.filter((d) => here.has(placeKey(d.visit))) : menu;
-    const hits = q.trim() ? searchDishes(list, q) : family ? list.filter((d) => d.families.includes(family)) : null;
+    const asked = q.trim() ? searchDishes(list, q) : null, hits = asked ? asked.hits : family ? list.filter((d) => d.families.includes(family)) : null;
     const entry = (d: Dish, others: Dish[] = []): Entry => ({
       key: d.key, title: d.name, score: d.score, zone: zoneOf(d.visit.country, d.visit.city), href: `/visita/${data.group.id}/${d.visit.id}`,
       sub: <>{d.visit.restaurant} · {d.visit.city}{d.visits > 1 && ` · media de ${d.visits} visitas`}{others.length > 0 && <span className="also">También: {others.slice(0, 3).map((o) => `${o.name} (${fmt(o.score)})`).join(', ')}{others.length > 3 && ` y ${others.length - 3} más`}</span>}</>,
@@ -94,6 +94,7 @@ export function Ranking({ data }: { data: GroupData }) {
         <p className="count" aria-live="polite"><span>{hits ? `${plural(items.length, 'restaurante')}, por su mejor plato` : `Los mejores platos, de ${list.length}`}</span>
           {(chosen > 0 || hits) && <button className="text-btn" onClick={() => { reset(); setFamily(''); }}>Quitar filtros</button>}</p>
         {items.length ? <Board items={items} /> : <Empty title="Ningún plato así"><p>Prueba con otro nombre o quita los filtros.</p></Empty>}
+        {!!asked?.also.length && <><h2 className="also-title">También lo llevan en el nombre</h2><Board plain items={asked.also.map((d) => entry(d))} /></>}
         {!hits && list.length > items.length && <button className="btn wide" onClick={() => { setAll(true); focusOn(`.board li:nth-child(${SHORT + 1}) .row`); }}>Ver los {list.length}</button>}
       </>
     );

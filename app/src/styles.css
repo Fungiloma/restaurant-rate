@@ -111,7 +111,7 @@ label { display: block; font-weight: 600; font-size: .9375rem; } label :is(input
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--card); border-radius: 25px; padding: 4px; box-shadow: var(--lift); }
 .segmented button { min-height: 42px; padding: 0 6px; border-radius: 21px; font-weight: 650; color: var(--soft); font-size: .9375rem; } .segmented [aria-pressed=true] { background: var(--brand); color: var(--on-brand); }
 /* Los tipos de plato, en una fila que se desliza de borde a borde. */
-.also { display: block; white-space: normal; } .families { display: flex; gap: 8px; margin: 12px -16px 0; padding: 2px 16px 6px; overflow-x: auto; scrollbar-width: none; } .families .chip { flex: none; min-height: 40px; padding: 0 14px; font-size: .875rem; }
+.also-title { margin: 24px 4px 10px; font-size: 1.0625rem; } .also { display: block; white-space: normal; } .families { display: flex; gap: 8px; margin: 12px -16px 0; padding: 2px 16px 6px; overflow-x: auto; scrollbar-width: none; } .families .chip { flex: none; min-height: 40px; padding: 0 14px; font-size: .875rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 46px; padding: 0 18px; border-radius: 23px; border: 1px solid var(--line); background: var(--card); font-weight: 600; } .chip[aria-pressed=true] { background: var(--brand); border-color: var(--brand); color: var(--on-brand); } .chip .icon { width: 18px; margin-left: -4px; }
 .chip.small { min-height: 36px; padding: 0 12px; font-size: .8125rem; }

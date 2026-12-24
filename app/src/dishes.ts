@@ -24,7 +24,7 @@ const FAMILIES: [label: string, core: RegExp][] = [
   // Antes que las empanadas y la pasta.
   ['Gyozas y dumplings', /^(((pork|crispy|fried) )?(g[yi]oza|dumpling|w[oa]nt[oau]n)|dim ?sum|xiao ?long ?bao|s(iu|hu|hao) ?mai|ha ?kao|jiaozi|(empanadill|raviol)\w* (chin|japones))/],
   ['Pad thai', /^((fideos|tallarines|noodles) )?ph?a[dt] ?thai/],
-  ['Pasta', /^(pasta\b(?! (de )?(te|almendras?|pistacho|filo|phyllo|brick|hojaldre|kataifi|curry|miso|sesamo|aceitunas?|azucar|choux|brisa|quebrada)\b)|carbonara|chabonara|amatriciana|puttanesca|e?spar?gh?u?ett?i|tag?liatel|raviol|tortell?[io]|tagliolin|trofie|sorrentino|mezzelun|ziti\b|tonn?arell|rigat|macarron|maccheron|mac (and )?cheese|lasa[gn]|gnocch|noquis?\b|fett?ucc?in|linguin|penne\b|can+el+on|papp?ardel|bucatt?in|cacio e pepe|orecc?h?iet|fusill?i|tallarin|farfall|paccheri|cavatell|conchiglie|vermicell|capp?elletti|agnolotti|casarecc|garganell|strozzapret)/],
+  ['Pasta', /^(pasta\b(?! (de )?(te|almendras?|pistacho|filo|phyllo|brick|hojaldre|kataifi|curry|miso|sesamo|aceitunas?|azucar|choux|brisa|quebrada)\b)|carbonara|chabonara|amatriciana|puttanesca|e?spar?gh?u?ett?i|tag?liatel|raviol|tortell?[io]|tagliolin|trofie|sorrentino|mezzelun|ziti\b|tonn?arell|rig[ao]t+on|rigat|macarron|maccheron|mac (and )?cheese|lasa[gn]|gnocch|noquis?\b|fett?ucc?in|linguin|penne\b|can+el+on|papp?ardel|bucatt?in|cacio e pepe|orecc?h?iet|fusill?i|tallarin|farfall|paccheri|cavatell|conchiglie|vermicell|capp?elletti|agnolotti|casarecc|garganell|strozzapret)/],
   ['Arroces', /^(arro(z|s|ces)\b(?! (con|amb) (leche|llet)\b(?! de coco))|rossejat|paellas?\b|fideua|riss?ott?o)/],
   ['Ramen', /^((sopa (de )?)?ramen|(tonkotsu|shoyu|shio|miso|spicy|tantanmen) ramen|tantanmen)\b/],
   ['Sushi', /^(sushi|nigu?iri|(california )?(?!haru)\w*makis?\b|sashimi|gunkan|chirashi|(california|dragon|rainbow|philadelphia|(spicy )?tuna) rolls?\b)/],
@@ -38,16 +38,16 @@ const FAMILIES: [label: string, core: RegExp][] = [
   ['Jamón y cecina', /^(jamon(es)?\b(?! (asado|cocido|dulce|york|de (york|pato|pavo|pollo)))|cecina|tabla (\w+ ){0,2}(jamon|cecina|embutido|iberico))/],
   ['Pulpo', /^pulp(o|ito)s?\b/], ['Calamares y chipirones', /^(calamar|chipiron|rabas\b|puntill(a|ita)s\b|chopitos?\b)/], ['Gambas y langostinos', /^(gamb(as?|on|ones|itas)|langostinos?)\b/],
   ['Vieiras y zamburiñas', /^(vieira|zam?[bm]?[ui]rina|zambirina|volandeira)/], ['Mejillones', /^(mejillon|tigres\b)/], ['Ostras', /^ostras?\b/],
-  ['Chuletón y carnes a la brasa', new RegExp(`^(chulet|txulet|entrecot|solomill(o|ito)|churrasco\\b|bife\\b|pican(a|ha)\\b|(presa|secretos?|pluma)\\b(?! de (?!cerdo\\b|iberic))|tomahawk|rib ?eye|entranas?\\b|lomo (alto|bajo)\\b|asado de tira|t ?bone)(?!\\w* de (${FISH}|pollo|pavo|tomate|coliflor)\\b)`)],
+  ['Chuletón y carnes a la brasa', new RegExp(`^(chulet|txulet|entrecot|solomill(o|ito)|churrasco\\b|bife\\b|pican(a|ha)\\b|(presa|secretos?|pluma)\\b(?! de (?!cerdo|iberic|angus|ternera|vaca|buey|wagyu))|tomahawk|rib ?eye|entranas?\\b|lomo (alto|bajo)\\b|asado de tira|t ?bone)(?!\\w* de (${FISH}|pollo|pavo|tomate|coliflor)\\b)`)],
   ['Costillas', /^(costilla|((bbq|baby back|pork|spare) )?ribs\b)/], ['Alitas', /^(alitas|((chicken|buffalo|bbq|hot) )?wings\b)/],
-  ['Pollo rebozado', /^(karaage|(chicken )?nuggets( de pollo| con|$)|pollo (crispy|crujiente|rebozado|frito|karaage)|(tiras|fingers|lagrimas)( crujientes)? de pollo)/],
+  ['Pollo rebozado', /^(((tori|chicken) (no )?)?karaage|(chicken )?nuggets( de pollo| con|$)|pollo (crispy|crujiente|rebozado|frito|karaage)|(tiras|fingers|lagrimas)( crujientes)? de pollo)/],
   ['Kebab', /^((iskender|adana|shish|doner|plato|rollo|pollo|ternera) )?(keba[bp]|durum|sh?awarma|doner)/],
 ];
 /** Lo que está hecho al curry lo dice antes de cualquier «con»: «Nuggets con salsa curry» no. */
 const CURRY = /^(((pollo|chicken|pechuga|pavo|pato|cordero|ternera|cerdo|carne|albondigas|gambas?|langostinos?|mejillones|calamares|pescado|merluza|rape|salmon|bacalao|verduras?|garbanzos|lentejas|tofu|berenjenas?|arroz|ramen|pad ?thai|udon|fideos|noodles|tallarines)( (?!con |y |salsa |mayonesa |pasta )\w+){0,3}? )?((al|con|de|en|en salsa|en salsa de) )?(curry\b(?! wurst)|tikka masala|korma\b|vindaloo|rogan josh)|((red|green|yellow|thai|katsu) )curry\b|butter chicken)/;
 /** En una hamburguesería o una pizzería, un principal sin familia es una hamburguesa o una pizza («La Torre»), salvo lo que claramente es otra cosa. */
 const HOUSE: Record<string, string> = { Hamburguesería: 'Hamburguesas', Pizzería: 'Pizzas' };
-const OTHER = /^(tartas?|tartar|steak|pastel(es)?|pasta|quiche|pan|patatas?|salsa|sopa|crema|caldo|menu|perrito|hot dog|sandwich|bikini|bocadillo|bocata|wrap|burrito|fajitas?|huevos?|tortill\w+|carpaccio|ceviche|tataki|poke|merluza|bacalao|lubina|dorada|pechuga|milanesa|escalope|scalopp\w+|cachopo|albondigas|lomo|codillo|carrillera|rabo|salchichas?|choripan|chistorra|provol\w+|burrata con|queso (frito|fundido)|focaccia|bruschetta|antipast\w+|tequenos|guacamole|aros|brochetas?|tempura|wok|plato combinado|fries|fingers|nuggets|verduras|parrillada|tabla|falafel|panini|arroz|postre|fruta|cafe|mousse|natillas|yogur|gofres?|crepes?|tortitas|batido)\b|\b(a la (plancha|brasa|parrilla)|al vapor|asad[oa]s?|estofad[oa]s?|empanad[oa]s?)\b/;
+const OTHER = /^(tartas?|tartar|steak|pastel(es)?|pasta|quiche|pan|patatas?|salsa|sopa|crema|caldo|menu|perrito|hot dog|sandwich|bikini|bocadillo|bocata|wrap|burrito|fajitas?|huevos?|tortill\w+|carpaccio|ceviche|tataki|poke|merluza|bacalao|lubina|dorada|pechuga|milanesa|escalope|scalopp\w+|cachopo|albondigas|lomo|codillo|carrillera|rabo|salchichas?|choripan|chistorra|provol(one|eta)|burrata con|queso (frito|fundido)|focaccia|bruschetta|antipast\w+|tequenos|guacamole|aros|brochetas?|tempura|wok|plato combinado|fries|fingers|nuggets|verduras|parrillada|tabla|falafel|panini|arroz|postre|fruta|cafe|mousse|natillas|yogur|gofres?|crepes?|tortitas|batido)\b|\b(a la (plancha|brasa|parrilla)|al vapor|asad[oa]s?|estofad[oa]s?|empanad[oa]s?)\b/;
 
 /** Cantidades, artículos y presentaciones que van delante sin cambiar lo que es: «Media ración de…», «Brocheta de…». */
 const LEAD = /^(((el|las?|los|un|una?s?|1 2|x?\d+|dos|tres|cuatro|mini|gran|mis?|nuestr[oa]s?|autentic[oa]s?|famos[oa]s?|doble|triple)|(medi[oa]|racion(es)?|porcion|trozo|tapas?|platos?|trio|duo|surtido|seleccion|degustacion|variado|combinado|bandeja|barco|cazuel(it)?a|wok|pin(ch|tx)os?|bol(it)?as?|tarrinas?|cucuruchos?|vasitos?|patas?|tentaculos?|colas?|anillas|aros|virutas)( de)?|(crujientes?|tempura|brochetas?)( de)?(?! (arroz|jamon|queso|pasta)\b)) )+(?=\S)/;
@@ -108,9 +108,9 @@ const NAMES = [...[...FAMILIES.map(([label]) => label), 'Carbonara', 'Curry'].fi
 
 /**
  * «Hamburguesa» encuentra también «Cheeseburger», porque nombra la familia; «carbonara» no trae las demás pastas.
- * Una palabra a medio escribir vale por las que empiezan así. Primero, lo que es de lo buscado; después, lo que solo lo lleva escrito («Arroz con leche»).
+ * Una palabra a medio escribir vale por las que empiezan así. `hits` es lo que se busca y `also`, lo que solo lo lleva escrito («Arroz con leche»): cada lista va por nota.
  */
-export function searchDishes(all: Dish[], query: string) {
+export function searchDishes(all: Dish[], query: string): { hits: Dish[]; also: Dish[] } {
   const list = all.map((d) => { const text = clean(d.name), raw = text.split(' '); return { d, text: ` ${text}`, said: phrase(words(text)), raw, stems: raw.map(stem) }; });
   const find = (text: string) => {
     const asked = words(text), family = NAMES.find(({ name }) => phrase(words(core(text))).startsWith(name));
@@ -122,14 +122,14 @@ export function searchDishes(all: Dish[], query: string) {
       // Con la familia abierta, lo de fuera tiene que llevarlo escrito seguido: «Tarta de zanahoria con crema de queso» no es «tarta de queso».
       const order = [of && rest.every(whole), family ? said.includes(phrase(asked)) : asked.every(whole), of && rest.every(begun), written || (!family && all), all];
       return { d, at: order.indexOf(true) };
-    }).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at);
-    return ranked.filter((x) => x.at < 4 || ranked[0]!.at === 4).map((x) => x.d);
+    }).filter((x) => x.at >= 0), best = Math.min(...ranked.map((x) => x.at));
+    return { hits: ranked.filter((x) => x.at === best).map((x) => x.d), also: ranked.filter((x) => x.at > best && x.at < 4).map((x) => x.d) };
   };
   const text = clean(query), cut = text.lastIndexOf(' ');
   // Sin resultados se prueba sin cantidades («ración de croquetas») y sin el «de» a medio escribir («pizza d»).
   const tries = [text, core(text), ...(EMPTY.some((w) => w.startsWith(text.slice(cut + 1))) ? [text.slice(0, Math.max(0, cut))] : [])];
-  for (const t of tries) { const hits = t ? find(t) : []; if (hits.length) return hits; }
-  return [];
+  for (const t of tries) { const found = t ? find(t) : null; if (found?.hits.length) return found; }
+  return { hits: [], also: [] };
 }
 
 /** Un puesto por restaurante: su mejor plato y, detrás, los demás. */
