@@ -21,7 +21,7 @@ export const PLATOS: [families: string, names: string][] = [
   ['Sushi', 'Sushi variado|Nigiri de salmón|Niguiri de atún|Maki de atún|Makis variados|Uramaki de salmón|Hosomaki de pepino|Futomaki|Temaki de anguila|Sashimi de toro|Gunkan de ikura|California roll|Nigiri de vieira|Sashimi de pulpo'],
   ['Gyozas y dumplings', 'Gyozas|Gyozas de pollo|Gyoza de cerdo|Dumplings de gambas|Dim sum variado|Wonton frito|Xiao long bao|Giozas de verduras'],
   ['Baos', 'Bao de panceta|Pan bao de calamares|Baos de costilla|Bao de pollo crujiente|Bao de rabo de toro'],
-  ['Tacos', 'Tacos al pastor|Tacos de cochinita|Taco de pescado|Tacos de carnitas|Tacos de pulpo|Tacos de birria|Tacos de gambas|Tacos de costilla|Tacos de entraña'],
+  ['Tacos', 'Tacos al pastor|Tacos de cochinita|Tacos de carnitas|Tacos de birria|Tacos de gambas'],
   ['Nachos', 'Nachos|Nachos con guacamole|Nachos con queso|Nachos con chili'],
   ['Quesadillas', 'Quesadilla|Quesadillas de pollo|Quesadilla de queso Oaxaca'],
   ['Tortilla de patata', 'Tortilla|Tortilla de patatas|Tortilla de patata|Tortilla española|Tortilla de patatas con cebolla|Tortilla patata|Pincho de tortilla|Tortilla de Betanzos|Tortilla con cebolla|Tortilla sin cebolla|Tortilla de patatas trufada|Mini tortilla de patata|Pintxo de tortilla'],
@@ -47,4 +47,6 @@ export const PLATOS: [families: string, names: string][] = [
   ['', 'Berenjena empanada|Berenjenas empanadas con miel|Pechuga empanada|Pechuga de pollo empanada|Merluza empanada|Milanesa empanada|Ternera con salsa de ostras|Ternera en salsa de ostras|Huevos con puntilla|Jamoncitos de pollo|Jamoncitos de pollo asados|Pastel de verduras|Pastel de puerros|Pastel de berenjena|Tarta de setas|Pastel de patata|Pastel de choclo|Pastel de gambas|Pastel de carne|Pastel de carne con queso|Pastel de cabracho|Pastel de calabacín|Tarta salada|Quiche de puerros|Pasta de té|Pastas de té|Patatas fondant|Arroz con leche|Arroz con leche caramelizado|Bacalao al pil pil|Merluza a la romana|Lubina a la sal|Rabo de toro|Cochinillo|Cordero asado|Carrilleras|Cocido madrileño|Fabada|Salmorejo|Gazpacho|Huevos rotos con jamón|Pan con tomate|Pimientos de padrón|Alcachofa a la brasa|Alcachofas|Boquerones en vinagre|Anchoas de Santoña|Queso manchego|Tortilla francesa|Bocata tortilla francesa|Tortilla de bacalao|Guacamole|Burrito de ternera|Ceviche de corvina|Lomo saltado|Tataki de atún|Pato laqueado|Rollitos de primavera|Pollo con almendras|Pollo al limón|Mortadella con pizza|Patatas fritas|Provolone|Burrata con tomate|Vitello tonnato|Setas ostra|Perrito caliente|Moussaka|Falafel|Couscous de cordero|Steak tartar|Fruta de temporada|Café|Tartar de solomillo|Puré de patata|Fish and chips|Provolone a la pizza|Solomillo de atún|Rollitos de pasta brick|Pollo con arroz|Huevos con patatas bravas|Fideos de arroz|Tarta de cebolla|Lobster roll|Pollo con salsa de curry|Ceviche de pulpo|Bocadillo de calamares'],
   // Hecho al curry, es las dos cosas.
   ['Arroces, Curry', 'Arroz al curry'], ['Ramen, Curry', 'Ramen de curry'],
+  // Dados, o algo que solo se llama así.
+  ['', 'Taco de pescado|Tacos de pulpo|Tacos de costilla|Tacos de entraña'],
 ];

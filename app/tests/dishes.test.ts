@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { bestByPlace, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
-import { bestAndWorst, fmt, fmtDelta, places, tone } from '../src/lib.ts';
+import { bestAndWorst, fmt, fmtDelta, norm, places, tone } from '../src/lib.ts';
 import { CARTAS } from './cartas.ts';
+import { NUEVOS } from './nuevos.ts';
 import { PLATOS } from './platos.ts';
 
 const plate = (name: string, scores: Record<string, number>, o: Partial<Plate> = {}): Plate => ({ id: name + Math.random(), name, scores, skipped: [], ...o });
@@ -20,11 +21,32 @@ test('cada plato va a su familia, lo escriba cada uno como lo escriba', () => {
 });
 
 test('los nombres de cartas reales van a la familia que diría una persona', () => {
-  const cases = [...PLATOS, ...CARTAS].flatMap(([families, names]) => names.split('|').map((name) => [name, families]));
-  expect(new Set(cases.map(([n]) => n)).size).toBeGreaterThan(1500);
+  const cases = [...PLATOS, ...CARTAS, ...NUEVOS].flatMap(([families, names]) => names.split('|').map((name) => [name, families]));
+  expect(new Set(cases.map(([n]) => n)).size).toBeGreaterThan(2200);
   expect(cases.map(([name]) => [name, one(name!)!.join(', ')])).toEqual(cases);
   // En una pizzería también son pasta, y no pizzas.
   for (const name of ['Spaguettis', 'Espaguettis', 'Spaguetti', 'Papardelle']) expect([name, one(name, 'Pizzería')]).toEqual([name, ['Pasta']]);
+});
+
+test('lo que sigue al núcleo, y la cocina del sitio, pueden convertirlo en otra cosa', () => {
+  // Cocina, familia y nombres.
+  const cases: [string, string, string][] = [
+    ['Pizzería','Pizzas','Jamón y queso|Gambas y ajo|Amatriciana|Carbonara|La carbonara|Pollo al curry|Cecina y rúcula|Jamón|Jamón serrano y rúcula|Pulpo|Gilda|Pollo crujiente|Mexicana|Atún y cebolla|Jamón ibérico y burrata|Calamares|Mejillones'],
+    ['Pizzería','Carbonara, Pasta','Spaghetti a la carbonara|Pasta carbonara'],
+    ['Pizzería','Pasta','Bucatini all’amatriciana|Lasaña'],['Pizzería','Alitas','Alitas'],['Pizzería','Jamón y cecina','Jamón ibérico|Tabla de ibéricos'],['Pizzería','Ensaladas','Ensalada de jamón y queso|Ensalada César'],['Pizzería','Croquetas','Croquetas de jamón'],['Pizzería','Tarta de queso','Tarta de queso'],['Pizzería','Gambas y langostinos','Gambas al ajillo'],['Pizzería','Pulpo','Pulpo a la gallega'],
+    ['Hamburguesería','Hamburguesas','Jamón y queso|Carbonara|Pollo crujiente|La Brava|Gilda|Crispy chicken'],['Hamburguesería','','Smash potatoes|Costillas de maíz|Corn ribs|Jamón asado'],['Hamburguesería','Costillas','Costillas BBQ'],['Hamburguesería','Tarta de queso','Cheesecake'],
+    ['Bar','','Tacos de pescado|Taco de atún|Tacos de salmón marinado|Tacos de queso manchego|Tacos de solomillo'],['Bar','Tacos','Tacos de pescado estilo Baja|Tacos|Tacos de cochinita'],['Mexicana','Tacos','Tacos de pescado|Taco de atún|Tacos de queso'],
+    ['Bar','Tarta de queso','Tarta La Viña|Tarta de queso La Viña|Tarta vasca|Tarta de Idiazábal|Tarta de Cabrales|Cheesecake|Tarta estilo La Viña|Tarta de la Viña'],
+    ['Bar','Gyozas y dumplings','Raviolis a la plancha|Raviolis al vapor|Raviolis fritos|Raviolis pekineses|Empanadillas a la plancha|Empanadillas al vapor|Empanadillas fritas|Empanadillas pekinesas|Empanadillas de cerdo al vapor'],['China','Gyozas y dumplings','Raviolis de cerdo|Empanadillas|Empanadillas de gambas|Ravioli de carne'],
+    ['Bar','','Smash potatoes|Costillas de maíz|Ribs de maíz|Tallarines de sepia|Tallarines de calamar|Tallarinas|Jamón al horno|Jamón braseado|Tarta de trigueros|Tarta de langostinos|Tarta de cecina|Espaguetis de calabacín|Canelón de aguacate|Arroz con mango|Arroz cremoso con leche|Arroz c/ leche|Arroz con dulce de leche|Macarrón de pistacho|Coulant de foie|Coulant de morcilla|Calamares del campo|Arroz meloso con mango|Arròs amb llet'],
+    ['Bar','Pasta','Calamarata|Calamarata con marisco'],['Bar','Ramen','Tonkotsu'],['Bar','Croquetas','Tabla de croquetas'],['Bar','Alitas','Alita de pollo'],['Bar','Pollo rebozado','Pollo empanado'],['Bar','Sushi','Hot maki'],['Bar','Pizzas','Pizzetta'],['Bar','Arroces','Paellita|Arroz con leche de coco'],['Bar','Otras tartas','Tarta de caramelo salado|Tarta de chocolate con caramelo salado'],
+    ['Bar', '', 'Pizza dulce|Croquetas de arroz con leche|Croquetas de plátano|Tarta campera|Torrija salada|Flan de verduras|Dim sum de chocolate|Canelón de piña|Risotto de trigo|Sushi burger|Bao relleno de chocolate|Tacos de sandía|Quesadilla herreña|Tortilla de patata dulce|Bravas de yuca|Ensalada de frutos rojos|Empanadillas de cabello de ángel|Jamones asados|Cecina de atún|Pulpitos de gominola|Rabas de pollo|Gambas vegetales|Vieiras de nabo|Mejillones veganos|Tigres de chocolate|Ostras de monte|Chuletón de la huerta|Entrecot de coliflor|Costillas de mazorca|Alitas de setas|Pollo crujiente vegano|Kebab dulce'],
+    ['Bar', 'Tarta de queso', 'Tarta tres quesos|Tarta de tres quesos'], ['Mexicana', '', 'Tortillas'], ['Bar', 'Pizzas', 'Pizza vegetal'],
+  ];
+  const found = cases.flatMap(([kind, families, names]) => names.split('|').map((n) => [kind, n, families, one(n, kind)!.join(', ')]));
+  expect(found.map(([kind, n, , is]) => [kind, n, is])).toEqual(found.map(([kind, n, families]) => [kind, n, families]));
+  // Lo que no es un principal puede ser una pizza para compartir: ni una cosa ni la otra.
+  expect(dishes(data(visit('X', { category: 'Pizzería', starters: [plate('Carbonara', { a: 7, b: 7 }), plate('Gambas al ajillo', { a: 6, b: 6 })] }))).map((d) => d.families)).toEqual([[], ['Gambas y langostinos']]);
 });
 
 test('una palabra abre la familia solo si la nombra; si es más concreta, busca lo escrito', () => {
@@ -53,7 +75,7 @@ test('primero sale lo que es de lo buscado y después lo que solo lo lleva escri
   // De mejor a peor nota: por nota sola, lo que acompaña iría delante.
   const all = menu('Arroz con leche', 'Pastel de pescado', 'Ternera con salsa de ostras', 'Merluza empanada', 'Jamoncitos de pollo', 'Brownie con helado', 'Tarta de zanahoria con crema de queso', 'Tarta de choclo', 'Paella', 'Tarta de queso', 'Cheesecake', 'Tarta de chocolate', 'Ostras', 'Empanada', 'Jamón ibérico', 'Helado');
   for (const [q, names] of [
-    ['arroz', ['Paella', 'Arroz con leche']], ['paella', ['Paella']], ['ostras', ['Ostras', 'Ternera con salsa de ostras']], ['empanada', ['Empanada', 'Merluza empanada']], ['jamón', ['Jamón ibérico', 'Jamoncitos de pollo']], ['helado', ['Helado', 'Brownie con helado']],
+    ['arroz', ['Paella', 'Arroz con leche']], ['paella', ['Paella']], ['ostras', ['Ostras', 'Ternera con salsa de ostras']], ['empanada', ['Empanada', 'Merluza empanada']], ['jamón', ['Jamón ibérico']], ['helado', ['Helado', 'Brownie con helado']],
     ['tarta de queso', ['Tarta de queso', 'Cheesecake']], ['merluza empanada', ['Merluza empanada']], ['arroz con leche', ['Arroz con leche']],
   ] as const) expect([q, find(all, q)]).toEqual([q, names]);
   expect(find(all, 'pastel')).toContain('Pastel de pescado');
@@ -64,6 +86,23 @@ test('lo buscado y lo que solo lo lleva escrito van aparte, cada lista por nota'
   const { hits, also } = searchDishes(menu('Arroz con leche', 'Arroz negro', 'Croquetas con arroz', 'Paella'), 'arroz');
   expect([hits.map((d) => d.name), also.map((d) => d.name)]).toEqual([['Arroz negro', 'Paella'], ['Arroz con leche', 'Croquetas con arroz']]);
   for (const list of [hits, also]) expect(list.map((d) => d.score)).toEqual(list.map((d) => d.score).sort((a, b) => b - a));
+});
+
+test('el nombre exacto y el de cada botón van al ranking, y una palabra entera no trae las que empiezan igual', () => {
+  const names = ['Arroz negro con leche de coco', 'Arroz con leche', 'Tarta de queso', 'Tarta de puerros', 'Tartar de atún', 'Pan con tomate', 'Pan', 'Panceta', 'Té verde', 'Ternera asada', 'Calamares', 'Calamares fritos', 'Gyozas', 'Dim sum', 'Jamón ibérico', 'Cecina', 'Chuletón', 'Picaña', 'Jamoncitos de pollo'];
+  const all = menu(...names), search = (q: string) => { const { hits, also } = searchDishes(all, q); return [hits, also].map((l) => l.map((d) => d.name)); };
+  for (const n of names) expect([n, search(n)[0]!.includes(n)]).toEqual([n, true]);
+  expect(search('tarta')).toEqual([['Tarta de queso'], ['Tarta de puerros']]);
+  expect(search('pan')).toEqual([['Pan con tomate', 'Pan'], []]);
+  expect(search('te')).toEqual([['Té verde'], []]);
+  expect(search('calamares')).toEqual([['Calamares', 'Calamares fritos'], []]);
+  for (const [q, name] of [['tart', 'Tartar de atún'], ['panc', 'Panceta'], ['ter', 'Ternera asada'], ['t', 'Té verde']] as const) expect(search(q).flat()).toContain(name);
+  expect(search('gyozas y dumplings')).toEqual([['Gyozas', 'Dim sum'], []]);
+  expect(search('jamón y cecina')).toEqual([['Jamón ibérico', 'Cecina'], []]);
+  expect(search('Chuletón y carnes a la brasa')).toEqual([['Chuletón', 'Picaña'], []]);
+  // Cada botón encuentra justo lo suyo.
+  const card = menu(...PLATOS.flatMap(([, n]) => n.split('|')));
+  for (const label of new Set(card.flatMap((d) => d.families))) expect([label, searchDishes(card, label).hits.map((d) => d.name).sort()]).toEqual([label, card.filter((d) => d.families.includes(label)).map((d) => d.name).sort()]);
 });
 
 test('presa, karaage y rigatoni se reconocen aunque se escriban de otra manera', () => {
@@ -85,7 +124,9 @@ test('cualquier principio de un nombre, desde dos letras, encuentra su plato', (
   expect(names).toHaveLength(300);
   const starts = new Map<string, string[]>();
   for (const n of names) for (let i = 2; i <= n.length; i++) starts.set(n.slice(0, i), [...(starts.get(n.slice(0, i)) ?? []), n]);
-  for (const [q, from] of starts) { const hits = new Set(find(all, q)); lost.push(...from.filter((n) => !hits.has(n)).map((n) => `${n}: ${q}`)); }
+  // «Pan» ya es una palabra entera de otro plato: no trae «Panceta».
+  const written = new Set(names.flatMap((n) => norm(n).split(/[^\p{L}\p{N}]+/u)).flatMap((w) => [w, `${w}s`, w.replace(/s$/, '')]));
+  for (const [q, from] of starts) if (!written.has(norm(q).split(/[^\p{L}\p{N}]+/u).at(-1)!)) { const hits = new Set(find(all, q)); lost.push(...from.filter((n) => !hits.has(n)).map((n) => `${n}: ${q}`)); }
   expect(lost).toEqual([]);
 }, 30_000);
 
