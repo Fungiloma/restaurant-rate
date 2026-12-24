@@ -34,7 +34,8 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     await api('DELETE', `/groups/${data.group.id}/visits/${id}`);
     setConfirm(null);
     set((s) => (s.draft?.visit.id === id ? { draft: null } : {}));
-    go('/', true);
+    // Con mala red puede que ya se esté en otra pantalla.
+    if (location.pathname.endsWith(`/${id}`)) go('/', true);
     await loadGroup(data.group.id);
     toast('Visita en la papelera. Puedes restaurarla desde Cuenta.');
   });

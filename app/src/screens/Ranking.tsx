@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
 import { bestByPlace, dishes, familiesIn, searchDishes, type Dish } from '../dishes.ts';
-import { byScore, fmt, groupBy, mean, norm, placeKey, places, plural, type Place } from '../lib.ts';
+import { byScore, fmt, groupBy, mean, norm, placeKey, places, plural, spot, type Place } from '../lib.ts';
 import { focusOn, link } from '../router.ts';
 import { Empty, Icon, Score, Segmented } from '../ui.tsx';
 import { zoneOf, zoneStyle, type Zone } from '../zones.ts';
@@ -20,6 +20,8 @@ const Board = ({ items, plain }: { items: Entry[]; plain?: boolean }) => (
     })}
   </ol>
 );
+/** Si no cabe, se corta la ciudad; de cuántas visitas es la media pasa, si hace falta, a otra línea. */
+const About = ({ what, city, visits }: { what: string; city: string; visits: number }) => <span className="about"><span>{what}</span><span> · {city}</span>{visits > 1 && <span> · media de {visits} visitas</span>}</span>;
 const NONE = { zone: '', city: '', category: '' };
 
 export function Ranking({ data }: { data: GroupData }) {
@@ -45,10 +47,10 @@ export function Ranking({ data }: { data: GroupData }) {
   if (!data.visits.length) return <Empty title="Todavía no hay ranking"><p>Aparecerá con el primer restaurante puntuado.</p></Empty>;
 
   // Si es un país del grupo, manda su nombre: «Inglaterra» tiene el color del Reino Unido, pero no es el mismo de la lista.
-  const nation = data.visits.some((v) => norm(v.country) === norm(f.zone));
-  const inZone = (v: Visit) => !f.zone || (nation ? norm(v.country) === norm(f.zone) : zoneOf(v.country, v.city).name === f.zone);
+  const nation = data.visits.some((v) => spot(v.country) === spot(f.zone));
+  const inZone = (v: Visit) => !f.zone || (nation ? spot(v.country) === spot(f.zone) : zoneOf(v.country, v.city).name === f.zone);
   const labels = (vs: Visit[], by: (v: Visit) => string) => groupBy(vs, by).map((g) => g.label).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
-  const zones = labels(data.visits, (v) => v.country).flatMap((c) => [c, ...labels(data.visits.filter((v) => norm(v.country) === norm(c)), (v) => zoneOf(v.country, v.city).name).filter((z) => norm(z) !== norm(c)).map((z) => `\u2003${z}`)]);
+  const zones = labels(data.visits, (v) => v.country).flatMap((c) => [c, ...labels(data.visits.filter((v) => spot(v.country) === spot(c)), (v) => zoneOf(v.country, v.city).name).filter((z) => spot(z) !== spot(c)).map((z) => `\u2003${z}`)]);
   const select = (key: keyof typeof NONE, label: string, options: string[]) => (
     <select value={f[key]} aria-label={label} data-on={!!f[key]} onChange={(e) => { setF({ ...f, [key]: e.target.value, ...(key === 'zone' && { city: '' }) }); if (key !== 'category') setCountry(''); }}>
       <option value="">{label}</option>{options.map((o) => <option key={o} value={o.trim()}>{o}</option>)}
@@ -64,7 +66,7 @@ export function Ranking({ data }: { data: GroupData }) {
   );
 
   // Se filtran sitios enteros: su nota no cambia aunque solo una de sus visitas sea de esa cocina.
-  const fits = (v: Visit) => inZone(v) && (!f.city || norm(v.city) === norm(f.city)) && (!f.category || v.category === f.category);
+  const fits = (v: Visit) => inZone(v) && (!f.city || spot(v.city) === spot(f.city)) && (!f.category || v.category === f.category);
   const shown = board.filter((p) => p.visits.some(fits));
   const selects = (
     <div className="filter-row">
@@ -83,7 +85,7 @@ export function Ranking({ data }: { data: GroupData }) {
     const asked = q.trim() ? searchDishes(list, q) : null, hits = asked ? asked.hits : family ? list.filter((d) => d.families.includes(family)) : null;
     const entry = (d: Dish, others: Dish[] = []): Entry => ({
       key: d.key, title: d.name, score: d.score, zone: zoneOf(d.visit.country, d.visit.city), href: `/visita/${data.group.id}/${d.visit.id}`,
-      sub: <>{d.visit.restaurant} · {d.visit.city}{d.visits > 1 && ` · media de ${d.visits} visitas`}{others.length > 0 && <span className="also">También: {others.slice(0, 3).map((o) => `${o.name} (${fmt(o.score)})`).join(', ')}{others.length > 3 && ` y ${others.length - 3} más`}</span>}</>,
+      sub: <><About what={d.visit.restaurant} city={d.visit.city} visits={d.visits} />{others.length > 0 && <span className="also">También: {others.slice(0, 3).map((o) => `${o.name} (${fmt(o.score)})`).join(', ')}{others.length > 3 && ` y ${others.length - 3} más`}</span>}</>,
     });
     const items = hits ? bestByPlace(hits).map(({ best, others }) => entry(best, others)) : list.slice(0, all ? undefined : SHORT).map((d) => entry(d));
     return (
@@ -105,7 +107,7 @@ export function Ranking({ data }: { data: GroupData }) {
       key: g.label, title: g.label, zone: zone(g.label), open: () => { open(g.label); scrollTo(0, 0); focusOn('.crumb'); }, score: mean(g.items.map((p) => p.score).filter((s) => s !== null)),
       sub: <>{plural(g.items.length, 'restaurante')} · {what(g.items.flatMap((p) => p.visits))}<br />Mejor: {g.items[0]!.latest.restaurant}</>,
     })).sort(byScore);
-    const inside = board.filter((p) => norm(p.latest.country) === norm(country));
+    const inside = board.filter((p) => spot(p.latest.country) === spot(country));
     return (
       <>
         {top}
@@ -120,7 +122,7 @@ export function Ranking({ data }: { data: GroupData }) {
 
   const found = (v: Visit) => norm(q).split(/\s+/).every((w) => norm(`${v.restaurant} ${v.category} ${v.city} ${v.country}`).includes(w));
   const items = shown.filter((p) => p.visits.some(found))
-    .map(({ key, latest: v, visits, score }): Entry => ({ key, title: v.restaurant, sub: `${f.category || v.category} · ${v.city}${visits.length > 1 ? ` · media de ${visits.length} visitas` : ''}`, score, zone: zoneOf(v.country, v.city), href: `/visita/${data.group.id}/${v.id}` }));
+    .map(({ key, latest: v, visits, score }): Entry => ({ key, title: v.restaurant, sub: <About what={f.category || v.category} city={v.city} visits={visits.length} />, score, zone: zoneOf(v.country, v.city), href: `/visita/${data.group.id}/${v.id}` }));
   const avg = mean(items.map((i) => i.score).filter((s) => s !== null));
   return (
     <>

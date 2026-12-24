@@ -64,7 +64,7 @@ addEventListener('scroll', (e) => { scrolledAt = e.timeStamp; }, { capture: true
 /**
  * El dedo y el ratón no tocan el control del navegador, que salta al apoyar el dedo: se leen aquí, sobre la etiqueta que lo envuelve. El teclado y el lector de pantalla sí lo usan.
  * Nada se guarda hasta soltar. Un gesto solo vale si empieza en horizontal; si el navegador decide desplazar la página, lo corta y se queda en nada, sea cual sea el orden en que avise.
- * `head` es la cabecera, con la nota que se va viendo mientras se arrastra. Con `off` se queda sola: sigue siendo la misma, con el foco y todo.
+ * `head` es la cabecera, con la nota que se va viendo mientras se arrastra. Con `off` no hay barra, pero sí su hueco: nada cambia de sitio bajo un dedo que va deprisa.
  */
 export function Slider({ label, value, min, max, onChange, head, format = fmt, off = false }: { label: string; value: number; min: number; max: number; off?: boolean; onChange: (n: number) => void; head: (moving?: number) => ReactNode; format?: (n: number) => string }) {
   const [moving, setMoving] = useState<number>();
@@ -105,14 +105,14 @@ export function Slider({ label, value, min, max, onChange, head, format = fmt, o
   return (
     <>
       {head(moving)}
-      {!off && <div className="slider">
+      <div className="slider" data-off={off}>
         <button type="button" className="round" onClick={() => onChange(tidy(value - STEP))} aria-label={`Bajar ${label}`}><Icon name="minus" /></button>
         <label onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={stop} onLostPointerCapture={stop}>
           <span className="sr">{label}</span>
           <input ref={input} type="range" style={{ '--p': `${((shown - min) / (max - min)) * 100}%` } as React.CSSProperties} min={min} max={max} step={STEP} value={shown} aria-valuetext={format(shown)} onChange={(e) => onChange(tidy(e.target.valueAsNumber))} />
         </label>
         <button type="button" className="round" onClick={() => onChange(tidy(value + STEP))} aria-label={`Subir ${label}`}><Icon name="plus" /></button>
-      </div>}
+      </div>
     </>
   );
 }

@@ -18,7 +18,7 @@ export const newDraft = (gid: string): Draft => ({
 });
 /** Qué pesa cada parte según lo que haya habido. */
 const weights = (s: boolean, d: boolean) => (s && d ? '25 % entrantes, 50 % principales y 25 % postres' : s ? '33 % entrantes y 67 % principales' : d ? '67 % principales y 33 % postres' : 'solo cuentan los principales');
-const isoDay = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const isoDay = (t: number) => { const d = new Date(t); return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /** Se elige de la lista para que cada ciudad se escriba siempre igual. Mientras no hay país, no hay ciudad elegida. */
 function CityField({ city, country, known, onChange }: { city: string; country: string; known: City[]; onChange: (p: { city?: string; country?: string }) => void }) {
@@ -61,15 +61,15 @@ function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person
     <fieldset className="plate-edit">
       <input className="plate-name" value={plate.name} maxLength={120} enterKeyHint="done" aria-label="Nombre del plato" onFocus={(e) => e.target.select()} onChange={(e) => onChange({ ...plate, name: e.target.value })} />
       {people.map((p) => {
-        const skipped = plate.skipped.includes(p.id), n = plate.scores[p.id];
+        const skipped = plate.skipped.includes(p.id), n = plate.scores[p.id], what = `${plate.name.trim() || 'Plato sin nombre'}, ${p.name}`;
         const head = (seen = n) => (
           <div className="taster-head"><span>{p.name}</span>
-            <button type="button" className="chip small" aria-pressed={skipped} onClick={() => onChange({ ...plate, skipped: skipped ? plate.skipped.filter((x) => x !== p.id) : [...plate.skipped, p.id] })}>No probó</button>
+            <button type="button" className="chip small" aria-pressed={skipped} aria-label={`No probó: ${what}`} onClick={() => onChange({ ...plate, skipped: skipped ? plate.skipped.filter((x) => x !== p.id) : [...plate.skipped, p.id] })}>No probó</button>
             <output className={seen === undefined || skipped ? 'none' : tone(seen)}>{skipped ? '–' : fmt(seen ?? DEFAULT_SCORE)}</output></div>
         );
         return (
           <div className="taster" key={p.id} data-skipped={skipped}>
-            <Slider off={skipped} label={`${plate.name}, ${p.name}`} min={0} max={10} value={n ?? DEFAULT_SCORE} head={head} onChange={(x) => onChange({ ...plate, scores: { ...plate.scores, [p.id]: x } })} />
+            <Slider off={skipped} label={what} min={0} max={10} value={n ?? DEFAULT_SCORE} head={head} onChange={(x) => onChange({ ...plate, scores: { ...plate.scores, [p.id]: x } })} />
           </div>
         );
       })}
@@ -101,10 +101,15 @@ export function Rate({ data }: { data: GroupData }) {
   const [busy, run] = useAction();
   const heading = useRef<HTMLHeadingElement>(null), form = useRef<HTMLFormElement>(null);
   const step = draft?.step ?? 0;
-  useEffect(() => { scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
+  /** Quién se puede elegir, siempre en el mismo sitio: quien llega después va detrás, y a quien se quita se le deja, para no elegir a otro sin querer. */
+  const seats = useRef<string[]>([]);
+  useEffect(() => { form.current?.style.removeProperty('min-height'); scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
   // La visita ha cambiado desde que se empezó a editar: sin nada escrito se abre la actual; si no, se pregunta.
   const newer = draft && isEdit(s, draft) ? data.visits.find((x) => x.id === draft.visit.id && x.version > draft.baseVersion) : undefined;
   const reopen = newer && unchanged(draft!), same = newer && !reopen && sameAsBefore(draft!, newer);
+  // Aparece solo, quizá bajo un dedo que iba a otra cosa: sus botones esperan un poco.
+  const asks = !!newer && !reopen && !same, [ready, setReady] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setReady(asks), asks ? 500 : 0); return () => clearTimeout(t); }, [asks]);
   const restart = () => set((s) => (newer && s.draft?.visit.id === newer.id ? { draft: editDraft(s.draft.gid, newer, s.draft.step) } : {}));
   useEffect(() => { if (reopen) restart(); else if (same) set((s) => (s.draft?.visit.id === newer.id ? { draft: { ...s.draft, baseVersion: newer.version } } : {})); }, [reopen, same]);
   // El «atrás» del móvil es el «Atrás» del formulario. Desde el primer paso sale, y el borrador se queda.
@@ -117,12 +122,14 @@ export function Rate({ data }: { data: GroupData }) {
   // Sobre el borrador más reciente, y solo si sigue siendo este: otra pestaña puede haberlo cambiado.
   const change = (f: (d: Draft) => Partial<Draft>) => set((s) => (s.draft?.visit.id === v.id ? { draft: { ...s.draft, ...f(s.draft) } } : {}));
   const patch = (p: Partial<VisitInput> | ((v: VisitInput) => Partial<VisitInput>)) => change((d) => ({ visit: { ...d.visit, ...(typeof p === 'function' ? p(d.visit) : p) } }));
-  const rework = (f: (w: Work) => Work) => change(f);
+  /** Cambia cuántos platos hay. La página no encoge por encima de lo que se ve: al recolocarse, el siguiente toque caería en otra cosa. */
+  const rework = (f: (w: Work) => Work) => { const e = form.current!; e.style.minHeight = `${scrollY + innerHeight - e.offsetTop}px`; change(f); };
   const person = (id: string) => personIn(data, id);
   const name = (id: string) => person(id).name;
   const table = v.diners.map(person).sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const edit = isEdit(s, draft), was = draft.original ?? v, detail = `/visita/${draft.gid}/${v.id}`;
   const known = places(data.visits);
+  for (const id of [...data.people.filter((p) => p.active || v.diners.includes(p.id)).map((p) => p.id), ...v.diners]) if (!seats.current.includes(id)) seats.current.push(id);
 
   /** Al terminar de escribir un restaurante ya conocido, rellena lo que siga vacío. Hacerlo antes confundiría «Casa Paco» con «Casa». */
   const complete = () => patch((d) => {
@@ -175,7 +182,8 @@ export function Rate({ data }: { data: GroupData }) {
   const add = () => run(async () => {
     await addPerson(draft.gid, adding);
     patch((d) => ({ diners: [...d.diners.filter((x) => x !== adding.id), adding.id] }));
-    setAdding({ id: '', name: '' });
+    // Puede que ya se esté escribiendo el siguiente.
+    setAdding((now) => (now.id === adding.id ? { id: '', name: '' } : now));
   });
   /** Si no se ha escrito ni cambiado nada no queda borrador, así que no hay nada que preguntar. */
   const exit = () => { if (openDraft(s)) return setLeave(true); set({ draft: null }); go(edit ? detail : '/', true); };
@@ -209,9 +217,9 @@ export function Rate({ data }: { data: GroupData }) {
 
       {step === 1 && <>
         <p className="hint">{v.diners.length ? plural(v.diners.length, 'comensal', 'comensales') : '¿Quién ha comido?'}</p>
-        <div className="chips">{[...data.people.filter((p) => p.active || v.diners.includes(p.id)), ...table.filter((p) => !data.people.some((x) => x.id === p.id))].map((p) => {
+        <div className="chips">{seats.current.map(person).map((p) => {
           const on = v.diners.includes(p.id);
-          return <button type="button" className="chip" key={p.id} aria-pressed={on} onClick={() => patch((d) => ({ diners: on ? d.diners.filter((x) => x !== p.id) : [...d.diners.filter((x) => x !== p.id), p.id] }))}>{on && <Icon name="check" />}{p.name}</button>;
+          return <button type="button" className="chip" key={p.id} aria-pressed={on} disabled={!on && !data.people.some((x) => x.id === p.id)} onClick={() => patch((d) => ({ diners: on ? d.diners.filter((x) => x !== p.id) : [...d.diners.filter((x) => x !== p.id), p.id] }))}>{on && <Icon name="check" />}{p.name}</button>;
         })}</div>
         <div className="inline"><label>¿Falta alguien?<input value={adding.name} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding({ id: uid(), name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && adding.name.trim()) { e.preventDefault(); void add(); } }} /></label><button type="button" className="btn" disabled={busy || !adding.name.trim()} onClick={add}>Añadir</button></div>
       </>}
@@ -240,7 +248,7 @@ export function Rate({ data }: { data: GroupData }) {
       </footer>
 
       {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}
-      {newer && !reopen && !same && <Sheet title="Esta visita ha cambiado" onClose={() => go(detail, true)}><p>Alguien la ha guardado después de que empezaras a editarla. Si guardas tus cambios, sustituirán a los suyos. Si editas la versión actual, perderás los tuyos.</p><div className="actions"><button type="button" className="btn primary" onClick={restart}>Editar la versión actual</button><button type="button" className="btn danger" onClick={() => change(() => ({ baseVersion: newer.version, original: editDraft(draft.gid, newer).visit }))}>Seguir con mis cambios</button></div></Sheet>}
+      {newer && asks && <Sheet title="Esta visita ha cambiado" onClose={() => go(detail, true)}><p>Alguien la ha guardado después de que empezaras a editarla. Si guardas tus cambios, sustituirán a los suyos. Si editas la versión actual, perderás los tuyos.</p><div className="actions"><button type="button" className="btn primary" disabled={!ready} onClick={restart}>Editar la versión actual</button><button type="button" className="btn danger" disabled={!ready} onClick={() => change(() => ({ baseVersion: newer.version, original: editDraft(draft.gid, newer).visit }))}>Seguir con mis cambios</button></div></Sheet>}
       {untouched > 0 && <Sheet title={`${plural(untouched, 'nota')} sin tocar`} onClose={review}><p>Contarán como un 5. Si alguien no comió un plato, marca «No probó».</p><div className="actions"><button type="button" className="btn primary" onClick={() => save(true)}>Guardar así</button><button type="button" className="btn" onClick={review}>Revisar</button></div></Sheet>}
     </form>
   );

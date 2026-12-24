@@ -91,7 +91,7 @@ await run(async () => {
     const skip = page.locator('.taster-head .chip').first(), pressed = () => skip.getAttribute('aria-pressed'), before = await written(page);
     await skip.evaluate((e) => { e.scrollIntoView({ block: 'center' }); globalThis.same = e; });
     const { x, y, width, height } = await skip.boundingBox(), at = [x + width / 2, y + height / 2];
-    await finger(page, [at]); assert.equal(await pressed(), 'true'); assert.equal(await page.locator('.taster').first().locator('.slider').count(), 0);
+    await finger(page, [at]); assert.equal(await pressed(), 'true'); assert.equal(await page.locator('.taster').first().locator('.slider').isVisible(), false);
     await page.waitForTimeout(190); await finger(page, [at]); assert.equal(await pressed(), 'false');
     await skip.focus();
     for (const now of ['true', 'false']) { await page.keyboard.press('Space'); assert.deepEqual([await pressed(), await skip.evaluate((e) => e === globalThis.same && e === document.activeElement)], [now, true]); }
@@ -143,5 +143,68 @@ await run(async () => {
     await back(); assert.equal(await title(page), 'Restaurantes');
     await page.click('nav >> text=Ranking'); await back(); await page.click('.switcher'); await page.waitForSelector('dialog'); await back(1);
     assert.deepEqual([await page.locator('dialog').count(), await title(page)], [0, 'Ranking']);
+  });
+
+  const PEOPLE = ['Dora', 'Ana', 'Bea', 'Carlos', 'Leo', 'Maximiliano', 'Pía'], WIDTHS = [320, 360, 390, 430];
+  /** Un móvil por ancho, todos a la vez, con el grupo de Dora y el formulario abierto en la mesa. */
+  const phones = async (f) => {
+    const { gid } = await page.evaluate(() => globalThis.stored());
+    await page.evaluate(async ([gid, names]) => { for (const name of names) await fetch(`/api/groups/${gid}/people`, { method: 'POST', body: JSON.stringify({ id: crypto.randomUUID(), name }) }); }, [gid, PEOPLE.slice(1)]);
+    await Promise.all(WIDTHS.map(async (width) => {
+      const p = await device('light', { hasTouch: true, isMobile: true });
+      await p.setViewportSize({ width, height: 700 }); await login(p, 'Dora'); await p.waitForSelector('.tabs');
+      await p.evaluate((gid) => { const s = globalThis.stored(); localStorage.setItem('restaurant-rater', JSON.stringify({ me: s.me, data: s.data, gid })); }, gid);
+      await p.reload(); await p.waitForSelector('.tabs');
+      await p.click('[aria-label="Puntuar un restaurante"]'); await p.fill('text=Nombre >> input', `Casa ${width}`); await p.selectOption('text=Cocina >> select', 'Bar');
+      await p.fill('text=Ciudad >> input', 'Lugo'); await p.click('[role=option] >> text="Lugo" >> nth=0'); await next(p);
+      await f(p, width); await p.context().close();
+    }));
+  };
+  /** Mira dónde está cada cosa y la toca sin volver a mirar, como quien va deprisa. */
+  const spots = (p, selector) => p.locator(selector).evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
+  const taps = async (p, points, every) => { for (const at of points) { const t = Date.now(); await finger(p, [at]); await p.waitForTimeout(Math.max(0, every - (Date.now() - t))); } };
+
+  await step('elegir la mesa y marcar «No probó» deprisa a varias personas no toca a otras ni pone notas', async () => {
+    await phones(async (p, width) => {
+      const chips = await spots(p, '.chips .chip'); assert.equal(chips.length, PEOPLE.length);
+      await taps(p, chips, 200); assert.equal((await draft(p)).visit.diners.length, PEOPLE.length, `${width}: mesa`);
+      assert.deepEqual(await spots(p, '.chips .chip'), chips, `${width}: la mesa no se mueve`);
+      await taps(p, chips.slice(3), 450); assert.equal((await draft(p)).visit.diners.length, 3, `${width}: quitar`); await taps(p, chips.slice(3), 200);
+      await next(p); await p.waitForSelector('.taster');
+      for (const every of [200, 450, 600, 800]) {
+        await p.locator('.taster').first().evaluate((e) => scrollTo(0, scrollY + e.getBoundingClientRect().top - 60));
+        const all = (await spots(p, '.taster-head .chip')).filter(([, y]) => y < 600); assert.ok(all.length >= 4);
+        for (const n of [all.length, 0]) {
+          await taps(p, all, every);
+          const { starters: [plate] } = (await draft(p)).visit; assert.deepEqual([width, every, plate.skipped.length, plate.scores], [width, every, n, {}]);
+        }
+      }
+      // Sin barra: tampoco para el teclado ni para el lector de pantalla.
+      await finger(p, [(await spots(p, '.taster-head .chip'))[0]]);
+      await p.locator('.taster-head .chip').first().focus(); await p.keyboard.press('Tab');
+      assert.equal(await p.evaluate(() => document.activeElement.closest('.taster') === document.querySelectorAll('.taster')[1]), true, 'tabulador');
+      assert.equal(await p.getByRole('slider', { name: 'Entrante 1, Ana' }).count(), 0); assert.equal(await p.getByRole('slider', { name: 'Entrante 1, Bea' }).count(), 1);
+      assert.equal(await p.getByRole('button', { name: 'No probó: Entrante 1, Ana', pressed: true }).count(), 1);
+    });
+  });
+
+  await step('quitar platos, entrantes o el reparto con la página a medio bajar no mueve lo que se está tocando', async () => {
+    await phones(async (p, width) => {
+      await finger(p, [(await spots(p, '.chips .chip'))[0]]); await next(p); await p.waitForSelector('.taster');
+      const y = (selector) => p.locator(selector).first().evaluate((e) => e.getBoundingClientRect().y);
+      /** Con la página bajada, pulsa y comprueba que el botón sigue en su sitio. */
+      const still = async (selector, times = 1) => {
+        await p.evaluate(() => scrollTo(0, 140)); await p.waitForTimeout(60); const [at] = await spots(p, selector), before = await y(selector);
+        assert.ok(await p.evaluate(() => scrollY) > 100 && before > 0, `${width}: ${selector} bajada`);
+        await taps(p, Array(times).fill(at), 200); assert.equal(await y(selector), before, `${width}: ${selector}`);
+      };
+      const more = async (n) => { for (let i = 0; i < n; i++) await p.press('[aria-label="Más: Platos"]', 'Enter'); };
+      await more(3); await still('[aria-label="Menos: Platos"]', 3); assert.equal((await draft(p)).visit.starters.length, 1);
+      await more(3); await still('.segmented [aria-pressed=false]'); assert.equal((await draft(p)).visit.starters.length, 0);
+      await next(p); await p.click('text=Para compartir'); await more(3); await still('.segmented [aria-pressed=false]'); assert.equal((await draft(p)).visit.mainShared, false);
+      // En el paso siguiente no queda hueco de más.
+      await next(p); await p.click('text=Sin postre'); await next(p); await p.press('.rate-foot >> text=Atrás', 'Enter');
+      assert.ok(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), `${width}: hueco`);
+    });
   });
 });

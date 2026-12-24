@@ -301,8 +301,9 @@ await run(async () => {
     assert.equal(await ana.inputValue('text=Nombre >> input'), 'Mi cambio');
     await ana.reload(); await ana.waitForSelector('.editing');
     assert.equal(await ana.locator('dialog').count(), 0);
-    // Si vuelve a cambiar, vuelve a avisar.
-    await remote({ note: 'Ajena 2' });
+    // Si vuelve a cambiar, vuelve a avisar. Aparece sin tocar nada: recién salido, un dedo que iba a otra cosa no elige por la persona.
+    await ana.evaluate(() => { new MutationObserver((_, o) => { const all = [...document.querySelectorAll('dialog .actions .btn')]; if (all.length) { globalThis.born = all.map((b) => b.disabled); o.disconnect(); } }).observe(document.body, { childList: true, subtree: true }); });
+    await remote({ note: 'Ajena 2' }); await ana.waitForSelector('text=Esta visita ha cambiado'); assert.deepEqual(await ana.evaluate(() => globalThis.born), [true, true]);
     await ana.click('text=Editar la versión actual');
     assert.equal(await ana.inputValue('text=Nombre >> input'), 'Bar "El Ñu"');
     assert.equal((await local(ana)).draft.visit.note, 'Ajena 2');
@@ -409,7 +410,8 @@ await run(async () => {
     await ana.waitForSelector('text=2 comensales');
     await a11y(ana, 'comensal eliminado');
     await ana.click('.chip >> text=Comensal eliminado'); await ana.waitForSelector('text=1 comensal');
-    assert.equal(await ana.locator('.chip >> text=Comensal eliminado').count(), 0);
+    // Su sitio se queda, para que los demás no se muevan, pero ya no se puede elegir.
+    assert.ok(await ana.locator('.chip', { hasText: 'Comensal eliminado' }).isDisabled());
     await ana.fill('text=¿Falta alguien? >> input', 'Sustituto'); await ana.click('text=Añadir'); await ana.waitForSelector('text=2 comensales');
     for (let i = 0; i < 5; i++) await next(ana);
     await ana.click('text=Guardar así');
@@ -1078,6 +1080,80 @@ await run(async () => {
     await other.fill('.join input', 'Alba Ruiz'); await other.click('text=Unirme como Alba Ruiz'); await other.waitForSelector('.switcher >> text=Cuadrilla');
     assert.deepEqual(await people(), ['Alba', 'Alba Ruiz', 'brúno']);
     await Promise.all([page, bruno, other].map((p) => p.context().close()));
+  });
+
+  await step('con red lenta, lo que se escribe mientras responde el servidor no se borra', async () => {
+    const { page, gid } = await group('Nora', 'Despacio');
+    /** Deja la próxima escritura esperando hasta que se suelte. */
+    const hold = async () => { let free; const gate = new Promise((ok) => { free = ok; }); await page.route('**/api/groups/**', async (r) => { if (r.request().method() !== 'GET') await gate; await r.continue(); }); return async () => { free(); await page.waitForLoadState('networkidle'); await page.waitForTimeout(300); await page.unroute('**/api/groups/**'); }; };
+    const adding = async (field) => {
+      for (const [name, next] of [['Uno', 'Dos'], ['Dos', '']]) {
+        const go = await hold(); await page.fill(field, name); await page.click('text="Añadir"'); await page.fill(field, next || name); await go();
+        assert.equal(await page.inputValue(field), next, name);
+      }
+    };
+    await page.click('nav >> text=Grupo'); await adding('text=Añadir a alguien >> input');
+    // Se abre la ficha de otra persona antes de que responda la primera.
+    const sheet = async (name) => { await page.click(`li:has-text("${name}") >> text=Gestionar`); await page.waitForSelector(`dialog h2 >> text=${name}`); }, go = await hold();
+    await sheet('Uno'); await page.fill('dialog input', 'Unai'); await page.click('dialog >> text=Guardar'); await page.click('dialog [aria-label=Cerrar]'); await sheet('Dos'); await page.fill('dialog input', 'Dosi'); await go();
+    assert.equal(await page.inputValue('dialog input'), 'Dosi'); await page.waitForSelector('li >> text=Unai'); await page.click('dialog [aria-label=Cerrar]');
+    for (const p of (await call(page, 'GET', `/groups/${gid}`)).body.people.filter((p) => !p.isMe)) await call(page, 'DELETE', `/groups/${gid}/people/${p.id}`);
+    await page.reload(); await page.waitForSelector('.tabs'); await plus(page); await fill(page, 'Casa Lenta'); await next(page); await adding('text=¿Falta alguien? >> input');
+    // Y quien llega se pone detrás: los demás no cambian de sitio.
+    assert.deepEqual(await page.locator('.chips .chip').allTextContents(), ['Nora', 'Uno', 'Dos']);
+    await page.fill('text=¿Falta alguien? >> input', 'Ada'); await page.click('text="Añadir"'); await page.waitForSelector('text=3 comensales');
+    assert.deepEqual(await page.locator('.chips .chip').allTextContents(), ['Nora', 'Uno', 'Dos', 'Ada']);
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
+  });
+
+  await step('borrar con red lenta no saca de la pantalla a la que se ha ido después', async () => {
+    const { page, gid } = await group('Olga', 'Borrados');
+    const me = (await call(page, 'GET', `/groups/${gid}`)).body.people[0].id, id = crypto.randomUUID();
+    await call(page, 'PUT', `/groups/${gid}/visits/${id}`, { baseVersion: 0, visit: { id, restaurant: 'Casa Borrada', category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1_700_000_000_000, diners: [me], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Uno', dinerId: me, scores: {}, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: null, note: '' } });
+    await page.reload(); await page.click('text=Casa Borrada');
+    let free; const gate = new Promise((ok) => { free = ok; });
+    await page.route('**/visits/*', async (r) => { if (r.request().method() === 'DELETE') await gate; await r.continue(); });
+    await page.click('text=Borrar'); await page.click('dialog >> text=Borrar visita'); await page.click('dialog [aria-label=Cerrar]'); await page.click('nav >> text=Ranking'); free();
+    await visibleToast(page, 'Visita en la papelera'); assert.equal(new URL(page.url()).pathname, '/ranking');
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
+  });
+
+  await step('una fecha imposible ya guardada no deja la app en blanco, y se puede corregir', async () => {
+    const page = await device(); await login(page, 'Ana'); await page.waitForSelector('.diary');
+    await page.route('**/api/groups/fundadores', async (r) => { const response = await r.fetch(), json = await response.json(); for (const v of json.visits) if (v.id === 'v1') v.visitedAt = 9e15; await r.fulfill({ response, json }); });
+    await page.reload(); await page.waitForSelector('.month >> text=Sin fecha'); await page.click('text=Bar "El Ñu"'); await page.waitForSelector('.hero >> text=Sin fecha');
+    await page.click('text=Editar visita'); await page.waitForSelector('.editing >> text=Sin fecha'); await next(page); assert.equal(await page.textContent('h1'), 'Restaurante');
+    await page.fill('[type=date]', '2024-05-01'); await next(page); assert.equal(await page.textContent('h1'), 'Mesa');
+    for (const path of ['/ranking', '/cuenta', '/grupo']) { await page.goto(BASE + path); await page.waitForSelector('.tabs'); }
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
+  });
+
+  await step('una copia grande se importa por partes, y si se corta sigue donde estaba', async () => {
+    const { page, gid } = await group('Pablo', 'Mudanza');
+    const mine = (await call(page, 'GET', `/groups/${gid}`)).body.people[0], count = async () => (await server(page, gid)).length, sizes = [];
+    const visit = (i, o = {}) => ({ id: `mudanza-${i}`, restaurant: `Sitio ${i}`, category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1_700_000_000_000 + i, diners: [mine.id], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Uno', dinerId: mine.id, scores: { [mine.id]: 7 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: null, note: '', ...o });
+    const send = (visits) => page.setInputFiles('input[type=file]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ people: [mine], visits })) });
+    let failAt = 0;
+    await page.route('**/import', async (r) => { const { visits, check } = r.request().postDataJSON(); sizes.push(check ? -visits.length : visits.length); if (sizes.length === failAt) await r.abort(); else await r.continue(); });
+    const many = Array.from({ length: 60 }, (_, i) => visit(i));
+    await page.click('nav >> text=Cuenta');
+    // La última no vale: no entra ninguna.
+    await send([...many, visit(60, { city: '' })]); await visibleToast(page, '«Sitio 60»: Falta la ciudad'); assert.equal(await count(), 0);
+    sizes.length = 0; failAt = 5; await send(many); await visibleToast(page, 'Solo ha entrado una parte: 25 visitas'); assert.deepEqual([await count(), sizes], [25, [-25, -25, -10, 25, 25]]);
+    failAt = 0; await send(many); await visibleToast(page, 'Añadido: 35 visitas'); assert.equal(await count(), 60);
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
+  });
+
+  await step('a 320 px, en el ranking se corta la ciudad y no de cuántas visitas es la media', async () => {
+    const { page, gid } = await group('Queta', 'Media'), me = (await call(page, 'GET', `/groups/${gid}`)).body.people[0].id;
+    for (let i = 0; i < 3; i++) { const id = crypto.randomUUID(); await call(page, 'PUT', `/groups/${gid}/visits/${id}`, { baseVersion: 0, visit: { id, restaurant: 'Casa Media', category: 'Hamburguesería', city: 'Santiago de Compostela y alrededores', country: 'España', visitedAt: 1_700_000_000_000 + i, diners: [me], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Smash', dinerId: me, scores: { [me]: 7 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: null, note: '' } }); }
+    await page.setViewportSize({ width: 320, height: 640 }); await page.goto(`${BASE}/ranking`);
+    for (const tab of ['Restaurantes', 'Platos']) {
+      await page.click(`.segmented >> text=${tab}`); await page.waitForSelector('.board small >> text=media de 3 visitas'); await shot(page, `media-${tab}`);
+      const [end, box, cut, names] = await page.locator('.board small').first().evaluate((e) => { const r = document.createRange(), w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let last; while (w.nextNode()) last = w.currentNode; r.selectNodeContents(last); const line = e.querySelector('.about span:nth-child(2)'); return [r.getBoundingClientRect().right, e.getBoundingClientRect().right, !!line && line.scrollWidth > line.clientWidth, !!line && line.previousSibling.scrollWidth <= line.previousSibling.clientWidth]; });
+      assert.ok(end <= box + 0.5, `${tab}: se corta`); assert.ok(cut && names, `${tab}: solo cede la ciudad`);
+    }
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
   });
 
   await step('un fichero que no existe da 404 y no se guarda; las rutas de la app siguen abriendo', async () => {
