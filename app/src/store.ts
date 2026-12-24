@@ -26,13 +26,15 @@ const STALE = -1;
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
+/** AbortSignal.timeout no existe en iOS 15. */
+const timeout = (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response, json: any;
   pull();
   const user = state.me?.user?.id;
   try {
     // Con mala cobertura una petición puede no responder nunca. Una copia grande tarda más en subir.
-    r = await fetch('/api' + path, { method, signal: AbortSignal.timeout(path.endsWith('/import') ? 90_000 : 20_000), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
+    r = await fetch('/api' + path, { method, signal: timeout(path.endsWith('/import') ? 90_000 : 20_000), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
     json = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   } catch {
     throw new ApiError(0, OFFLINE);
@@ -59,6 +61,8 @@ let seen = new Map<string, string>();
 const unsaved = new Set<string>();
 /** Lo ya sustituido que sigue en localStorage, por clave, hasta que quepa la visita (su identificador) que lo sustituye. */
 const held = new Map<string, string>();
+/** Nada de lo escrito está solo en memoria. */
+export const allSaved = () => ![...unsaved].some((k) => k !== KEY);
 const waits = (id: string) => state.pending.some((p) => p.visit.id === id && unsaved.has(p.key));
 
 const onDisk = () => {
@@ -68,10 +72,12 @@ const onDisk = () => {
 };
 /** Algo ilegible en una clave no impide leer las demás. */
 const parse = <T,>(raw: string | undefined): T | undefined => { try { return raw === undefined ? undefined : JSON.parse(raw); } catch { return undefined; } };
-function write(key: string, value: unknown) {
+/** Si cabe. Si no, lo que hubiera en esa clave sigue ahí. */
+function fits(key: string, value: unknown) {
   const raw = JSON.stringify(value);
-  try { localStorage.setItem(key, raw); seen.set(key, raw); unsaved.delete(key); return true; } catch { unsaved.add(key); return false; }
+  try { localStorage.setItem(key, raw); seen.set(key, raw); unsaved.delete(key); return true; } catch { return false; }
 }
+const write = (key: string, value: unknown) => fits(key, value) || (unsaved.add(key), false);
 const drop = (key: string) => { localStorage.removeItem(key); seen.delete(key); unsaved.delete(key); held.delete(key); };
 const shared = () => Object.fromEntries(SHARED.map((k) => [k, state[k]]));
 /** Sin sitio, se quita antes lo que se puede volver a descargar. */
@@ -96,23 +102,27 @@ function migrate(old: { me?: Me | null; pending?: Omit<Pending, 'key' | 'at'>[];
 /** Recoge lo que haya guardado otra pestaña. El grupo elegido es de cada una. */
 function pull(first = false) {
   try {
-    const now = onDisk(), changed = (k: string) => !unsaved.has(k) && now.get(k) !== seen.get(k), before = seen;
+    // Lo que ha escrito otra pestaña es posterior a lo que aquí no cupo. Que falte algo que aquí no cupo no dice nada.
+    const now = onDisk(), changed = (k: string) => now.get(k) !== seen.get(k) && (now.has(k) || !unsaved.has(k)), before = seen;
     let old: Parameters<typeof migrate>[0] | undefined;
-    if (changed(KEY)) {
+    // Con la misma cuenta, lo descargado que no cupo es mejor que lo que haya: la otra pestaña puede haberlo quitado para hacer sitio.
+    if (now.get(KEY) !== seen.get(KEY) && !(unsaved.has(KEY) && state.me?.user?.id === parse<Partial<State>>(now.get(KEY))?.me?.user?.id)) {
+      unsaved.delete(KEY);
       const { gid = state.gid, pending, draft, ...saved } = parse<Partial<State>>(now.get(KEY)) ?? {};
       state = { ...state, me: null, data: {}, ...saved, gid: first ? gid : state.gid };
       old = { me: state.me, pending, draft };
     }
-    if (changed(DRAFT)) state = { ...state, draft: parse<Draft>(now.get(DRAFT)) ?? null };
+    if (changed(DRAFT)) { unsaved.delete(DRAFT); state = { ...state, draft: parse<Draft>(now.get(DRAFT)) ?? null }; }
     if ([...now.keys()].some((k) => k.startsWith(SAVE) && changed(k)) || state.pending.some((p) => changed(p.key))) {
       const kept = new Map(state.pending.map((p) => [p.key, p]));
       const read = [...now].flatMap(([k, raw]) => {
-        if (!k.startsWith(SAVE) || unsaved.has(k)) return [];
+        if (!k.startsWith(SAVE)) return [];
         if (kept.has(k) && raw === before.get(k)) return [kept.get(k)!];
         const p = parse<Pending>(raw);
         return p ? [{ ...p, key: k }] : [];
       });
-      state = { ...state, pending: latest([...read, ...state.pending.filter((p) => unsaved.has(p.key))]) };
+      state = { ...state, pending: latest([...state.pending.filter((p) => unsaved.has(p.key)), ...read]) };
+      for (const k of unsaved) if (k.startsWith(SAVE) && !state.pending.some((p) => p.key === k)) unsaved.delete(k);
       // Lo que ya tiene una versión posterior no hace falta.
       for (const p of read) if (!state.pending.includes(p)) { if (waits(p.visit.id)) held.set(p.key, p.visit.id); else { localStorage.removeItem(p.key); now.delete(p.key); } }
     }
@@ -129,7 +139,7 @@ export const useStore = () => useSyncExternalStore((f) => { listeners.add(f); re
 function writePending(p: Pending) {
   if (write(p.key, p)) return;
   const old = [...held].find(([k, id]) => id === p.visit.id && k !== DRAFT && seen.has(k))?.[0], over = old && { ...p, key: old };
-  if (!over || !write(over.key, over)) return void make(p.key, p);
+  if (!over || !fits(over.key, over)) return void make(p.key, p);
   held.delete(over.key); unsaved.delete(p.key);
   state = { ...state, pending: state.pending.map((x) => (x === p ? over : x)) };
 }
@@ -154,7 +164,7 @@ export function set(change: Partial<State> | ((s: State) => Partial<State>)) {
       if (state.draft && todo.has(DRAFT)) { if (held.has(DRAFT)) unsaved.add(DRAFT); else make(DRAFT, state.draft); }
       if (todo.has(KEY) || seen.get(KEY) !== whole) write(KEY, shared());
     } catch { /* Sin acceso a localStorage: solo hay memoria. */ }
-    if (('pending' in patch || 'draft' in patch) && [...unsaved].some((k) => k !== KEY)) state = { ...state, toast: { text: 'El móvil no tiene espacio: no cierres la app sin conexión.', id: Date.now() } };
+    if (('pending' in patch || 'draft' in patch) && !allSaved()) state = { ...state, toast: { text: 'El móvil no tiene espacio: no cierres la app sin conexión.', id: Date.now() } };
   }
   listeners.forEach((f) => f());
 }

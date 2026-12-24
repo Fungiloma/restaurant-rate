@@ -9,10 +9,10 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "vite build && node scripts/build-sw.mjs",
+    "build": "vite build && node scripts/build-sw.mjs && node scripts/safari.mjs",
     "dev": "npm run build && wrangler d1 migrations apply DB --local && wrangler dev --var DEV_LOGIN:1",
     "check": "npm run typecheck && npm test && npm run build",
-    "e2e": "node tests/e2e.mjs && node tests/e2e-fallos.mjs"
+    "e2e": "node tests/e2e.mjs && node tests/e2e-fallos.mjs && node tests/e2e-tactil.mjs && node tests/e2e-versiones.mjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",

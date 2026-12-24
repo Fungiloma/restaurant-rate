@@ -262,7 +262,8 @@ await run(async () => {
     await ana.goto(`${BASE}/visita/fundadores/v1`); await ana.click('text=Editar visita');
     await ana.waitForSelector('.editing >> text=Bar "El Ñu"');
     await a11y(ana, 'editar');
-    await next(ana); await ana.goBack();
+    // El primer «atrás» es el del formulario.
+    await next(ana); await ana.goBack(); await ana.waitForSelector('h1 >> text=Restaurante'); await ana.goBack(); await ana.waitForSelector('text=Editar visita');
     await remote({ note: 'De otra persona' });
     await ana.waitForSelector('text=De otra persona');
     await ana.click('text=Editar visita');

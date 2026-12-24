@@ -244,11 +244,13 @@ test('con la sesión caducada se refresca lo público y se conserva lo pendiente
 });
 
 test('una petición que no responde se corta', async () => {
-  const cut = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => { const c = new AbortController(); setTimeout(() => c.abort(), 20); return c.signal; });
   vi.stubGlobal('fetch', (_: string, init: RequestInit) => new Promise((_ok, no) => init.signal?.addEventListener('abort', () => no(new Error('cortada')))));
   const a = await tab();
-  await expect(a.api('GET', '/me')).rejects.toMatchObject({ status: 0 });
-  expect(cut).toHaveBeenCalled();
+  // Como en iOS 15.
+  vi.stubGlobal('AbortSignal', {}); vi.useFakeTimers();
+  const answer = expect(a.api('GET', '/me')).rejects.toMatchObject({ status: 0 });
+  await vi.advanceTimersByTimeAsync(20_000);
+  await answer;
 });
 
 test('lo guardado con el formato anterior se lee, aunque su grupo ya no esté', async () => {
@@ -290,6 +292,42 @@ test('con el móvil lleno, lo que guarde otra pestaña no borra lo que solo est�
   b.set({ gid: 'g2' }); b.set({ draft: null });
   a.set({ syncing: false });
   expect(a.get().pending).toMatchObject([{ visit: { note: 'sin sitio' } }]);
+});
+
+test('dos pestañas con el móvil lleno y la misma visita: queda la última guardada', async () => {
+  const a = await tab();
+  await a.sync();
+  down = true;
+  a.saveVisit('g1', visit('v1', 'primera'), 0);
+  const b = await tab();
+  // En una no cabe nada, ni encima de la anterior; la otra sí puede escribir encima.
+  full = true; a.saveVisit('g1', visit('v1', 'segunda'), 0);
+  full = false; quota = size() + 600; b.saveVisit('g1', visit('v1', 'tercera'), 0);
+  expect(kept()).toEqual(['tercera']);
+  a.set({}); expect(a.get().pending.map((p) => p.visit.note)).toEqual(['tercera']);
+  quota = Infinity; a.set({ gid: 'g1' }); b.set({ gid: 'g1' });
+  expect(kept()).toEqual(['tercera']);
+  expect(a.allSaved()).toBe(true);
+  // Y al revés: la que no cabía es la última.
+  full = true; a.saveVisit('g1', visit('v1', 'cuarta'), 0); b.set({});
+  full = false; a.set({ gid: 'g1' }); b.set({});
+  expect([kept(), b.get().pending.map((p) => p.visit.note)]).toEqual([['cuarta'], ['cuarta']]);
+  await b.sync(); down = false; await b.sync(); a.set({});
+  expect([saved.get('v1')!.visit.note, a.get().pending, stored().pending]).toEqual(['cuarta', [], []]);
+});
+
+test('dos pestañas con el móvil lleno: del borrador y de la sesión también vale lo último', async () => {
+  const a = await tab(), draft = (note: string) => ({ by: { id: 'u', name: 'U' }, gid: 'g1', visit: visit('v1', note), baseVersion: 0, step: 1 });
+  await a.sync(); a.set({ draft: draft('uno') });
+  const b = await tab();
+  full = true; a.set({ draft: draft('dos'), gid: 'g2' });
+  // Que la otra no haya cambiado nada no quita lo que está solo en memoria.
+  b.set({}); a.set({}); expect(a.get().draft!.visit.note).toBe('dos');
+  full = false; b.set({ draft: draft('tres') });
+  a.set({ gid: 'g1' }); expect([a.get().draft!.visit.note, stored().draft.visit.note]).toEqual(['tres', 'tres']);
+  full = true; a.set({ gid: 'g2' }); full = false;
+  b.clearLocal(); a.set({ toast: null });
+  expect([a.get().me, disk.get(KEY) ? stored().me : null]).toEqual([null, null]);
 });
 
 test('los datos del grupo de un borrador se conservan aunque el grupo desaparezca', async () => {

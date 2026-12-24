@@ -143,7 +143,7 @@ output { font-weight: 750; font-variant-numeric: tabular-nums; min-width: 3.1em;
 .slider input[type=range] { appearance: none; background: none; --track: linear-gradient(90deg, var(--ink) var(--p), var(--sunk) var(--p)); }
 .slider input::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--track); } .slider input::-moz-range-track { height: 10px; border-radius: 5px; background: var(--track); }
 .slider input::-webkit-slider-thumb { appearance: none; width: 28px; height: 28px; margin-top: -9px; border-radius: 50%; background: var(--card); border: 3px solid var(--ink); } .slider input::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: var(--card); border: 3px solid var(--ink); }
-.slider { display: flex; align-items: center; gap: 12px; } .slider input { flex: 1; min-width: 0; height: 44px; accent-color: var(--brand); margin: 0; touch-action: pan-y; }
+.slider { display: flex; align-items: center; gap: 12px; } .slider label { position: relative; display: flex; flex: 1; min-width: 0; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; } .slider input { flex: 1; min-width: 0; height: 44px; accent-color: var(--brand); margin: 0; pointer-events: none; }
 .round { width: 44px; height: 44px; border-radius: 50%; background: var(--sunk); display: grid; place-items: center; flex: none; padding: 0; } .round .icon { width: 18px; }
 .stepper { display: flex; align-items: center; gap: 12px; font-weight: 600; } .stepper span { flex: 1; } .stepper output { min-width: 1.5em; text-align: center; }
 .rate-foot { position: sticky; bottom: 0; display: flex; gap: 10px; margin: auto -16px 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); } .rate-foot .primary { flex: 1; }
@@ -210,6 +210,8 @@ output { font-weight: 750; font-variant-numeric: tabular-nums; min-width: 3.1em;
 @media (min-width: 720px) { .sheet { margin: auto; border-radius: 20px; } }
 @media (prefers-reduced-motion: no-preference) { .sheet { animation: rise .22s ease-out; } .bar i { transition: width .3s; } @keyframes rise { from { transform: translateY(32px); opacity: 0; } } }
 html { background: var(--bg); overflow-x: clip; }
+/* Solo se ve si el resto de la app no termina de llegar. */
+.waiting { padding: 30vh 24px 0; text-align: center; visibility: hidden; animation: late 0s 6s forwards; } @keyframes late { to { visibility: visible; } }
 /* Texto ampliado en el navegador: en una consulta de medios, `em` es ese tamaño. Lo que iba en columnas pasa a filas. */
 @media (max-width: 19em) {
   .title, .rank-top, .plain li, .taster-head, .stepper, .course > header, .plate > header { flex-wrap: wrap; } .switcher { max-width: 100%; }

@@ -40,8 +40,8 @@ function readStore() {
     localStorage.setItem('restaurant-rater', JSON.stringify(s));
   };
 }
-export const device = async (colorScheme = 'light') => {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-ES', colorScheme, reducedMotion: 'reduce' });
+export const device = async (colorScheme = 'light', more = {}) => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-ES', colorScheme, reducedMotion: 'reduce', ...more });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   await ctx.addInitScript(readStore);

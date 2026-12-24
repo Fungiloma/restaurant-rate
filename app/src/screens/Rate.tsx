@@ -6,7 +6,7 @@ import { CATEGORIES } from '../../shared/visit.ts';
 import { useCities } from '../cities.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
-import { focusOn, go } from '../router.ts';
+import { focusOn, go, useBack } from '../router.ts';
 import { addPerson, claimDraft, editDraft, foreign, get, isEdit, openDraft, owner, sameAsBefore, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
@@ -41,7 +41,7 @@ function CityField({ city, country, known, onChange }: { city: string; country: 
   };
   return (
     <div className="city">
-      <label>Ciudad<input value={city} maxLength={80} autoComplete="off" role="combobox" aria-expanded={rows > 0} aria-controls="cities" aria-autocomplete="list" aria-activedescendant={rows ? `city-${at}` : undefined}
+      <label>Ciudad<input value={city} maxLength={80} autoComplete="off" enterKeyHint="done" role="combobox" aria-expanded={rows > 0} aria-controls="cities" aria-autocomplete="list" aria-activedescendant={rows ? `city-${at}` : undefined}
         ref={input} onFocus={() => { entering.current = true; replace(); }} onClick={() => { replace(); entering.current = false; }}
         onKeyDown={keys} onChange={(e) => { entering.current = false; setActive(0); setFree(false); onChange({ city: e.target.value, country: '' }); }} /></label>
       {country && !free && <p className="hint">{country}</p>}
@@ -59,15 +59,17 @@ function CityField({ city, country, known, onChange }: { city: string; country: 
 function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person[]; onChange: (p: Plate) => void }) {
   return (
     <fieldset className="plate-edit">
-      <input className="plate-name" value={plate.name} maxLength={120} aria-label="Nombre del plato" onFocus={(e) => e.target.select()} onChange={(e) => onChange({ ...plate, name: e.target.value })} />
+      <input className="plate-name" value={plate.name} maxLength={120} enterKeyHint="done" aria-label="Nombre del plato" onFocus={(e) => e.target.select()} onChange={(e) => onChange({ ...plate, name: e.target.value })} />
       {people.map((p) => {
         const skipped = plate.skipped.includes(p.id), n = plate.scores[p.id];
+        const head = (seen = n) => (
+          <div className="taster-head"><span>{p.name}</span>
+            <button type="button" className="chip small" aria-pressed={skipped} onClick={() => onChange({ ...plate, skipped: skipped ? plate.skipped.filter((x) => x !== p.id) : [...plate.skipped, p.id] })}>No probó</button>
+            <output className={seen === undefined || skipped ? 'none' : tone(seen)}>{skipped ? '–' : fmt(seen ?? DEFAULT_SCORE)}</output></div>
+        );
         return (
           <div className="taster" key={p.id} data-skipped={skipped}>
-            <div className="taster-head"><span>{p.name}</span>
-              <button type="button" className="chip small" aria-pressed={skipped} onClick={() => onChange({ ...plate, skipped: skipped ? plate.skipped.filter((x) => x !== p.id) : [...plate.skipped, p.id] })}>No probó</button>
-              <output className={n === undefined || skipped ? 'none' : tone(n)}>{skipped ? '–' : fmt(n ?? DEFAULT_SCORE)}</output></div>
-            {!skipped && <Slider label={`${plate.name}, ${p.name}`} min={0} max={10} value={n ?? DEFAULT_SCORE} onChange={(x) => onChange({ ...plate, scores: { ...plate.scores, [p.id]: x } })} />}
+            {skipped ? head() : <Slider label={`${plate.name}, ${p.name}`} min={0} max={10} value={n ?? DEFAULT_SCORE} head={head} onChange={(x) => onChange({ ...plate, scores: { ...plate.scores, [p.id]: x } })} />}
           </div>
         );
       })}
@@ -96,7 +98,7 @@ export function Rate({ data }: { data: GroupData }) {
   const [untouched, setUntouched] = useState(0);
   const [adding, setAdding] = useState({ id: '', name: '' });
   const [busy, run] = useAction();
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null), form = useRef<HTMLFormElement>(null);
   const step = draft?.step ?? 0;
   useEffect(() => { scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
   // La visita ha cambiado desde que se empezó a editar: sin nada escrito se abre la actual; si no, se pregunta.
@@ -104,6 +106,9 @@ export function Rate({ data }: { data: GroupData }) {
   const reopen = newer && unchanged(draft!), same = newer && !reopen && sameAsBefore(draft!, newer);
   const restart = () => set((s) => (newer && s.draft?.visit.id === newer.id ? { draft: editDraft(s.draft.gid, newer, s.draft.step) } : {}));
   useEffect(() => { if (reopen) restart(); else if (same) set((s) => (s.draft?.visit.id === newer.id ? { draft: { ...s.draft, baseVersion: newer.version } } : {})); }, [reopen, same]);
+  // El «atrás» del móvil es el «Atrás» del formulario. Desde el primer paso sale, y el borrador se queda.
+  const back = useRef(() => {});
+  useBack(draft && step > 0 && !foreign(s, draft) ? () => back.current() : undefined);
   if (!draft) return null;
   if (foreign(s, draft)) return <Foreign draft={draft} />;
 
@@ -138,6 +143,7 @@ export function Rate({ data }: { data: GroupData }) {
     }
     change((d) => ({ visit: { ...d.visit, mains: d.visit.mainShared ? (d.visit.mains.length ? d.visit.mains : [newPlate('Principal 1')]) : individual(d.visit, name) }, step: to }));
   };
+  back.current = () => move(step - 1);
   const fill = (): [VisitInput, number] => {
     const w = finished(v, name);
     let n = 0;
@@ -157,7 +163,13 @@ export function Rate({ data }: { data: GroupData }) {
     else saveVisit(draft.gid, visit, draft.baseVersion);
     go(detail, true);
   };
-  /** Al enviar se suelta el foco (main.tsx), así que el diálogo no sabe a qué botón devolverlo. */
+  const advance = () => {
+    if (!form.current!.reportValidity()) return;
+    // Se cierra el teclado antes: si el botón desaparece con el foco dentro, algunos móviles dejan la página encogida.
+    (document.activeElement as HTMLElement | null)?.blur();
+    step < 5 ? move(step + 1) : save();
+  };
+  /** Al enviar se suelta el foco, así que el diálogo no sabe a qué botón devolverlo. */
   const review = () => { setUntouched(0); focusOn('.rate-foot .primary'); };
   const add = () => run(async () => {
     await addPerson(draft.gid, adding);
@@ -179,14 +191,15 @@ export function Rate({ data }: { data: GroupData }) {
   const adjust = (id: string, k: 'service' | 'price', n: number) => patch((d) => ({ adjustments: { ...d.adjustments, [id]: { service: 0, price: 0, ...d.adjustments[id], [k]: n } } }));
 
   return (
-    <form className="rate" onSubmit={(e) => { e.preventDefault(); step < 5 ? move(step + 1) : save(); }}>
+    // Sin botón de envío, «Intro» no puede avanzar ni guardar desde un campo, lo mande como lo mande cada teclado: solo cierra el teclado.
+    <form ref={form} className="rate" onSubmit={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === 'Enter' && !e.defaultPrevented && !e.nativeEvent.isComposing && (e.target as Element).matches('input:not([type=range])')) (e.target as HTMLElement).blur(); }}>
       <header className="topbar"><button type="button" className="icon-btn" onClick={exit} aria-label="Salir"><Icon name="close" /></button><span className="where">{data.group.name}</span></header>
       {edit && <p className="editing">Editas <strong>{was.restaurant}</strong>, del {fmtDate(was.visitedAt)}</p>}
       <ol className="steps" aria-label="Pasos">{STEPS.map((t, i) => <li key={t} data-done={i <= step} aria-current={i === step ? 'step' : undefined}><span className="sr">{t}</span></li>)}</ol>
       <h1 ref={heading} tabIndex={-1}>{STEPS[step]}</h1>
 
       {step === 0 && <>
-        <label>Nombre<input value={v.restaurant} maxLength={120} list="known" autoComplete="off" onChange={(e) => patch({ restaurant: e.target.value })} onBlur={complete} /></label>
+        <label>Nombre<input value={v.restaurant} maxLength={120} list="known" autoComplete="off" enterKeyHint="done" onChange={(e) => patch({ restaurant: e.target.value })} onBlur={complete} /></label>
         <datalist id="known">{known.map((p) => <option key={p.key} value={p.latest.restaurant}>{p.latest.city}</option>)}</datalist>
         <label>Cocina<select value={v.category} onChange={(e) => patch({ category: e.target.value })}><option value="">Elige una</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
         <CityField city={v.city} country={v.country} known={known.map((p) => ({ city: p.latest.city, country: p.latest.country, region: '' }))} onChange={patch} />
@@ -199,7 +212,7 @@ export function Rate({ data }: { data: GroupData }) {
           const on = v.diners.includes(p.id);
           return <button type="button" className="chip" key={p.id} aria-pressed={on} onClick={() => patch((d) => ({ diners: on ? d.diners.filter((x) => x !== p.id) : [...d.diners.filter((x) => x !== p.id), p.id] }))}>{on && <Icon name="check" />}{p.name}</button>;
         })}</div>
-        <div className="inline"><label>¿Falta alguien?<input value={adding.name} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding({ id: uid(), name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (adding.name.trim()) void add(); } }} /></label><button type="button" className="btn" disabled={busy || !adding.name.trim()} onClick={add}>Añadir</button></div>
+        <div className="inline"><label>¿Falta alguien?<input value={adding.name} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding({ id: uid(), name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && adding.name.trim()) { e.preventDefault(); void add(); } }} /></label><button type="button" className="btn" disabled={busy || !adding.name.trim()} onClick={add}>Añadir</button></div>
       </>}
 
       {step === 2 && course('starters', 'Entrante', 'Con entrantes', 'Sin entrantes')}
@@ -212,17 +225,17 @@ export function Rate({ data }: { data: GroupData }) {
       {step === 5 && <>
         {([['service', 'Servicio', SERVICE_MAX], ['price', 'Precio', PRICE_MAX]] as const).map(([k, title, max]) => (
           <fieldset className="plate-edit" key={k}><legend>{title}</legend><p className="hint">Suma o resta hasta {fmt(max)} puntos.</p>
-            {table.map((p) => { const n = v.adjustments[p.id]?.[k] ?? 0; return <div className="taster" key={p.id}><div className="taster-head"><span>{p.name}</span><output className={n > 0 ? 'top' : n < 0 ? 'bad' : 'none'}>{fmtDelta(n)}</output></div><Slider label={`${title}, ${p.name}`} min={-max} max={max} value={n} format={fmtDelta} onChange={(x) => adjust(p.id, k, x)} /></div>; })}
+            {table.map((p) => { const n = v.adjustments[p.id]?.[k] ?? 0; return <div className="taster" key={p.id}><Slider label={`${title}, ${p.name}`} min={-max} max={max} value={n} format={fmtDelta} head={(seen = n) => <div className="taster-head"><span>{p.name}</span><output className={seen > 0 ? 'top' : seen < 0 ? 'bad' : 'none'}>{fmtDelta(seen)}</output></div>} onChange={(x) => adjust(p.id, k, x)} /></div>; })}
           </fieldset>
         ))}
-        <label>Precio por persona (€)<input type="number" inputMode="decimal" min={0} max={10000} step="0.01" value={v.pricePerPerson ?? ''} onChange={(e) => patch({ pricePerPerson: e.target.value === '' ? null : e.target.valueAsNumber })} /></label>
+        <label>Precio por persona (€)<input type="number" inputMode="decimal" enterKeyHint="done" min={0} max={10000} step="0.01" value={v.pricePerPerson ?? ''} onChange={(e) => patch({ pricePerPerson: e.target.value === '' ? null : e.target.valueAsNumber })} /></label>
         <label>Comentario<textarea rows={4} maxLength={4000} value={v.note} placeholder="Lo mejor, lo peor, si volveríais…" onChange={(e) => patch({ note: e.target.value })} /></label>
       </>}
 
       <footer className="rate-foot">
         {/* Botones nuevos en cada paso: el segundo toque de un doble toque no pulsa los del siguiente (src/taps.ts). */}
         {step > 0 && <button type="button" className="btn" key={`atras-${step}`} onClick={() => move(step - 1)}>Atrás</button>}
-        <button className="btn primary" key={step}>{step < 5 ? 'Siguiente' : edit ? 'Guardar cambios' : 'Descubrir la nota'}</button>
+        <button type="button" className="btn primary" key={step} onClick={advance}>{step < 5 ? 'Siguiente' : edit ? 'Guardar cambios' : 'Descubrir la nota'}</button>
       </footer>
 
       {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}

@@ -12,7 +12,7 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
+import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
 import { Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -59,6 +59,8 @@ function App() {
     return () => { live = false; };
   }, [gid, path, loaded, missing, s.online]);
   useEffect(() => { if (section === 'puntuar' && !s.draft) go('/', true); }, [section, s.draft]);
+  // Ninguna hoja se queda tapando otra pantalla.
+  useEffect(() => { setGroups(false); setSignIn(false); setOther(false); }, [path]);
   useEffect(() => { if (new URLSearchParams(location.search).get('error')) { toast('No se ha podido iniciar sesión. Inténtalo otra vez.'); history.replaceState(null, '', path); } }, []);
 
   const [starting, setStarting] = useState(false);
@@ -148,4 +150,12 @@ startSync();
 void loadCities().then(() => set({}));
 // Cierra el teclado antes de enviar: si el botón se desactiva con el foco dentro, algunos móviles dejan la página encogida.
 addEventListener('submit', () => (document.activeElement as HTMLElement | null)?.blur(), true);
-if ('serviceWorker' in navigator && import.meta.env.PROD) void navigator.serviceWorker.register('/sw.js');
+// La versión nueva se abre cuando el service worker la tiene entera. A quien ya tiene la app abierta se le cambia al dejarla en segundo plano, y nunca con algo a medias.
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  const sw = navigator.serviceWorker;
+  let first = !sw.controller, ready = false;
+  const swap = () => { if (ready && document.hidden && /^\/(ranking|visita\/.*)?$/.test(location.pathname) && !document.querySelector('dialog[open]') && !get().syncing && allSaved()) location.reload(); };
+  sw.addEventListener('controllerchange', () => { ready = !first; first = false; swap(); });
+  // Una app instalada puede pasar días abierta sin que el navegador mire si hay otra versión.
+  void sw.register('/sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (document.hidden) swap(); else void r.update().catch(() => {}); }), () => {});
+}
