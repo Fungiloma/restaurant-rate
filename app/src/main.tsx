@@ -12,7 +12,7 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
+import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore, writes } from './store.ts';
 import { Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -85,8 +85,22 @@ function App() {
     if (!draft) {
       if (now.me && !now.me.user) return setSignIn(true);
       if (!group) return toast(error);
-      if (!['owner', 'member'].includes(group.role)) return toast(group.isPublic ? `En ${group.name} solo puntúan los fundadores. Crea tu grupo arriba.` : 'Solo puntúan los miembros del grupo');
-      set({ draft: newDraft(target()) });
+      let gid = target();
+      if (!writes(group)) {
+        const own = (now.me?.groups ?? []).filter(writes), [only] = own, what = own.length ? 'Cambia a uno de tus grupos arriba.' : 'Crea tu grupo arriba.';
+        // Con un solo grupo suyo no hay nada que elegir.
+        if (own.length !== 1) return toast(group.isPublic ? `En ${group.name} solo puntúan los fundadores. ${what}` : `Solo puntúan los miembros del grupo. ${what}`);
+        gid = only!.id;
+        if (!now.data[gid]) {
+          setStarting(true);
+          const loaded = await loadGroup(gid).then(() => true, (e: Error) => { toast(e.message); return false; });
+          setStarting(false);
+          if (!loaded || location.pathname !== path || document.querySelector('dialog[open]')) return;
+        }
+        selectGroup(gid);
+        toast(`Puntúas en ${only!.name}`);
+      }
+      set({ draft: newDraft(gid) });
     }
     go('/puntuar');
   };

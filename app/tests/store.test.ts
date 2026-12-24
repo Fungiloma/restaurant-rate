@@ -583,6 +583,88 @@ test('lo antiguo sin dueño no se pierde ni se sube hasta que alguien dice que e
   expect(a.get().pending).toEqual([]);
 });
 
+test('subir lo de otra cuenta no cambia el dueño hasta que el servidor la acepta, y no se ofrece a quien no puede', async () => {
+  const a = await tab(), other = { id: 'otra', name: 'Bruno', email: 'b@example.com' };
+  await a.sync();
+  down = true;
+  a.saveVisit('g1', visit('v1', 'de U'), 0); a.saveVisit('g2', visit('v2', 'privada'), 0); await a.sync();
+  down = false; user = other; groups = ['g1'];
+  await a.sync();
+  const mine = (id: string) => a.get().pending.find((p) => p.visit.id === id)!;
+  expect(['v1', 'v2'].map((id) => a.canUpload(a.get(), mine(id)))).toEqual([true, false]);
+  // Rechazada, o sin red: sigue siendo de quien era, y cerrar sesión no se la lleva.
+  await expect(a.claimPending(mine('v2'))).rejects.toThrow('Ese grupo no existe');
+  down = true; await expect(a.claimPending(mine('v1'))).rejects.toThrow('Sin conexión'); down = false;
+  expect(a.get().pending.map((p) => [p.visit.id, p.by?.id, p.error])).toEqual([['v1', 'u', undefined], ['v2', 'u', undefined]]);
+  await a.claimPending(mine('v1'));
+  expect([puts, a.get().pending.map((p) => p.visit.id)]).toEqual([['de U'], ['v2']]);
+  a.clearLocal();
+  expect(stored().pending.map((p: { visit: VisitInput }) => p.visit.id)).toEqual(['v2']);
+});
+
+test('al subir lo de otra cuenta, un conflicto avisa y se puede guardar encima', async () => {
+  const a = await tab();
+  await a.sync();
+  down = true; a.saveVisit('g1', visit('v1', 'de U'), 1); await a.sync();
+  down = false; user = { id: 'otra', name: 'Bruno', email: 'b@example.com' }; saved.set('v1', { visit: visit('v1', 'ajena'), version: 3 });
+  await a.sync();
+  const [p] = a.get().pending;
+  await expect(a.claimPending(p!)).rejects.toMatchObject({ status: 409 });
+  expect(a.get().pending).toEqual([p]);
+  await a.claimPending(p!, true);
+  expect([a.get().pending, saved.get('v1')]).toMatchObject([[], { visit: { note: 'de U' }, version: 4 }]);
+});
+
+test('el borrador de otra cuenta solo cambia de dueño si el servidor dice que se podrá guardar', async () => {
+  const a = await tab();
+  await a.sync();
+  a.set({ draft: { by: { id: 'u', name: 'U' }, gid: 'g2', visit: visit('v1', 'a medias'), baseVersion: 0, step: 1 } });
+  user = { id: 'otra', name: 'Bruno', email: 'b@example.com' };
+  await a.sync();
+  // Le han echado del grupo y este móvil aún no lo sabe.
+  groups = ['g1'];
+  await expect(a.claimDraft()).rejects.toThrow('Con tu cuenta no se puede guardar');
+  down = true; await expect(a.claimDraft()).rejects.toThrow('Sin conexión'); down = false;
+  expect(a.get().draft!.by!.id).toBe('u');
+  groups = ['g1', 'g2'];
+  await a.claimDraft();
+  expect(a.get().draft).toMatchObject({ by: { id: 'otra' }, visit: { note: 'a medias' } });
+});
+
+test('al volver a entrar, cada cuenta ve el grupo que tenía elegido', async () => {
+  const me = user, other = { id: 'otra', name: 'Bruno', email: 'b@example.com' };
+  let a = await tab();
+  await a.sync();
+  a.selectGroup('g2'); await a.sync();
+  // Caduca la sesión: solo queda lo público.
+  user = null; groups = ['g1']; await a.sync();
+  expect(a.get().gid).toBe('g1');
+  // En el mismo móvil entra otra persona, que no lo hereda.
+  user = other; groups = ['g1', 'g2']; a = await tab(); await a.sync();
+  expect(a.get().gid).toBe('g1');
+  a.clearLocal();
+  user = me; a = await tab(); await a.sync();
+  expect(a.get().gid).toBe('g2');
+  // Cerrándola, igual; y si ya no está en ese grupo, el primero.
+  a.clearLocal(); await a.sync();
+  expect(a.get().gid).toBe('g2');
+  a.clearLocal(); groups = ['g1']; await a.sync();
+  expect(a.get().gid).toBe('g1');
+  // Al borrar la cuenta no queda nada.
+  groups = ['g1', 'g2']; a.selectGroup('g2'); await a.sync(); a.clearLocal(true);
+  expect([...disk.keys()]).toEqual([]);
+});
+
+test('un precio con más de dos decimales se redondea al abrir la visita, también en un borrador ya guardado', async () => {
+  const v = { ...visit('v1'), pricePerPerson: 23.456 };
+  let a = await tab();
+  const draft = a.editDraft('g1', { ...v, score: 7, version: 1, createdBy: 'u', canEdit: true });
+  expect([draft.visit.pricePerPerson, draft.original!.pricePerPerson, a.unchanged(draft)]).toEqual([23.46, 23.46, true]);
+  disk.set(`${KEY}:borrador`, JSON.stringify({ ...draft, visit: v, original: v }));
+  a = await tab();
+  expect([a.get().draft!.visit.pricePerPerson, a.unchanged(a.get().draft!)]).toEqual([23.46, true]);
+});
+
 test('el borrador de otra cuenta, al guardarlo, sigue siendo de quien lo empezó', async () => {
   const a = await tab();
   await a.sync();

@@ -86,6 +86,18 @@ await run(async () => {
     assert.deepEqual(Object.values((await draft(page)).visit.adjustments), [{ service: 0.7, price: 1.45 }]);
   });
 
+  await step('«No probó» se marca y se desmarca con dos toques seguidos, y con el teclado no pierde el foco', async () => {
+    await page.press('.rate-foot >> text=Atrás', 'Enter'); assert.equal(await title(page), 'Postres');
+    const skip = page.locator('.taster-head .chip').first(), pressed = () => skip.getAttribute('aria-pressed'), before = await written(page);
+    await skip.evaluate((e) => { e.scrollIntoView({ block: 'center' }); globalThis.same = e; });
+    const { x, y, width, height } = await skip.boundingBox(), at = [x + width / 2, y + height / 2];
+    await finger(page, [at]); assert.equal(await pressed(), 'true'); assert.equal(await page.locator('.taster').first().locator('.slider').count(), 0);
+    await page.waitForTimeout(190); await finger(page, [at]); assert.equal(await pressed(), 'false');
+    await skip.focus();
+    for (const now of ['true', 'false']) { await page.keyboard.press('Space'); assert.deepEqual([await pressed(), await skip.evaluate((e) => e === globalThis.same && e === document.activeElement)], [now, true]); }
+    assert.equal(await written(page), before); await next(page);
+  });
+
   await step('«Intro» en un campo cierra el teclado: ni avanza ni guarda; en el botón, sí', async () => {
     const focused = () => page.evaluate(() => document.activeElement.tagName);
     const enter = async (selector, where) => { await page.locator(selector).first().focus(); await page.keyboard.press('Enter'); assert.equal(await title(page), where, selector); };

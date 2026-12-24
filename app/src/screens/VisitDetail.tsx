@@ -3,7 +3,7 @@ import { breakdown, plateScore } from '../../shared/scoring.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
 import { bestAndWorst, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
-import { api, claimPending, discardPending, editDraft, forcePending, foreign, get, loadGroup, openDraft, pendingOf, retryPending, set, toast, useAction, useStore } from '../store.ts';
+import { api, ApiError, canUpload, claimPending, discardPending, editDraft, forcePending, foreign, get, loadGroup, openDraft, pendingOf, retryPending, set, toast, useAction, useStore } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
@@ -12,6 +12,8 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const s = useStore();
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null);
   const [instead, setInstead] = useState(false);
+  // Al subir lo de otra cuenta, alguien la había cambiado: puede guardarse encima.
+  const [clash, setClash] = useState(false);
   const [share, shareSheet] = useShare('Enlace copiado');
   const [busy, run] = useAction();
   const v = data.visits.find((x) => x.id === id);
@@ -21,7 +23,8 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
 
   const b = breakdown(v);
   const zone = zoneOf(v.country, v.city);
-  const pending = pendingOf(s, id), alien = !!pending && foreign(s, pending);
+  const pending = pendingOf(s, id), alien = !!pending && foreign(s, pending), mine = !!pending && canUpload(s, pending);
+  const claim = () => run(() => claimPending(pending!, clash).catch((e) => { setClash(e instanceof ApiError && e.status === 409); throw e; }));
   const name = (pid: string) => personIn(data, pid).name;
   const { best, worst } = bestAndWorst([...v.starters, ...v.mains, ...v.desserts].map((p) => plateScore(p, v.diners)).filter((x) => x !== null));
   const tag = (score: number | null) => (score === null ? null : best(score) ? <span className="tag best">El mejor</span> : worst(score) && <span className="tag worst">El peor</span>);
@@ -79,8 +82,8 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       </div>
       {pending && (
         <div className={`notice ${pending.error || alien ? 'bad' : ''}`} role="status">
-          {alien ? <><strong>{pending.by ? `${pending.by.name} dejó ${s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita'} sin subir en este móvil.` : 'Esta visita se guardó en este móvil y no se sabe con qué cuenta.'}</strong> {pending.by ? 'Se subirá cuando vuelva a entrar con su cuenta. También puedes subirla con la tuya.' : 'Si es tuya, súbela.'}
-            <div className="actions"><button className="btn" disabled={busy} onClick={() => run(() => claimPending(pending))}>Subir con mi cuenta</button>
+          {alien ? <><strong>{pending.by ? `${pending.by.name} dejó ${s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita'} sin subir en este móvil.` : 'Esta visita se guardó en este móvil y no se sabe con qué cuenta.'}</strong> {pending.by ? `Se subirá cuando vuelva a entrar con su cuenta. ${mine ? 'También puedes subirla con la tuya.' : 'Con la tuya no se puede.'}` : mine ? 'Si es tuya, súbela.' : 'Con la tuya no se puede subir.'}{clash && ' Otra persona la ha cambiado: si guardas esta, sustituirá a la suya.'}
+            <div className="actions">{mine && <button className="btn" disabled={busy} onClick={claim}>{clash ? 'Guardar esta' : 'Subir con mi cuenta'}</button>}
               <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, pending.visit.restaurant)}>Descargar copia</button>
               <button className="btn" onClick={() => setConfirm('discard')}>Descartar</button></div></>
             : pending.error ? <><strong>No se ha podido subir.</strong> {pending.error}.

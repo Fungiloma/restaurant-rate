@@ -948,6 +948,50 @@ await run(async () => {
     await page.context().close();
   });
 
+  await step('lo que dejó otra cuenta no se ofrece subirlo ni seguirlo a quien no es del grupo', async () => {
+    const { page } = await group('Iria', 'Solo de Iria');
+    await page.route('**/visits/*', (r) => r.abort()); await plus(page); await fill(page, 'Casa Privada'); await finish(page, 'Iria'); await seen(page);
+    await page.waitForFunction(() => globalThis.stored().pending.length === 1);
+    await plus(page); await fill(page, 'Casa a Medias'); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador'); await page.waitForSelector('.notice.draft');
+    await page.context().clearCookies(); await page.unroute('**/visits/*'); await login(page, 'Tomás'); await page.waitForSelector('text=que no se guardaron con tu cuenta');
+    await page.click('.notice >> text=Casa Privada'); await page.waitForSelector('text=Con la tuya no se puede.'); await a11y(page, 'ficha ajena de otro grupo');
+    assert.equal(await page.locator('text=Subir con mi cuenta').count(), 0); assert.equal(await page.locator('text=Descargar copia').count(), 1);
+    await page.click('[aria-label=Volver]'); await page.click('.notice.draft'); await page.waitForSelector('text=Con la tuya no se puede guardar'); await a11y(page, 'borrador ajeno de otro grupo');
+    assert.equal(await page.locator('text=Seguir con mi cuenta').count(), 0);
+    // Cierra sesión y vuelve Iria: todo sigue ahí, en su grupo, y se sube.
+    await page.click('[aria-label=Salir]'); await page.click('nav >> text=Cuenta'); await page.click('text=Cerrar sesión'); await page.waitForSelector('.diary');
+    await login(page, 'Iria'); await page.waitForSelector('.switcher >> text=Solo de Iria'); await page.waitForFunction(() => !globalThis.stored().pending.length);
+    await page.waitForSelector('.diary >> text=Casa Privada'); await page.waitForSelector('.notice.draft >> text=Casa a Medias a medias');
+    await page.context().close();
+  });
+
+  await step('quien no puede puntuar en el grupo que ve va al suyo, si solo tiene uno', async () => {
+    const { page, gid } = await group('Valeria', 'Mesa de Valeria');
+    await page.click('.switcher'); await page.click('dialog .pick >> text=Constitución'); await page.waitForSelector('.diary');
+    await plus(page); await page.waitForSelector('.where >> text=Mesa de Valeria'); assert.equal((await local(page)).draft.gid, gid);
+    await page.click('[aria-label=Salir]'); await page.waitForSelector('.switcher >> text=Mesa de Valeria');
+    // Con dos no se elige por ella, y sin ninguno se le dice que lo cree.
+    await call(page, 'POST', '/groups', { name: 'Otra mesa' }); await page.click('.switcher'); await page.click('dialog .pick >> text=Constitución'); await page.waitForFunction(() => globalThis.stored().me.groups.length === 3);
+    await plus(page); await visibleToast(page, 'Cambia a uno de tus grupos arriba'); assert.equal(await page.locator('.rate').count(), 0);
+    await page.context().close();
+    const alone = await device(); await login(alone, 'Sola'); await alone.waitForSelector('.diary'); await plus(alone); await visibleToast(alone, 'Crea tu grupo arriba'); await alone.context().close();
+  });
+
+  await step('una visita importada con un precio de más decimales se puede editar', async () => {
+    const { page, gid } = await group('Zoe', 'Precios');
+    const [{ id: zoe, name }] = (await call(page, 'GET', `/groups/${gid}`)).body.people;
+    const v = { id: 'cara', restaurant: 'Casa Cara', category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1700000000000, diners: [zoe], mainShared: true, starters: [], mains: [{ id: 'm', name: 'Uno', scores: { [zoe]: 7 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: 23.4567, note: '' };
+    assert.equal((await call(page, 'POST', `/groups/${gid}/import`, { people: [{ id: zoe, name }], visits: [v] })).body.visits, 1);
+    // Y una que se hubiera guardado así antes: este móvil la recibe con todos sus decimales.
+    await page.route(`**/api/groups/${gid}`, async (r) => { const res = await r.fetch(), d = await res.json(); for (const x of d.visits) x.pricePerPerson = 23.4567; await r.fulfill({ response: res, json: d }); });
+    await page.goto(`${BASE}/visita/${gid}/cara`); await page.waitForFunction(() => Object.values(globalThis.stored().data).some((d) => d.visits.some((x) => x.pricePerPerson === 23.4567))); await page.unrouteAll({ behavior: 'wait' });
+    await page.click('text=Editar visita'); for (let i = 0; i < 5; i++) await next(page);
+    assert.equal(await page.inputValue('text=Precio por persona >> input'), '23.46');
+    await page.fill('text=Comentario >> textarea', 'Buena'); await next(page); await page.waitForSelector('blockquote >> text=Buena');
+    await page.waitForFunction(() => !globalThis.stored().pending.length); assert.deepEqual((await server(page, gid)).map((x) => [x.pricePerPerson, x.note]), [[23.46, 'Buena']]);
+    await page.context().close();
+  });
+
   await step('el borrador que dejó otra cuenta dice de quién es y pregunta antes de seguirlo', async () => {
     const { page, gid } = await group('Olga', 'De dos');
     const { url } = (await call(page, 'POST', `/groups/${gid}/invites`, {})).body;

@@ -85,7 +85,14 @@ test('una lista estropeada se dice en qué visita y campo está, y --fix la arre
 
 test('avisa de los comensales que no están en la copia', () => {
   const odd = legacy({ mainShared: true, diners: ['a', 'zz'] });
-  expect(run(odd, '--accept-changes').out).toContain('v1 (Uno): zz');
+  const { out } = run(odd, '--accept-changes');
+  expect(out).toContain('v1 (Uno): zz');
+  // Dice qué pasará y cómo evitarlo, y ese arreglo vale.
+  expect(out).toMatch(/no se podrán volver a guardar.*--fix/);
+  writeFileSync(`${dir}/mesa.json`, JSON.stringify({ v1: { diners: ['a'] } }));
+  const fixed = run(odd, '--accept-changes', `--fix=${dir}/mesa.json`);
+  expect(fixed.out).not.toContain('no están en la copia');
+  expect(fixed.sql).toContain('{"diners":["a"],"mainShared":true');
   expect(run(legacy()).out).not.toContain('no están en la copia');
 });
 

@@ -7,7 +7,7 @@ import { useCities } from '../cities.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
 import { focusOn, go, useBack } from '../router.ts';
-import { addPerson, claimDraft, editDraft, foreign, get, isEdit, openDraft, owner, sameAsBefore, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
+import { addPerson, canUpload, claimDraft, editDraft, foreign, get, isEdit, openDraft, owner, sameAsBefore, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
@@ -69,7 +69,7 @@ function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person
         );
         return (
           <div className="taster" key={p.id} data-skipped={skipped}>
-            {skipped ? head() : <Slider label={`${plate.name}, ${p.name}`} min={0} max={10} value={n ?? DEFAULT_SCORE} head={head} onChange={(x) => onChange({ ...plate, scores: { ...plate.scores, [p.id]: x } })} />}
+            <Slider off={skipped} label={`${plate.name}, ${p.name}`} min={0} max={10} value={n ?? DEFAULT_SCORE} head={head} onChange={(x) => onChange({ ...plate, scores: { ...plate.scores, [p.id]: x } })} />
           </div>
         );
       })}
@@ -79,13 +79,14 @@ function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person
 
 /** Lo que otra cuenta dejó a medias en este móvil: sin preguntar, lo guardado quedaría a su nombre y sin subir. */
 function Foreign({ draft }: { draft: Draft }) {
+  const [busy, run] = useAction(), mine = canUpload(useStore(), draft);
   const edit = isEdit(get(), draft), name = (draft.original ?? draft.visit).restaurant.trim() || (edit ? 'una visita' : 'una visita sin nombre');
   return (
     <div className="rate">
       <header className="topbar"><button type="button" className="icon-btn" onClick={() => go('/', true)} aria-label="Salir"><Icon name="close" /></button></header>
       <h1>{draft.by ? `Borrador de ${draft.by.name}` : 'Borrador de otra cuenta'}</h1>
-      <p>{draft.by ? `${draft.by.name} dejó a medias en este móvil ${edit ? 'la edición de ' : ''}` : `No se sabe con qué cuenta se dejó a medias en este móvil ${edit ? 'la edición de ' : ''}`}<strong>{name}</strong>. {draft.by ? 'Puede terminarlo cuando vuelva a entrar con su cuenta. ' : ''}Si sigues tú, se guardará con la tuya.</p>
-      <div className="actions"><button type="button" className="btn primary" onClick={() => { claimDraft(); focusOn('.rate h1'); }}>Seguir con mi cuenta</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar el borrador</button></div>
+      <p>{draft.by ? `${draft.by.name} dejó a medias en este móvil ${edit ? 'la edición de ' : ''}` : `No se sabe con qué cuenta se dejó a medias en este móvil ${edit ? 'la edición de ' : ''}`}<strong>{name}</strong>. {draft.by ? 'Puede terminarlo cuando vuelva a entrar con su cuenta. ' : ''}{mine ? 'Si sigues tú, se guardará con la tuya.' : 'Con la tuya no se puede guardar.'}</p>
+      <div className="actions">{mine && <button type="button" className="btn primary" disabled={busy} onClick={() => run(async () => { await claimDraft(); focusOn('.rate h1'); })}>Seguir con mi cuenta</button>}<button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar el borrador</button></div>
       <p className="hint">Solo cabe un borrador: para puntuar otro restaurante hay que terminar este o descartarlo. Descartado, no se puede recuperar.</p>
     </div>
   );

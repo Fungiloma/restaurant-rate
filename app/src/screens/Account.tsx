@@ -29,7 +29,7 @@ export function Account({ data }: { data: GroupData | null }) {
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
   if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p>{data && <Data data={data} key={data.group.id} />}<Install /></>;
-  const leave = (method: string, path: string) => run(async () => { await api(method, path); clearLocal(); go('/', true); await sync(); });
+  const leave = (method: string, path: string) => run(async () => { await api(method, path); clearLocal(method === 'DELETE'); go('/', true); await sync(); });
   return (
     <>
       <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/me', { name }); await refreshMe(); toast('Nombre guardado'); }); }}>

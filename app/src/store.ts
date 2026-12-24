@@ -1,7 +1,8 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { finished, type Kept } from './draft.ts';
 import { breakdown } from '../shared/scoring.ts';
-import type { GroupData, Me, Person, Plate, Visit, VisitInput } from '../shared/types.ts';
+import type { GroupData, GroupSummary, Me, Person, Plate, Visit, VisitInput } from '../shared/types.ts';
+import { cents } from '../shared/visit.ts';
 
 export interface Owner { id: string; name: string }
 /** Visita guardada en el móvil y aún no confirmada por el servidor. */
@@ -50,7 +51,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
  * Cada visita pendiente y el borrador van en su propia clave. Una pestaña puede leer con retraso lo que otra acaba de escribir:
  * si compartieran clave, al guardar lo suyo borraría lo de la otra. Aquí solo se escribe lo que cambia y solo se borra lo que se conoce.
  */
-const KEY = 'restaurant-rater', DRAFT = `${KEY}:borrador`, SAVE = `${KEY}:visita:`;
+const KEY = 'restaurant-rater', DRAFT = `${KEY}:borrador`, SAVE = `${KEY}:visita:`, GROUPS = `${KEY}:grupos`;
 const SHARED = ['me', 'gid', 'data'] as const;
 const empty: State = { me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
 
@@ -90,7 +91,7 @@ const latest = (all: Pending[]) => all.sort((a, b) => a.at - b.at).filter((p, i)
 function migrate(old: { me?: Me | null; pending?: Omit<Pending, 'key' | 'at'>[]; draft?: Draft | null }) {
   const user = old.me?.user, by = user ? { id: user.id, name: user.name } : undefined;
   const pending = (old.pending ?? []).map((p): Pending => ({ by, ...p, key: `${SAVE}${p.visit.id}`, at: 0 }));
-  const draft = !state.draft && old.draft ? { by, ...old.draft } : null;
+  const draft = !state.draft && old.draft ? { by, ...old.draft, visit: cents(old.draft.visit) } : null;
   if (!pending.length && !draft) return;
   state = { ...state, draft: draft ?? state.draft, pending: latest([...state.pending.filter((p) => !pending.some((x) => x.key === p.key)), ...pending]) };
   const save = () => [...pending.map((p) => write(p.key, p)), !draft || write(DRAFT, draft)].every(Boolean);
@@ -112,7 +113,7 @@ function pull(first = false) {
       state = { ...state, me: null, data: {}, ...saved, gid: first ? gid : state.gid };
       old = { me: state.me, pending, draft };
     }
-    if (changed(DRAFT)) { unsaved.delete(DRAFT); state = { ...state, draft: parse<Draft>(now.get(DRAFT)) ?? null }; }
+    if (changed(DRAFT)) { unsaved.delete(DRAFT); const draft = parse<Draft>(now.get(DRAFT)); state = { ...state, draft: draft ? { ...draft, visit: draft.visit && cents(draft.visit) } : null }; }
     if ([...now.keys()].some((k) => k.startsWith(SAVE) && changed(k)) || state.pending.some((p) => changed(p.key))) {
       const kept = new Map(state.pending.map((p) => [p.key, p]));
       const read = [...now].flatMap(([k, raw]) => {
@@ -200,7 +201,7 @@ const putVisit = (data: State['data'], gid: string, v: Visit) => {
 };
 
 export const owner = (s: State): Owner | undefined => (s.me?.user ? { id: s.me.user.id, name: s.me.user.name } : undefined);
-export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...visit }: Visit, step = 0): Draft => ({ by: owner(state), gid, visit, baseVersion: version, step, original: visit });
+export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...v }: Visit, step = 0): Draft => { const visit = cents(v); return { by: owner(state), gid, visit, baseVersion: version, step, original: visit }; };
 const content = (v: VisitInput) => JSON.stringify(finished(v, String));
 export const unchanged = (d: Draft) => !!d.original && content(d.visit) === content(d.original);
 /** La visita tiene ya otra versión, pero dice lo mismo que al empezar a editarla: ha pasado por la papelera. */
@@ -215,6 +216,13 @@ const blank = ({ visit: v, baseVersion, original, kept }: Draft) => {
 export const openDraft = (s: State) => (s.draft && !unchanged(s.draft) && !blank(s.draft) ? s.draft : null);
 export const isEdit = (s: State, d: Draft) => !!d.original || d.baseVersion > 0 || s.pending.some((p) => p.visit.id === d.visit.id);
 
+/** Quien puede puntuar en el grupo. */
+export const writes = (g?: GroupSummary) => g?.role === 'owner' || g?.role === 'member';
+/** La cuenta de ahora podría subirla: escribe en su grupo y, si es una edición, la visita sigue ahí y puede cambiarla. */
+export const canUpload = (s: State, { gid, visit, baseVersion }: Pick<Pending, 'gid' | 'visit' | 'baseVersion'>) => {
+  const now = s.data[gid], there = now?.visits.find((v) => v.id === visit.id);
+  return writes(s.me?.groups.find((g) => g.id === gid)) && (there ? there.canEdit : !now || !baseVersion);
+};
 /** La guardó otra cuenta en este móvil, o no se sabe cuál: no se sube con la de ahora sin preguntar. */
 export const foreign = (s: State, p: Pick<Pending, 'by'>) => !!s.me?.user && p.by?.id !== s.me.user.id;
 /** Lo pendiente de una visita. Antes lo propio. */
@@ -239,13 +247,24 @@ export function orphanView(s: State, gid: string): GroupData | null {
   return groupView({ ...s, data: { [gid]: { group: { id: gid, name: 'Grupo no disponible', isPublic: false, role: 'guest' }, people, visits: [] } } }, gid);
 }
 
+/** El grupo que veía cada cuenta, para cuando vuelva a entrar. El primero de la lista sale solo. */
+const keptGroups = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(GROUPS)!) ?? {}; } catch { return {}; } };
+function keepGroup(s: State, forget = false) {
+  const id = s.me?.user?.id;
+  if (!id) return;
+  const { [id]: _, ...rest } = keptGroups(), all = forget || s.gid === s.me!.groups[0]?.id ? rest : { ...rest, [id]: s.gid };
+  try { if (Object.keys(all).length) localStorage.setItem(GROUPS, JSON.stringify(all)); else localStorage.removeItem(GROUPS); } catch { /* Sin sitio, se elige otra vez. */ }
+}
 export async function refreshMe() {
   const me = await api<Me>('GET', '/me');
   const known = new Set(me.groups.map((g) => g.id));
   set((s) => {
     // Los datos de un grupo al que ya no se llega se conservan mientras quede algo suyo sin subir: traen los nombres.
     const keep = new Set([...known, ...s.pending.map((p) => p.gid), ...(s.draft ? [s.draft.gid] : [])]);
-    return { me, data: Object.fromEntries(Object.entries(s.data).filter(([id]) => keep.has(id))), gid: known.has(s.gid) ? s.gid : me.groups[0]?.id ?? 'fundadores' };
+    const old = s.me?.user?.id, now = me.user?.id;
+    if (old !== now) keepGroup(s);
+    const gid = [old !== now && now && keptGroups()[now], s.gid, me.groups[0]?.id].find((id) => id && known.has(id)) || 'fundadores';
+    return { me, data: Object.fromEntries(Object.entries(s.data).filter(([id]) => keep.has(id))), gid };
   });
 }
 export async function loadGroup(gid: string) {
@@ -304,6 +323,19 @@ async function upload(p: Pending): Promise<{ v: Saved; all: boolean }> {
   }
 }
 
+/** El servidor la tiene: sale de la cola. */
+function accept(tried: Pending, { v: { mine: _m, still: _s, landed, deleted, ...v }, all }: Awaited<ReturnType<typeof upload>>) {
+  // Si otra persona la ha cambiado después de entrar la mía, lo que falte por subir parte de la mía: así salta el conflicto.
+  const base = landed ? tried.baseVersion + 1 : v.version, same = (x: { visit: VisitInput; baseVersion: number; by?: Owner }) => x.visit.id === v.id && x.baseVersion === tried.baseVersion && x.by?.id === tried.by?.id;
+  // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
+  set((s) => ({
+    data: deleted ? dropVisit(s.data, tried.gid, v.id) : putVisit(s.data, tried.gid, v),
+    pending: s.pending.flatMap((x) => (all && sameSave(x, tried) ? [] : same(x) ? [{ ...x, baseVersion: base }] : [x])),
+    // Lo mismo si se está editando: de lo contrario, al guardar chocaría con esta misma subida.
+    ...(s.draft && same({ by: tried.by, ...s.draft }) && { draft: { ...s.draft, baseVersion: base } }),
+  }));
+}
+
 async function run(): Promise<'done' | 'more' | 'failed'> {
   set({ syncing: true });
   try {
@@ -313,16 +345,7 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
     for (let p; session && (p = nextPending());) {
       const tried = p;
       try {
-        const { v: { mine: _m, still: _s, landed, deleted, ...v }, all } = await upload(tried);
-        // Si otra persona la ha cambiado después de entrar la mía, lo que falte por subir parte de la mía: así salta el conflicto.
-        const base = landed ? tried.baseVersion + 1 : v.version, same = (x: { visit: VisitInput; baseVersion: number; by?: Owner }) => x.visit.id === v.id && x.baseVersion === tried.baseVersion && x.by?.id === tried.by?.id;
-        // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
-        set((s) => ({
-          data: deleted ? dropVisit(s.data, tried.gid, v.id) : putVisit(s.data, tried.gid, v),
-          pending: s.pending.flatMap((x) => (all && sameSave(x, tried) ? [] : same(x) ? [{ ...x, baseVersion: base }] : [x])),
-          // Lo mismo si se está editando: de lo contrario, al guardar chocaría con esta misma subida.
-          ...(s.draft && same({ by: tried.by, ...s.draft }) && { draft: { ...s.draft, baseVersion: base } }),
-        }));
+        accept(tried, await upload(tried));
       } catch (e) {
         if (!(e instanceof ApiError) || transient(e)) throw e;
         if (e.status === 401) session = false;
@@ -359,13 +382,26 @@ export async function retryPending(p: Pending) {
   set((s) => ({ pending: s.pending.map((x) => { if (!sameSave(x, p)) return x; const { error: _e, status: _s, ...rest } = x; return rest; }) }));
   await sync();
 }
-/** La guardó otra cuenta, o no se sabe cuál, y quien está ahora ha dicho que la sube con la suya. */
-export async function claimPending(p: Pending) {
-  set((s) => ({ pending: s.pending.map((x) => (sameSave(x, p) ? { key: x.key, at: x.at, by: owner(s), gid: x.gid, visit: x.visit, baseVersion: x.baseVersion } : x)) }));
+/**
+ * La guardó otra cuenta, o no se sabe cuál, y quien está ahora ha dicho que la sube con la suya. Sigue siendo de quien era hasta que el servidor la acepta.
+ * `force`: encima de lo que haya cambiado otra persona.
+ */
+export async function claimPending(p: Pending, force = false) {
+  const now = force ? (await loadGroup(p.gid)).visits.find((v) => v.id === p.visit.id) : undefined;
+  if (force && !now) throw new Error('La visita está en la papelera. Restáurala antes.');
+  const { previous: _, ...rest } = p;
+  accept(p, await upload({ ...rest, baseVersion: now?.version ?? p.baseVersion }));
   await sync();
 }
-/** El borrador lo dejó otra cuenta, o no se sabe cuál, y quien está ahora ha dicho que sigue con la suya. */
-export const claimDraft = () => set((s) => (s.draft ? { draft: { ...s.draft, by: owner(s) } } : {}));
+/** El borrador lo dejó otra cuenta, o no se sabe cuál, y quien está ahora ha dicho que sigue con la suya. Antes se comprueba que podrá guardarlo. */
+export async function claimDraft() {
+  const { draft } = state;
+  if (!draft) return;
+  await refreshMe();
+  if (writes(state.me?.groups.find((g) => g.id === draft.gid))) await loadGroup(draft.gid);
+  if (!canUpload(state, draft)) throw new Error('Con tu cuenta no se puede guardar');
+  set((s) => (s.draft?.visit.id === draft.visit.id ? { draft: { ...s.draft, by: owner(s) } } : {}));
+}
 /** Conflicto: guarda la versión del móvil sobre la última del servidor. */
 export async function forcePending(p: Pending) {
   const current = (await loadGroup(p.gid)).visits.find((v) => v.id === p.visit.id);
@@ -380,9 +416,10 @@ export function selectGroup(gid: string) {
   set({ gid });
   syncNow();
 }
-/** Al cerrar sesión se borra todo salvo lo que dejó sin subir otra cuenta. */
-export function clearLocal() {
+/** Al cerrar sesión se borra todo salvo lo que dejó sin subir otra cuenta y cuál era su grupo, que con `forget` también. */
+export function clearLocal(forget = false) {
   pull();
+  keepGroup(state, forget);
   const draft = state.draft?.by && foreign(state, state.draft) ? state.draft : null, pending = state.pending.filter((p) => foreign(state, p));
   const gone = state.pending.filter((p) => !pending.includes(p));
   for (const k of [KEY, ...(draft ? [] : [DRAFT]), ...gone.map((p) => p.key), ...[...held].filter(([, id]) => gone.some((p) => p.visit.id === id)).map(([k]) => k)]) drop(k);
