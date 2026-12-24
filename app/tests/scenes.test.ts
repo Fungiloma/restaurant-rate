@@ -34,8 +34,8 @@ test('el puesto va por la media del sitio y solo se celebra el número 1 recién
 });
 
 test('las cifras giran cada vez más despacio y la buena solo sale al final', async () => {
-  // Reveal.tsx consulta el movimiento reducido al cargarse.
-  Object.assign(globalThis, { matchMedia: () => ({ matches: false }) });
+  // Lo que consultan al cargarse Reveal.tsx (el movimiento reducido) y lo que importa.
+  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), addEventListener: () => {}, location: { pathname: '/' }, history: { state: null } });
   const { spin } = await import('../src/screens/Reveal.tsx');
   for (const last of ['0', '3', '6', '9', '10', '-0']) for (let i = 0; i < 50; i++) {
     const { digits, waits } = spin(last, 24, 4900);
