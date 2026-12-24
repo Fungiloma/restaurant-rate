@@ -1,4 +1,6 @@
 import type { GroupData, Person, Visit } from '../shared/types.ts';
+import { norm } from '../shared/visit.ts';
+export { norm };
 
 /** A dos decimales. toFixed solo se equivoca en los empates, porque 6,925 se guarda como 6,92499…: la v3 enseñaba 6,92. */
 export const round2 = (n: number) => (Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-7)) / 100;
@@ -11,8 +13,6 @@ export const fmtEuro = (n: number) => new Intl.NumberFormat('es-ES', { style: 'c
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 /** Color según la nota que se ve: un 7,997 se muestra como 8,00. */
 export const tone = (x: number | null, n = x === null ? null : round2(x)) => (n === null ? 'none' : n >= 8 ? 'top' : n >= 6 ? 'good' : n >= 4 ? 'meh' : 'bad');
-/** Para comparar textos: ni tildes, ni mayúsculas, ni espacios de más, ni la forma del apóstrofo. */
-export const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘ʼ′´`]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
 /** A quien se ha eliminado del grupo puede seguir en una visita sin subir: tiene que verse para poder quitarlo. */
 export const personIn = (data: GroupData, id: string): Person => data.people.find((p) => p.id === id) ?? { id, name: 'Comensal eliminado', linked: false, isMe: false, active: false };
 export const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);

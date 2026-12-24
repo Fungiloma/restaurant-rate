@@ -1,7 +1,7 @@
 // Convierte una copia de Firebase en SQL para D1 y comprueba que ninguna nota cambia.
 // Uso: node scripts/import-legacy.ts <firebase.json> <salida.import.sql> --owner=<persona> --founders=<a,b> [--base-url=https://…] [--replace] [--accept-changes] [--fix=arreglos.json]
 // --replace vuelve a copiar todo sobre un grupo que ya existe: cambia sus visitas por las de la copia y conserva cuentas, miembros y los demás grupos.
-// --accept-changes sigue aunque cambie alguna nota, por ejemplo por «No probó» en un principal individual, que aquí no cuenta. Antes las enseña.
+// --accept-changes sigue aunque cambie alguna nota, por ejemplo por «No probó» en un principal individual o por los ajustes de alguien que ya no está en la mesa, que aquí no cuentan. Antes las enseña.
 // Lo que se ha creado o cambiado en la app nueva se pierde: antes de aplicarlo, la consulta del README dice cuánto es. Si algún comensal o visita choca con otro grupo, el SQL se para antes de tocar nada.
 // --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de recorrer y validar la visita, y de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
 // La salida contiene datos personales e invitaciones: no se sube al repositorio.
@@ -51,7 +51,7 @@ for (const { visit: v } of rows) {
   if (hit) Object.assign(v, { city: hit.city, country: hit.country }); else unlisted.add(`${v.city}, ${v.country}`);
   if (before.get(v.id) !== `${v.city}, ${v.country}`) console.log(`${v.restaurant}: ${before.get(v.id)} → ${v.city}, ${v.country}`);
 }
-if (unlisted.size) console.log(`Ciudades que no están en la lista: ${[...unlisted].join('; ')}`);
+if (unlisted.size) console.log(`Ciudades que no están en la lista: ${[...unlisted].join('; ')}\nSe quedan como están. El README dice cómo mirar si alguna tiene otro nombre en la tabla de ciudades.`);
 const drift = rows.filter((r) => !(Math.abs((breakdown(r.visit).final ?? NaN) - r.legacyScore) <= 1e-9));
 if (drift.length) {
   const list = drift.map((r) => `${r.visit.restaurant}: ${Number.isNaN(r.legacyScore) ? 'sin nota' : r.legacyScore.toFixed(2)} → ${breakdown(r.visit).final?.toFixed(2) ?? 'sin nota'}`).join('\n');

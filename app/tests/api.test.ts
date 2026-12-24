@@ -643,6 +643,32 @@ test('las ciudades se buscan por prefijo y lo escrito a mano se guarda con el no
   expect(copy.visits.map((v) => visits.find((x) => x.id === v.id)!.city)).toEqual(['Muxía', 'Turín', 'Lejos', 'Muxía', 'O']);
 });
 
+test('el servidor no parte un restaurante en dos al cambiar el nombre de su ciudad', async () => {
+  await db.batch([['vil', [['Villar del Río', 'Soria', 'España', 'villar', 'villar del rio (soria)']]], ['tor', [['Turín', '', 'Italia', 'torino']]]].map(([p, r]) => db.prepare('INSERT OR REPLACE INTO cities (prefix, rows) VALUES (?, ?)').bind(p as string, JSON.stringify(r))));
+  // Copiadas por el script, que no conoce la tabla: la ciudad está como se escribió.
+  const old = (id: string, restaurant: string, city: string, country = 'España') => db.prepare("INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, score, data, created_at, updated_at, version) VALUES (?, 'fundadores', ?, 'Bar', ?, ?, 1, 8, ?, 1, 1, 7)")
+    .bind(id, restaurant, city, country, JSON.stringify({ diners: ['p1'], mainShared: false, starters: [], mains: [], desserts: [], adjustments: {}, pricePerPerson: null, note: '' }));
+  await db.batch([old('c1', 'Casa Uno', 'Villar'), old('c2', 'Casa Uno', 'Villar'), old('c3', 'Trattoria', 'Torino', 'Italia')]);
+  const at = async (id: string) => { const v = (await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits.find((x) => x.id === id)!; return [v.city, v.version]; };
+  const edit = (id: string, restaurant: string, o: object, base = 7) => save(owner, 'fundadores', visit(['p1'], id, { restaurant, country: 'España', ...o }), base);
+  expect((await edit('c1', 'Casa Uno', { city: 'Villar', note: 'Otra' })).status).toBe(200);
+  expect(await at('c1')).toEqual(['Villar', 8]);
+  // Una visita nueva acaba con la ciudad de las demás, se escriba o se elija de la lista.
+  for (const [id, restaurant, city, country, saved] of [['n1', 'casa  uno', 'Villar', 'España', 'Villar'], ['n2', 'Casa Uno', 'Villar del Río', 'España', 'Villar'], ['n3', 'Trattoria', 'Turín', 'Italia', 'Torino'], ['n4', 'Bar Nuevo', 'Villar', 'España', 'Villar'], ['n5', 'Bar Nuevo', 'torino', 'Italia', 'Torino'], ['n6', 'Bar Nuevo', 'Villar', 'Italia', 'Villar']] as const) {
+    const v = visit(['p1'], id, { restaurant, city, country });
+    for (const status of [201, 200]) expect([id, (await save(owner, 'fundadores', v)).status, ...(await at(id))]).toEqual([id, status, saved, 1]);
+  }
+  // Quien la cambia a propósito, la cambia, y repetir la subida no choca aunque después la toque otra persona.
+  const chosen = visit(['p1'], 'c3', { restaurant: 'Trattoria', city: 'Turín', country: 'Italia' });
+  expect((await save(owner, 'fundadores', chosen, 7)).body).toMatchObject({ city: 'Turín', version: 8 });
+  expect((await save(owner, 'fundadores', { ...chosen, note: 'Después' }, 8)).body.version).toBe(9);
+  expect((await save(owner, 'fundadores', chosen, 7)).body).toMatchObject({ landed: true, version: 9 });
+  // Importar una copia, igual.
+  const copy = { people: [{ id: 'p1', name: 'p1' }], visits: [visit(['p1'], 'i1', { restaurant: 'Casa Uno', city: 'Villar del Río' }), visit(['p1'], 'i2', { restaurant: 'Otro Sitio', city: 'torino', country: 'Italia' })] };
+  expect((await owner('POST', '/api/groups/fundadores/import', copy)).body.visits).toBe(2);
+  expect([await at('i1'), await at('i2')]).toEqual([['Villar', 1], ['Torino', 1]]);
+});
+
 test('volver a mostrar a alguien no deja dos comensales con el mismo nombre', async () => {
   const active = (id: string, on: boolean) => owner('PUT', `/api/groups/fundadores/people/${id}/active`, { active: on });
   await active('p3', false);

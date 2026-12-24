@@ -6,7 +6,7 @@ import { canonical, cityKey, MAX_PREFIX, searchRows, type CityRow } from '../sha
 import { convert, type LegacyVisit } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 import { visitSchema, type GroupSummary, type InviteInfo, type Me, type Person, type Role, type Visit, type VisitInput } from '../shared/types.ts';
-import { tidy } from '../shared/visit.ts';
+import { norm, tidy } from '../shared/visit.ts';
 import { currentUser, devLogin, devLoginEnabled, finishGoogle, randomToken, sha256, signOut, startGoogle, type User } from './auth.ts';
 
 export interface App {
@@ -121,8 +121,22 @@ async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: st
   const rows = new Map(found.results.map((r) => [r.prefix, JSON.parse(r.rows) as CityRow[]]));
   return (city) => rows.get(longest(city)) ?? [];
 }
-/** Lo escrito a mano, por ejemplo sin conexión, toma el nombre de la lista si está en ella. */
-const listed = <V extends Pick<VisitInput, 'city' | 'country'>>(rows: CityRow[], v: V): V => { const hit = canonical(rows, v.city, v.country); return hit ? { ...v, city: hit.city, country: hit.country } : v; };
+type Place = Pick<VisitRow, 'id' | 'restaurant' | 'city' | 'country'>;
+const sameCity = (a: Pick<Place, 'city' | 'country'>, b: Pick<Place, 'city' | 'country'>) => norm(a.city) === norm(b.city) && norm(a.country) === norm(b.country);
+const groupPlaces = async (db: D1Database, gid: string) => (await db.prepare('SELECT id, restaurant, city, country FROM visits WHERE group_id = ? AND deleted_at IS NULL').bind(gid).all<Place>()).results;
+const namesakes = (used: Place[], v: VisitInput) => used.filter((u) => u.id !== v.id && norm(u.restaurant) === norm(v.restaurant));
+/**
+ * Lo escrito a mano, por ejemplo sin conexión, toma el nombre de la lista si está en ella, pero sin partir en dos un sitio que ya está de otra forma:
+ * una edición que no toca la ciudad la deja como estaba y una visita nueva usa la de las demás de ese restaurante. `names`: con cuáles se puede haber guardado antes.
+ */
+function settle(v: VisitInput, rowsOf: (city: string) => CityRow[], used: Place[], old?: Place | null, isNew = true) {
+  const find = (p: Pick<Place, 'city' | 'country'>) => canonical(rowsOf(p.city), p.city, p.country), hit = find(v), same = namesakes(used, v);
+  const kept = old && [v, hit].some((c) => c?.city === old.city && c.country === old.country) ? old : undefined;
+  const found = kept ?? same.find((u) => sameCity(u, v)) ?? (hit && same.find((u) => sameCity(u, hit)))
+    ?? (isNew ? same.find((u) => { const h = find(u); return h && sameCity(h, hit ?? v); }) : undefined) ?? used.find((u) => u.id !== v.id && sameCity(u, v)) ?? hit ?? v;
+  const { city, country } = !kept && hit && sameCity(found, hit) ? hit : found;
+  return { visit: { ...v, city, country }, names: [{ city, country }, v, ...(hit ? [hit] : [])] };
+}
 app.get('/api/cities', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 80);
   return c.json(searchRows(await cityRows(c.env.DB, q), q));
@@ -340,10 +354,12 @@ app.post('/api/groups/:gid/import', async (c) => {
   const to = (id: string) => ids.get(id) ?? stop(400, 'Falta algún comensal en la copia');
   const keys = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, x]) => [to(k), x]));
   const plate = (p: VisitInput['mains'][number]) => ({ ...p, scores: keys(p.scores), skipped: p.skipped.map(to), ...(p.dinerId ? { dinerId: to(p.dinerId) } : {}) });
-  const citiesOf = await manyCityRows(db, visits.map((v) => v.city));
+  const used = await groupPlaces(db, a.group.id), citiesOf = await manyCityRows(db, [...visits, ...used].map((v) => v.city));
   for (const raw of visits) {
-    const v = listed(citiesOf(raw.city), raw), id = await own(rows, v.id);
+    const id = await own(rows, raw.id);
     if (rows.some((r) => r.id === id)) continue;
+    const { visit: v } = settle(raw, citiesOf, used);
+    used.push({ ...v, id });
     rows.push({ id, group_id: a.group.id });
     const m: VisitInput = { ...v, id, diners: v.diners.map(to), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) };
     sql.push(insertVisit(db, a.group.id, m, a.user.id, now), history(db, id, 1, 'import', a.user.id, now));
@@ -458,11 +474,11 @@ const history = (db: D1Database, id: string, version: number, action: string, us
     FROM visits WHERE id = ?1 AND version = ?2 AND updated_at = ?5`).bind(id, version, action, userId, at);
 
 /** Si esta misma cuenta ya guardó justo esto sobre esa versión y se perdió la respuesta. Lo que haya pasado después no lo convierte en un conflicto. */
-async function landed(db: D1Database, v: VisitInput, baseVersion: number, userId: string) {
+async function landed(db: D1Database, v: VisitInput, names: Pick<Place, 'city' | 'country'>[], baseVersion: number, userId: string) {
   const shot = await db.prepare('SELECT snapshot FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ? AND action IN (\'create\', \'update\')').bind(v.id, baseVersion + 1, userId).first<string>('snapshot');
   if (!shot) return false;
-  const { data, ...s } = JSON.parse(shot), [restaurant, category, city, country, visitedAt, , mine] = visitFields(v);
-  return JSON.stringify([s.restaurant, s.category, s.city, s.country, s.visitedAt, data]) === JSON.stringify([restaurant, category, city, country, visitedAt, JSON.parse(mine as string)]);
+  const { data, ...s } = JSON.parse(shot), [restaurant, category, , , visitedAt, , mine] = visitFields(v);
+  return names.some((n) => n.city === s.city && n.country === s.country) && JSON.stringify([s.restaurant, s.category, s.visitedAt, data]) === JSON.stringify([restaurant, category, visitedAt, JSON.parse(mine as string)]);
 }
 
 /** Desde esa versión solo ha entrado y salido de la papelera: el contenido es el mismo. */
@@ -478,20 +494,19 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const db = c.env.DB;
   const a = await requireMember(db, c.var.user, c.req.param('gid'));
   const body = parse(z.object({ visit: visitSchema, baseVersion: z.number().int().min(0) }), await json(c));
-  const v = tidy(listed(await cityRows(db, body.visit.city), body.visit));
-  if (v.id !== c.req.param('vid')) stop(400, 'El identificador no coincide');
+  if (body.visit.id !== c.req.param('vid')) stop(400, 'El identificador no coincide');
 
   const { results } = await db.prepare('SELECT id FROM people WHERE group_id = ?').bind(a.group.id).all<{ id: string }>();
   const known = new Set(results.map((p) => p.id));
-  if (v.diners.some((d) => !known.has(d))) stop(400, 'Hay comensales que no son del grupo');
+  if (body.visit.diners.some((d) => !known.has(d))) stop(400, 'Hay comensales que no son del grupo');
 
-  const fields = visitFields(v);
-  const now = Date.now();
-
-  const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(v.id).first<VisitRow>();
+  const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(body.visit.id).first<VisitRow>();
+  const used = await groupPlaces(db, a.group.id);
+  const { visit: v, names } = settle(tidy(body.visit), await manyCityRows(db, [body.visit, ...namesakes(used, body.visit)].map((x) => x.city)), used, old, !body.baseVersion);
+  const fields = visitFields(v), now = Date.now();
   if (old) {
     if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
-    if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, body.baseVersion, a.user.id)) {
+    if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, names, body.baseVersion, a.user.id)) {
       const still = !old.deleted_at && await untouched(db, v.id, body.baseVersion + 1, old.version);
       return c.json({ ...toVisit(old, a.user, a), ...(still ? { still } : { landed: true }), ...(old.deleted_at && { deleted: true }) });
     }
