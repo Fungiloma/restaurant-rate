@@ -59,4 +59,18 @@ test('al activarse guarda la última versión completa anterior y borra el resto
   expect([...p.stores.keys()]).toEqual(['otra-app', 'restaurant-rater-2', 'restaurant-rater-4']);
   // Una pantalla de la anterior que aún estaba cargando.
   expect(await p.worker('4', never).get('/assets/2.js', 'cors')).toBe('/assets/2.js de 2');
+  // También si lo que faltó por llegar no fue el HTML, sea de esta versión de la app o de una que no apuntaba si estaba entera.
+  await p.worker('5', (f) => (f === '/privacidad' ? Promise.reject(new Error('sin red')) : serve('5')(f))).install().catch(() => {});
+  p.stores.set('restaurant-rater-6', new Map([['/', new Response(html('6'))], ['/assets/6.js', new Response('')]]));
+  const seven = p.worker('7', serve('7')); await seven.install(); await seven.activate();
+  expect([...p.stores.keys()]).toEqual(['otra-app', 'restaurant-rater-4', 'restaurant-rater-7']);
+  expect(await p.worker('7', never).get('/assets/4.js', 'cors')).toBe('/assets/4.js de 4');
+});
+
+test('la última completa se reconoce aunque sea de una versión que no lo apuntaba', async () => {
+  const p = phone();
+  p.stores.set('restaurant-rater-1', new Map([['/', new Response(html('1'))], ['/privacidad', new Response('')], ['/assets/1.js', new Response('uno')]]));
+  p.stores.set('restaurant-rater-2', new Map([['/', new Response(html('2'))], ['/privacidad', new Response('')]]));
+  const three = p.worker('3', serve('3')); await three.install(); await three.activate();
+  expect([...p.stores.keys()]).toEqual(['restaurant-rater-1', 'restaurant-rater-3']);
 });
