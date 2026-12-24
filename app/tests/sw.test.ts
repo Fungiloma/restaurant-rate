@@ -1,31 +1,62 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 
-const source = readFileSync(new URL('../src/sw.js', import.meta.url), 'utf8').replace('__VERSION__', 'x').replace('__FILES__', '[]');
-let onFetch: (e: object) => void;
-const cached: Record<string, string> = { '/': 'app guardada', '/privacidad': 'privacidad guardada' };
-const never = () => new Promise<Response>(() => {});
-const load = (fetch: () => Promise<Response>) => {
-  const self = { addEventListener: (t: string, f: typeof onFetch) => { if (t === 'fetch') onFetch = f; } };
-  const caches = { match: async (r: string | { url: string }) => { const hit = cached[typeof r === 'string' ? r : new URL(r.url).pathname]; return hit && new Response(hit); } };
-  new Function('self', 'caches', 'fetch', 'location', source)(self, caches, fetch, { origin: 'https://app.example' });
-};
-const open = (path: string) => { let r!: Promise<Response>; onFetch({ request: { url: `https://app.example${path}`, method: 'GET', mode: 'navigate' }, respondWith: (x: Promise<Response>) => { r = x; } }); return r.then((x) => x.text()); };
-beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+const template = readFileSync(new URL('../src/sw.js', import.meta.url), 'utf8');
+const APP = 'https://app.example', path = (r: string | { url: string }) => new URL(typeof r === 'string' ? r : r.url, APP).pathname;
+type Net = (path: string) => Response | Promise<Response>;
+/** Un móvil: sus cachés duran de una versión a otra. */
+function phone() {
+  const stores = new Map<string, Map<string, Response>>();
+  const open = async (name: string) => {
+    const c = stores.get(name) ?? new Map<string, Response>(); stores.set(name, c);
+    return { match: async (r: string | { url: string }) => c.get(path(r))?.clone(), put: async (r: string | { url: string }, x: Response) => void c.set(path(r), x.clone()) };
+  };
+  const caches = { open, keys: async () => [...stores.keys()], delete: async (k: string) => stores.delete(k), match: async (r: string | { url: string }) => { for (const k of stores.keys()) { const hit = await (await open(k)).match(r); if (hit) return hit; } } };
+  const worker = (version: string, net: Net) => {
+    const on: Record<string, (e: object) => void> = {}, log: string[] = [];
+    const self = { addEventListener: (t: string, f: (e: object) => void) => { on[t] = f; }, skipWaiting: async () => void log.push('lista'), clients: { claim: async () => {} } };
+    const source = template.replace('__VERSION__', version).replace('__FILES__', JSON.stringify(['/', '/privacidad', `/assets/${version}.js`, '/assets/letra.woff2']));
+    new Function('self', 'caches', 'fetch', 'location', 'Request', source)(self, caches, async (r: string | { url: string }) => { log.push(path(r)); return net(path(r)); }, { origin: APP }, class { url: string; constructor(u: string) { this.url = u; } });
+    const event = async (t: string) => { let p: unknown; on[t]!({ waitUntil: (x: unknown) => { p = x; } }); await p; };
+    const get = async (url: string, mode = 'navigate') => { let r: Promise<Response> | undefined; on.fetch!({ request: { url: APP + url, method: 'GET', mode }, respondWith: (x: Promise<Response>) => { r = x; } }); return r && (await r).text(); };
+    return { log, get, install: () => event('install'), activate: () => event('activate') };
+  };
+  return { stores, worker };
+}
+const html = (v: string) => `<script src="/assets/${v}.js">`;
+const serve = (v: string): Net => (p) => new Response(p === '/' ? html(v) : `${p} de ${v}`);
+const never: Net = () => new Promise<Response>(() => {});
 
-test('si la red no responde, se abre la copia guardada', async () => {
-  load(never);
-  const app = open('/ranking?x=1'), privacy = open('/privacidad');
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(await Promise.race([app, 'en blanco'])).toBe('app guardada');
-  expect(await privacy).toBe('privacidad guardada');
+test('la app se abre de la copia guardada sin esperar a la red', async () => {
+  const p = phone(), one = p.worker('1', serve('1'));
+  await one.install(); await one.activate();
+  const later = p.worker('1', never);
+  expect(await later.get('/visita/a/b?x=1')).toBe(html('1'));
+  expect(await later.get('/privacidad')).toBe('/privacidad de 1');
+  expect(await later.get('/assets/1.js', 'cors')).toBe('/assets/1.js de 1');
+  expect([await later.get('/api/me', 'cors'), await later.get('/auth/google')]).toEqual([undefined, undefined]);
 });
-test('con red llega siempre la última versión', async () => {
-  load(async () => new Response('app nueva'));
-  expect(await open('/')).toBe('app nueva');
+
+test('una versión que no llega entera, o con el HTML de otra, no se instala; lo que ya bajó no se repite', async () => {
+  const p = phone(), one = p.worker('1', serve('1'));
+  await one.install(); await one.activate();
+  const cut = p.worker('2', (f) => (f === '/privacidad' ? Promise.reject(new Error('sin red')) : serve('2')(f)));
+  await expect(cut.install()).rejects.toThrow('sin red'); expect(cut.log).not.toContain('lista');
+  const mixed = p.worker('2', serve('3'));
+  await expect(mixed.install()).rejects.toThrow('otra versión');
+  const missing = p.worker('2', (f) => (f === '/' ? new Response('', { status: 404 }) : serve('2')(f)));
+  await expect(missing.install()).rejects.toThrow('404');
+  const two = p.worker('2', serve('2'));
+  await two.install(); expect(two.log).toEqual(['/', '/privacidad', 'lista']);
+  await two.activate(); expect(await two.get('/')).toBe(html('2'));
 });
-test('sin red se abre la copia sin esperar', async () => {
-  load(() => Promise.reject(new TypeError('sin red')));
-  expect(await open('/')).toBe('app guardada');
+
+test('al activarse guarda la última versión completa anterior y borra el resto, sin tocar las cachés ajenas', async () => {
+  const p = phone(); p.stores.set('otra-app', new Map());
+  for (const v of ['1', '2']) { const w = p.worker(v, serve(v)); await w.install(); await w.activate(); }
+  await p.worker('3', (f) => (f === '/' ? Promise.reject(new Error('sin red')) : serve('3')(f))).install().catch(() => {});
+  const four = p.worker('4', serve('4')); await four.install(); await four.activate();
+  expect([...p.stores.keys()]).toEqual(['otra-app', 'restaurant-rater-2', 'restaurant-rater-4']);
+  // Una pantalla de la anterior que aún estaba cargando.
+  expect(await p.worker('4', never).get('/assets/2.js', 'cors')).toBe('/assets/2.js de 2');
 });
