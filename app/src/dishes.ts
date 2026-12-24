@@ -12,15 +12,15 @@ const unnamed = (name: string) => !name || /^((entrante|principal|postre) \d+|pr
 /** Un plato por nombre y restaurante, con la media de todas las veces que se ha pedido. No entra lo que nadie probó. */
 export function dishes({ visits }: Pick<GroupData, 'visits'>): Dish[] {
   const m = new Map<string, { plates: { name: string; score: number; visit: Visit }[]; families: Set<string> }>();
-  const add = (visit: Visit, plate: Plate, main: boolean) => {
+  const add = (visit: Visit, place: string, plate: Plate, main: boolean) => {
     const name = norm(plate.name), score = plateScore(plate, visit.diners);
     if (score === null || unnamed(name)) return;
-    const key = `${placeKey(visit)}|${name}`, d = m.get(key) ?? { plates: [], families: new Set<string>() };
+    const key = `${place}|${name}`, d = m.get(key) ?? { plates: [], families: new Set<string>() };
     d.plates.push({ name: plate.name.trim(), score, visit });
     for (const f of familiesOf(name, visit.category, main)) d.families.add(f);
     m.set(key, d);
   };
-  for (const v of visits) { for (const p of [...v.starters, ...v.desserts]) add(v, p, false); for (const p of v.mains) add(v, p, true); }
+  for (const v of visits) { const at = placeKey(v); for (const p of [...v.starters, ...v.desserts]) add(v, at, p, false); for (const p of v.mains) add(v, at, p, true); }
   return [...m].map(([key, { plates, families }]) => {
     const last = plates.reduce((a, b) => (b.visit.visitedAt > a.visit.visitedAt ? b : a));
     return { key, name: last.name, visit: last.visit, score: mean(plates.map((p) => p.score))!, families: [...families], visits: new Set(plates.map((p) => p.visit)).size };

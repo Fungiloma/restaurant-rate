@@ -20,7 +20,8 @@ export const visitSchema = z
     category: text(40),
     city: text(80),
     country: text(80),
-    visitedAt: z.number().int().positive(),
+    /** Hasta el año 2100: con una fecha imposible no se podría enseñar la visita. */
+    visitedAt: z.number().int().positive().max(Date.UTC(2100, 0)),
     diners: z.array(id).min(1).max(50),
     mainShared: z.boolean(),
     starters: z.array(plateSchema).max(40),

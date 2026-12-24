@@ -1,14 +1,16 @@
 import type { GroupData, Person, Visit } from '../shared/types.ts';
+import { cityKey } from '../shared/cities.ts';
 import { norm } from '../shared/visit.ts';
 export { norm };
 
 /** A dos decimales. toFixed solo se equivoca en los empates, porque 6,925 se guarda como 6,92499…: la v3 enseñaba 6,92. */
 export const round2 = (n: number) => (Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-7)) / 100;
 const two = { format: (n: number) => (round2(n) || 0).toFixed(2).replace('.', ',') };
-const day = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+/** Una fecha imposible, que solo puede venir de fuera de la app, no deja la pantalla en blanco. */
+export const dateFormat = (options: Intl.DateTimeFormatOptions) => { const f = new Intl.DateTimeFormat('es-ES', options); return (t: number) => (Number.isNaN(new Date(t).getTime()) ? 'Sin fecha' : f.format(t)); };
 export const fmt = (n: number | null) => (n === null ? '–' : two.format(n));
 export const fmtDelta = (n: number) => (round2(n) > 0 ? '+' : '') + two.format(n);
-export const fmtDate = (t: number) => day.format(t);
+export const fmtDate = dateFormat({ day: 'numeric', month: 'short', year: 'numeric' });
 export const fmtEuro = (n: number) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 /** Color según la nota que se ve: un 7,997 se muestra como 8,00. */
@@ -25,9 +27,11 @@ export function bestAndWorst(scores: number[]) {
 
 export interface Place { key: string; latest: Visit; visits: Visit[]; score: number | null }
 const byDate = (a: Visit, b: Visit) => b.visitedAt - a.visitedAt;
-export const placeKey = (v: Pick<Visit, 'restaurant' | 'city' | 'country'>) => [v.restaurant, v.city, v.country].map(norm).join('|');
+/** Para comparar ciudades y países, que cada cual puede haber escrito a su manera: tampoco cuentan los signos. */
+export const spot = (s: string) => cityKey(s) || norm(s);
+export const placeKey = (v: Pick<Visit, 'restaurant' | 'city' | 'country'>) => `${norm(v.restaurant)}|${spot(v.city)}|${spot(v.country)}`;
 
-/** Agrupa las visitas al mismo restaurante sin distinguir tildes ni mayúsculas. */
+/** Agrupa las visitas al mismo restaurante, sin distinguir tildes ni mayúsculas. */
 export function places(visits: Visit[]): Place[] {
   const m = new Map<string, Visit[]>();
   for (const v of visits) m.set(placeKey(v), [...(m.get(placeKey(v)) ?? []), v]);
@@ -51,10 +55,10 @@ export function groupBy<T>(items: T[], label: (t: T) => string): { label: string
   const m = new Map<string, { labels: Map<string, number>; items: T[] }>();
   for (const it of items) {
     const l = label(it).trim();
-    const g = m.get(norm(l)) ?? { labels: new Map<string, number>(), items: [] as T[] };
+    const key = spot(l), g = m.get(key) ?? { labels: new Map<string, number>(), items: [] as T[] };
     g.labels.set(l, (g.labels.get(l) ?? 0) + 1);
     g.items.push(it);
-    m.set(norm(l), g);
+    m.set(key, g);
   }
   return [...m.values()].map((g) => ({ label: [...g.labels].sort((a, b) => b[1] - a[1])[0]![0], items: g.items }));
 }
