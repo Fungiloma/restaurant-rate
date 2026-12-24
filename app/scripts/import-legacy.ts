@@ -36,7 +36,7 @@ z.config(z.locales.es());
 const rows: ReturnType<typeof convert> = [], wrong: string[] = [], strangers: string[] = [];
 for (const [id, v] of Object.entries(db.visits)) {
   const named = `${id} (${v?.restaurantName ?? 'sin nombre'})`, diners: unknown = fixes[id]?.diners ?? v?.diners;
-  const unknown = Array.isArray(diners) ? diners.filter((d) => typeof d === 'string' && !Object.values(db.people).some((p) => p.id === d)) : [];
+  const unknown = Array.isArray(diners) ? diners.filter((d) => typeof d === 'string' && !Object.values(db.people).some((p) => p?.id === d)) : [];
   if (unknown.length) strangers.push(`${named}: ${unknown.join(', ')}`);
   try { rows.push(...convert({ people: db.people, visits: { [id]: { ...v, id: v?.id ?? id } } }, fixes)); }
   catch (e) { wrong.push(`${named}: ${e instanceof z.ZodError ? e.issues.map((i) => [i.path.join('.'), i.message].filter(Boolean).join(': ')).join('; ') : (e as Error).message}`); }

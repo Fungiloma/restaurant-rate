@@ -9,18 +9,18 @@ import { byScore, mean, norm, placeKey } from './lib.ts';
  */
 const SALTY = 'puerros?|cebollas?|cebolletas?|calabacin(es)?|espinacas?|setas?|hongos|boletus|champinon(es)?|verduras?|berenjenas?|alcachofas?|esparragos?|tomates?|pimientos?|patatas?(?! dulce)|brocoli|coliflor|acelgas?|ajos?|atun|bonito|bacalao|salmon|merluza|pescado|cabracho|mariscos?|gambas?|cangrejo|centollo|txangurro|anchoas?|sardinas?|pollo|carnes?|jamon|bacon|morcilla|chorizo|sobrasada|foie|pisto|escalivada|tortillas?';
 /** Una tarta es dulce salvo que diga «salada» o de qué es: «de puerros», «de queso y cebolla». Lo de detrás de «con» acompaña. */
-const SWEET = `(?! (de queso )?(salada|flambee?|azteca|alsaciana)\\b| ((?!con )\\w+ ){1,6}(${SALTY})\\b)`;
+const SWEET = `(?!.*(?<!mantequilla |galleta |almendra |avellana )salada\\b| (flambee?|azteca|alsaciana)\\b| ((?!con )\\w+ ){1,6}(${SALTY})\\b)`;
 const FISH = 'atun|bonito|salmon|merluza|bacalao|pescado|rape';
 const FAMILIES: [label: string, core: RegExp][] = [
   // En inglés el núcleo va detrás: «Bacon cheeseburger».
-  ['Hamburguesas', /^(hamburgues|smash\b|((?!(de|del|con|y|al?|en|para|salsa|pan|patatas?|menu|ensalada|pizza|nachos|tacos?|croquetas?)\b)\w+ ){0,3}\w*burgu?ers?\b)|🍔/u],
+  ['Hamburguesas', /^(hamburgues|smash\b|((?!(de|del|con|y|al?|en|para|salsa|pan|patatas?|menu|ensalada|pizza|nachos|tacos?|croquetas?|sandwich|bocad\w+|bocata|bowl|wrap)\b)\w+ ){0,3}\w*burgu?ers?\b)|🍔/u],
   ['Pizzas', /^(pizz(a|eta|ita)s?|calzones?)\b/],
   ['Croquetas', /^([ck]ro(qu|k)et|cocret)/],
   ['Tarta de queso', new RegExp(`^((tart(a|ita)|pastel)${SWEET} (((?!de |con )\\w+ ){0,2}de ((dos|tres|cuatro|\\d+|crema de) )?)?quesos?|((new york|basque|burnt|oreo|lotus|chocolate) )?cheese ?cakes?)\\b`)],
-  ['Otras tartas', new RegExp(`^(tart(a|e|ita)s?\\b${SWEET}|(carrot|chocolate|lemon|red velvet) cake|((key )?lime|lemon|apple|pecan|pumpkin|banoffee|cherry) pie|red velvet|pastel(es)? ((?!con )\\w+ ){0,2}(chocolates?|nata|crema|vasco|belem|manzana|zanahoria|limon|naranja|fresas?|coco|cafe|almendras?|nueces|avellanas?|yogur|galletas?|leches|cumpleanos))\\b`)],
+  ['Otras tartas', new RegExp(`^(tart(a|e|ita)s?\\b${SWEET}|(carrot|chocolate|lemon|red velvet) cake|((key )?lime|lemon|apple|pecan|pumpkin|banoffee|cherry) pie|red velvet|pastel(es)?${SWEET} (de )?((dos|tres|mousse de) )?(chocolates?|nata|crema( pastelera|$)|vasco|belem|manzana|zanahoria|limon|naranja|fresas?|coco|cafe|almendras?|nueces|avellanas?|yogur|galletas?|leches|cumpleanos))\\b`)],
   ['Tiramisú', /^tirami/], ['Torrija', /^torrija/], ['Crema catalana', /^crem[ae] (catalana|brulee)/],
   ['Brownie y coulant', /^((chocolate )?(brownie|coulant)|volcan de chocolate|(chocolate )?fondant( de (chocolate|pistacho|avellana|turron)| con|$))/],
-  ['Helados', /^((copas? de )?helados?|gelatos?|sorbetes?)\b/], ['Mochis', /^mochi/], ['Flan', new RegExp(`^flan(es)?\\b(?! de (${SALTY})\\b)`)],
+  ['Helados', /^((copas? de )?helados?|gelatos?|sorbetes?)\b/], ['Mochis', /^mochis?\b/], ['Flan', new RegExp(`^flan(es)?\\b(?! de (${SALTY})\\b)`)],
   // Antes que las empanadas y la pasta.
   ['Gyozas y dumplings', /^(((pork|crispy|fried) )?(g[yi]oza|dumpling|w[oa]nt[oau]n)|dim ?sum|xiao ?long ?bao|s(iu|hu|hao) ?mai|ha ?kao|jiaozi|(empanadill|raviol)\w* (chin|japones))/],
   ['Pad thai', /^((fideos|tallarines|noodles) )?ph?a[dt] ?thai/],
