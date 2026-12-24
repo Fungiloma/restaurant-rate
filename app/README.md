@@ -22,12 +22,14 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 - **Permisos.** El grupo público, el ranking de los fundadores, lo ve cualquiera. Sus miembros son los fundadores: escriben en él y ven los demás grupos, sin poder cambiarlos. Un grupo ajeno responde igual que uno inexistente.
 - **Visitas en JSON validado** (`visits.data`) con las columnas de búsqueda aparte: se guardan de forma atómica y el historial es una copia completa. A cambio, las estadísticas por plato se calculan en el cliente; con miles de visitas convendría separarlas en tablas.
 - **Cada principal individual lleva `dinerId`.** En la v3 se asignaban por orden alfabético y cambiar la mesa descolocaba las notas.
-- **Sin conexión.** Las visitas se guardan antes en el móvil y se suben por separado. El servidor es idempotente y rechaza los cambios sobre una versión antigua. Borrar sí exige conexión. Las pestañas comparten `localStorage`: cada cambio se aplica sobre lo último guardado, no sobre lo que tenga en memoria esa pestaña. Si algo falla se reintenta solo, con esperas de 5 segundos a 5 minutos.
+- **Sin conexión.** Las visitas se guardan antes en el móvil y se suben por separado. El servidor es idempotente y rechaza los cambios sobre una versión antigua. Borrar sí exige conexión. Las pestañas comparten `localStorage`: cada visita pendiente y el borrador tienen su propia clave, así que lo que guarda una no lo borra otra que lea con retraso. Si algo falla se reintenta solo, con esperas de 5 segundos a 5 minutos.
+- **Lo pendiente es de quien lo guardó.** Si en ese móvil entra otra cuenta, no se sube con ella sin preguntar, y cerrar sesión no lo borra. De lo guardado por versiones antiguas con la sesión caducada no se sabe el dueño: también se pregunta.
 - **Lo que no se pudo subir no se pierde.** Aunque el grupo desaparezca, la visita y el borrador se pueden abrir, descargar y descartar.
 - **Una edición recuerda cómo era la visita.** Si no se ha cambiado nada no queda borrador y se abre la versión actual (tampoco queda de una visita nueva sin nada escrito); si se ha cambiado y la visita también, se avisa antes de seguir.
-- **Repetir no duplica.** Al crear un grupo o un comensal, el móvil envía el identificador y lo repite si no le llega la respuesta. El del grupo se deriva de la cuenta, así que no puede coincidir con el de otra. Una visita que se vuelve a editar antes de que llegue la respuesta guarda también lo ya enviado: si al subirla choca, lo reenvía para saber si el choque es consigo misma. En una edición solo se da por propio si es la versión siguiente y la guardó la misma cuenta.
+- **Repetir no duplica.** Al crear un grupo o un comensal, el móvil envía el identificador y lo repite si no le llega la respuesta. El del grupo se deriva de la cuenta, así que no puede coincidir con el de otra. Una visita que se vuelve a editar antes de que llegue la respuesta guarda también lo ya enviado: si al subirla choca, lo reenvía para saber si el choque es consigo misma. En una edición solo se da por propio si es la versión siguiente y la guardó la misma cuenta. Si lo último que se envió ya entró y otra persona lo ha cambiado después, no hay conflicto: se da por subido y se carga la versión actual.
 - **Importar solo añade.** Si una visita no vale, dice cuál y no importa nada. Acepta copias de la v3 y de la v4, no cambia lo que ya existe y repetirla no duplica.
-- **Ranking por plato.** Se calcula en el móvil con lo ya descargado (`src/dishes.ts`), sin tocar la base. Los platos se agrupan por familias, buscando en el nombre escrito: «Cheeseburger» es una hamburguesa. En una hamburguesería o una pizzería, un principal que no encaja en ninguna otra cuenta como hamburguesa o pizza. Cada restaurante tiene un puesto, con su mejor plato. No entra lo que nadie probó ni los nombres automáticos.
+- **Ranking por plato.** Se calcula en el móvil con lo ya descargado (`src/dishes.ts`), sin tocar la base. Los platos se agrupan por familias, buscando en el nombre escrito: «Cheeseburger» es una hamburguesa. Al buscar, una palabra abre la familia solo si la nombra («pasta»); si es más concreta («carbonara»), se busca lo escrito. En una hamburguesería o una pizzería, un principal que no encaja en ninguna otra cuenta como hamburguesa o pizza. Cada restaurante tiene un puesto, con su mejor plato. No entra lo que nadie probó ni los nombres automáticos: «Principal de …» nunca, lleve el nombre que lleve.
+- **Todo por restaurante.** Restaurantes, GeoRanking y «Mejor» usan la media de las visitas de cada sitio, y cada sitio cuenta una vez. Los filtros eligen sitios, no visitas: no cambian su nota.
 - **Redondeo.** Las notas se guardan enteras y solo se redondean al enseñarlas. Un empate va hacia arriba: 6,925 se ve como 6,93, aunque la v3 enseñaba 6,92.
 - **Nada se borra de verdad.** Hay papelera y `visit_history` guarda cada versión con su autor.
 
@@ -35,7 +37,7 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 
 `node scripts/import-legacy.ts copia.json fundadores.import.sql --owner=… --founders=… --base-url=…` genera el SQL y se detiene si cambia alguna nota. La salida contiene datos personales e invitaciones: está en `.gitignore` y no se sube.
 
-Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un principal individual contaba en la v3 y aquí no). Con `--fix` se corrigen datos de visitas concretas, antes de comparar las notas; un campo que no existe o un valor que no vale lo detienen.
+Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un principal individual contaba en la v3 y aquí no). Con `--fix` se corrigen datos de visitas concretas, antes de validarlas y de comparar las notas; un campo que no existe o un valor que no vale lo detienen. Si una visita no vale, dice cuál y qué campo.
 
 ### El día del cambio
 
@@ -44,14 +46,16 @@ Con `--accept-changes` sigue aunque cambie alguna nota («No probó» en un prin
 ```sql
 SELECT
   (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND NOT EXISTS (SELECT 1 FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import')) AS visitas_nuevas,
-  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND v.version > 1 AND EXISTS (SELECT 1 FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import')) AS visitas_cambiadas,
+  (SELECT count(*) FROM visits v WHERE v.group_id = 'fundadores' AND v.version > (SELECT max(h.version) FROM visit_history h WHERE h.visit_id = v.id AND h.action = 'import')) AS visitas_cambiadas,
   (SELECT count(*) FROM invites WHERE group_id = 'fundadores' AND used_at IS NULL AND expires_at > unixepoch() * 1000) AS invitaciones_sin_usar,
   (SELECT count(*) FROM people WHERE group_id = 'fundadores' AND deleted_at IS NOT NULL) AS comensales_ocultos;
 ```
 
 Los cambios de nombre no se pueden contar, porque no queda el anterior: se comparan con la copia los de `SELECT id, name FROM people WHERE group_id = 'fundadores'`.
 
-1. **Cerrar la v3.** Todos los que puntúan pulsan «Sincronizar» y dejan de usarla. Después, las reglas de Firebase pasan a solo lectura. Lo que se guarde en ella más tarde no llegaría aquí.
+Las visitas copiadas toman un número de versión mayor que cualquiera anterior del grupo. Así, una edición o un borrador que se quedara en un móvil avisa de un conflicto en vez de pisar lo corregido en la v3.
+
+1. **Vaciar la app nueva y cerrar la v3.** En la app nueva, cada uno la abre con red hasta que no quede ninguna visita sin subir, y termina o descarta el borrador que tenga. En la v3, todos los que puntúan pulsan «Sincronizar» y dejan de usarla. Después, las reglas de Firebase pasan a solo lectura. Lo que se guarde en ella más tarde no llegaría aquí.
 2. **Sacar la copia de Firebase**, ya cerrada, y generar el SQL con `--replace`. Vale la exportación de la base entera, no el fichero del botón «Exportar» de la v3. Hay que leer lo que dice el script: las notas y las ciudades que cambian, y las que no están en la lista.
 3. **Poder volver atrás.** `wrangler d1 time-travel info DB` da el marcador de ese momento: se apunta. Además, `wrangler d1 export DB --remote --output=antes.import.sql` (lleva datos personales).
 4. **La consulta de arriba.** Lo que no se pueda perder se pasa antes a la v3, y se vuelve al paso 1. Descargar el grupo desde la app e importarlo después solo sirve para visitas nuevas y quitando del fichero las demás: importar no cambia las que ya existen, así que las ediciones no volverían y sí las borradas en la v3.
@@ -67,7 +71,7 @@ La ciudad se elige de una lista, para que cada una se escriba siempre igual. `pu
 
 - **Un nombre, un sitio.** Dentro de un país no hay dos con el mismo nombre: la mayor se lo queda y las demás llevan la región entre paréntesis. Tampoco se lo queda una pequeña si así se conoce a otra mucho mayor: «Figueras» es Figueres y la otra, «Figueras (Asturias)».
 - **Cada punto, en su municipio.** Los sitios de GeoNames se sitúan en el mapa municipal del IGN. Solo se unen a un municipio si se llaman como él y están al lado; si no, son otra localidad, con la provincia que les toca.
-- **Escrito de otra forma.** Lo que no está se puede escribir a mano con su país, y el servidor lo cambia por el nombre de la lista si no hay duda. Las formas que también podrían ser otro sitio van marcadas con «~» en los datos: sirven para buscar, no para renombrar. Un nombre a medias solo renombra si nadie más empieza así o si es de una ciudad diez veces mayor que las demás: «Jerez» sí, «Mollet» no.
+- **Escrito de otra forma.** Lo que no está se puede escribir a mano con su país, y el servidor lo cambia por el nombre de la lista si no hay duda. Una copia importada pasa por lo mismo. Las formas que también podrían ser otro sitio van marcadas con «~» en los datos: sirven para buscar, no para renombrar. Un nombre a medias solo renombra si nadie más empieza así o si es de una ciudad diez veces mayor que las demás: «Jerez» sí, «Mollet» no.
 - **Las islas también valen.** «Menorca» o «La Palma» son un sitio propio, distinto de sus municipios. «Ibiza» y «Formentera» llevan al municipio.
 - **La lista no se mueve.** Lo del móvil sale al momento y lo del servidor se añade detrás.
 

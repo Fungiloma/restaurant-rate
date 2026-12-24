@@ -105,12 +105,24 @@ async function listGroups(db: D1Database, user: User | null): Promise<GroupSumma
 }
 
 // ── Ciudades ────────────────────────────────────────────────────────────────
+const prefixesOf = (text: string) => { const q = cityKey(text); return Array.from({ length: Math.max(0, Math.min(q.length, MAX_PREFIX) - 2) }, (_, i) => q.slice(0, i + 3)); };
 async function cityRows(db: D1Database, text: string): Promise<CityRow[]> {
-  const q = cityKey(text), prefixes = Array.from({ length: Math.min(q.length, MAX_PREFIX) - 2 }, (_, i) => q.slice(0, i + 3));
-  if (q.length < 3) return [];
+  const prefixes = prefixesOf(text);
+  if (!prefixes.length) return [];
   const rows = await db.prepare('SELECT rows FROM cities WHERE prefix IN (SELECT value FROM json_each(?)) ORDER BY length(prefix) DESC LIMIT 1').bind(JSON.stringify(prefixes)).first<string>('rows');
   return rows ? JSON.parse(rows) : [];
 }
+/** Las filas de muchas ciudades con dos consultas: primero qué prefijos existen y después solo el más largo de cada una. */
+async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: string) => CityRow[]> {
+  const inList = (xs: string[]) => JSON.stringify([...new Set(xs)]);
+  const { results } = await db.prepare('SELECT prefix FROM cities WHERE prefix IN (SELECT value FROM json_each(?))').bind(inList(cities.flatMap(prefixesOf))).all<{ prefix: string }>();
+  const exist = new Set(results.map((r) => r.prefix)), longest = (city: string) => prefixesOf(city).findLast((p) => exist.has(p)) ?? '';
+  const found = await db.prepare('SELECT prefix, rows FROM cities WHERE prefix IN (SELECT value FROM json_each(?))').bind(inList(cities.map(longest))).all<{ prefix: string; rows: string }>();
+  const rows = new Map(found.results.map((r) => [r.prefix, JSON.parse(r.rows) as CityRow[]]));
+  return (city) => rows.get(longest(city)) ?? [];
+}
+/** Lo escrito a mano, por ejemplo sin conexión, toma el nombre de la lista si está en ella. */
+const listed = <V extends Pick<VisitInput, 'city' | 'country'>>(rows: CityRow[], v: V): V => { const hit = canonical(rows, v.city, v.country); return hit ? { ...v, city: hit.city, country: hit.country } : v; };
 app.get('/api/cities', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 80);
   return c.json(searchRows(await cityRows(c.env.DB, q), q));
@@ -156,7 +168,7 @@ app.post('/api/groups', async (c) => {
   const { name } = body, db = c.env.DB;
   // El móvil repite el identificador si no le llegó la respuesta. Se deriva uno propio de cada cuenta: nunca puede coincidir con el grupo de otra.
   const id = (await sha256(`${user.id}:${body.id ?? crypto.randomUUID()}`)).slice(0, 32);
-  const n = await db.prepare('SELECT count(*) AS n FROM memberships WHERE user_id = ? AND group_id <> ?').bind(user.id, id).first<number>('n');
+  const n = await db.prepare('SELECT count(*) AS n FROM memberships m JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL WHERE m.user_id = ? AND m.group_id <> ?').bind(user.id, id).first<number>('n');
   if ((n ?? 0) >= MAX_GROUPS) stop(400, `Puedes estar en ${MAX_GROUPS} grupos como máximo`);
   const now = Date.now();
   await db.batch([
@@ -210,17 +222,21 @@ app.post('/api/groups/:gid/leave', async (c) => {
 app.post('/api/groups/:gid/people', async (c) => {
   const { group } = await requireMember(c.env.DB, c.var.user, c.req.param('gid'));
   const { name, id } = parse(nameSchema.extend({ id: z.uuid() }), await json(c));
-  await requireFreeName(c.env.DB, group.id, name, id);
-  await c.env.DB.prepare('INSERT INTO people (id, group_id, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(id, group.id, name, Date.now()).run();
+  await withFreeName(c.env.DB, group.id, name, id, async (names) => {
+    const r = await c.env.DB.prepare(`INSERT INTO people (id, group_id, name, created_at) SELECT ?1, ?2, ?3, ?4 WHERE ${nobodyNew('?2', '?5', '?1')} ON CONFLICT DO NOTHING`).bind(id, group.id, name, Date.now(), names).run();
+    // Repetir la misma petición no es un error.
+    return !!r.meta.changes || !!(await c.env.DB.prepare('SELECT 1 FROM people WHERE id = ?').bind(id).first());
+  });
   return c.json<Person>({ id, name, linked: false, isMe: false, active: true }, 201);
 });
 
 app.patch('/api/groups/:gid/people/:pid', async (c) => {
   const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
   const { name } = parse(nameSchema, await json(c));
-  await requireFreeName(c.env.DB, group.id, name, c.req.param('pid'));
-  const r = await c.env.DB.prepare('UPDATE people SET name = ? WHERE id = ? AND group_id = ?').bind(name, c.req.param('pid'), group.id).run();
-  if (!r.meta.changes) stop(404, 'No existe esa persona');
+  const pid = c.req.param('pid');
+  if (!(await c.env.DB.prepare('SELECT 1 FROM people WHERE id = ? AND group_id = ?').bind(pid, group.id).first())) stop(404, 'No existe esa persona');
+  await withFreeName(c.env.DB, group.id, name, pid, async (names) =>
+    !!(await c.env.DB.prepare(`UPDATE people SET name = ?1 WHERE id = ?2 AND group_id = ?3 AND ${nobodyNew('?3', '?4', '?2')}`).bind(name, pid, group.id, names).run()).meta.changes);
   return c.body(null, 204);
 });
 
@@ -268,9 +284,21 @@ app.post('/api/groups/:gid/people/:pid/expel', async (c) => {
 
 // Igual que en la v3: solo se ignoran las mayúsculas. lower() de SQLite no sirve porque se salta las letras con tilde.
 const sameName = (a: string, b: string) => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
-async function requireFreeName(db: D1Database, gid: string, name: string, id: string) {
+async function activeNames(db: D1Database, gid: string, _: string, id: string) {
   const { results } = await db.prepare('SELECT name FROM people WHERE group_id = ? AND deleted_at IS NULL AND id <> ?').bind(gid, id).all<{ name: string }>();
-  if (results.some((p) => sameName(p.name, name))) stop(409, 'Ya existe esa persona');
+  return JSON.stringify(results.map((p) => p.name));
+}
+async function requireFreeName(db: D1Database, gid: string, name: string, id: string) {
+  const names = await activeNames(db, gid, name, id);
+  if ((JSON.parse(names) as string[]).some((n) => sameName(n, name))) stop(409, 'Ya existe esa persona');
+  return names;
+}
+/** SQL: desde que se leyeron esos nombres no ha aparecido ninguno más. */
+const nobodyNew = (gid: string, names: string, id: string) => `NOT EXISTS (SELECT 1 FROM people WHERE group_id = ${gid} AND deleted_at IS NULL AND id <> ${id} AND name NOT IN (SELECT value FROM json_each(${names})))`;
+/** Comprueba el nombre y escribe. Si entre medias ha entrado alguien, `write` devuelve falso y se vuelve a mirar: dos peticiones a la vez no dejan dos comensales iguales. */
+async function withFreeName(db: D1Database, gid: string, name: string, id: string, write: (names: string) => Promise<boolean>, check = requireFreeName) {
+  for (let i = 0; i < 20; i++) if (await write(await check(db, gid, name, id))) return;
+  stop(409, 'El grupo está cambiando. Inténtalo otra vez');
 }
 
 /** Copia de esta app o de la antigua. Añade lo que falta y nunca cambia lo que ya existe, igual que hacía la v3. */
@@ -312,8 +340,9 @@ app.post('/api/groups/:gid/import', async (c) => {
   const to = (id: string) => ids.get(id) ?? stop(400, 'Falta algún comensal en la copia');
   const keys = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, x]) => [to(k), x]));
   const plate = (p: VisitInput['mains'][number]) => ({ ...p, scores: keys(p.scores), skipped: p.skipped.map(to), ...(p.dinerId ? { dinerId: to(p.dinerId) } : {}) });
-  for (const v of visits) {
-    const id = await own(rows, v.id);
+  const citiesOf = await manyCityRows(db, visits.map((v) => v.city));
+  for (const raw of visits) {
+    const v = listed(citiesOf(raw.city), raw), id = await own(rows, v.id);
     if (rows.some((r) => r.id === id)) continue;
     rows.push({ id, group_id: a.group.id });
     const m: VisitInput = { ...v, id, diners: v.diners.map(to), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) };
@@ -348,6 +377,7 @@ app.delete('/api/groups/:gid/invites', async (c) => {
   return c.body(null, 204);
 });
 
+const bare = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 const USED = 'Esta invitación ya no vale: ha caducado, se ha anulado o ya se ha usado. Pide otra.';
 async function findInvite(db: D1Database, token: string) {
   const i = await db.prepare(`SELECT i.token_hash, i.group_id, i.role, i.person_id, i.used_at, g.name, g.is_public, p.name AS person FROM invites i
@@ -371,7 +401,7 @@ app.post('/api/invites/:token', async (c) => {
   const user = need(c.var.user);
   const db = c.env.DB;
   const i = await findInvite(db, c.req.param('token'));
-  const { personId } = parse(z.object({ personId: z.string().optional() }), await json(c));
+  const { personId, name = user.name } = parse(nameSchema.partial().extend({ personId: z.string().optional() }), await json(c));
   const now = Date.now();
   if (await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first()) return c.json({ groupId: i.group_id });
   if (i.used_at) stop(410, USED);
@@ -381,12 +411,20 @@ app.post('/api/invites/:token', async (c) => {
   const valid = 'EXISTS (SELECT 1 FROM invites WHERE token_hash = ?5 AND used_at IS NULL)';
   const join = 'INSERT INTO memberships (group_id, user_id, role, created_at) SELECT ?1, ?2, ?3, ?4';
   if (!target) {
-    const [joined] = await db.batch([
-      db.prepare(`${join} WHERE ${valid} ON CONFLICT DO NOTHING`).bind(i.group_id, user.id, i.role, now, i.token_hash),
-      db.prepare(`INSERT INTO people (id, group_id, name, user_id, created_at) SELECT ?1, ?2, ?3, ?4, ?6 WHERE ${valid} ON CONFLICT DO NOTHING`).bind(crypto.randomUUID(), i.group_id, user.name, user.id, i.token_hash, now),
-    ]);
-    // Un doble toque llega aquí ya dentro del grupo.
-    if (!joined!.meta.changes && !(await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first())) stop(410, USED);
+    const id = crypto.randomUUID(), free = `${valid} AND ${nobodyNew('?1', '?6', '?7')}`;
+    await withFreeName(db, i.group_id, name, id, async (names) => {
+      // Un doble toque llega aquí ya dentro del grupo.
+      if (await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first()) return true;
+      // Tampoco cuentan las tildes: quien se une puede ser «Martín» y estar apuntado como «Martin».
+      if ((JSON.parse(names) as string[]).some((n) => bare(n) === bare(name))) stop(409, `Ya hay alguien que se llama ${name} en el grupo. Elígelo si eres tú, o entra con otro nombre`);
+      const [joined] = await db.batch([
+        db.prepare(`INSERT INTO people (id, group_id, name, user_id, created_at) SELECT ?7, ?1, ?3, ?2, ?4 WHERE ${free} ON CONFLICT DO NOTHING`).bind(i.group_id, user.id, name, now, i.token_hash, names, id),
+        db.prepare(`${join} WHERE EXISTS (SELECT 1 FROM people WHERE id = ?5) ON CONFLICT DO NOTHING`).bind(i.group_id, user.id, i.role, now, id),
+      ]);
+      if (joined!.meta.changes) return true;
+      await findInvite(db, c.req.param('token')); // anulada mientras tanto
+      return false;
+    }, activeNames);
     return c.json({ groupId: i.group_id });
   }
   // Todo o nada: la invitación personal solo se gasta si quien la usa queda vinculado y dentro del grupo.
@@ -419,6 +457,14 @@ const history = (db: D1Database, id: string, version: number, action: string, us
     SELECT id, version, ?3, ?4, json_object('restaurant', restaurant, 'category', category, 'city', city, 'country', country, 'visitedAt', visited_at, 'score', score, 'data', json(data)), ?5
     FROM visits WHERE id = ?1 AND version = ?2 AND updated_at = ?5`).bind(id, version, action, userId, at);
 
+/** Si esta misma cuenta ya guardó justo esto sobre esa versión y se perdió la respuesta. Lo que haya pasado después no lo convierte en un conflicto. */
+async function landed(db: D1Database, v: VisitInput, baseVersion: number, userId: string) {
+  const shot = await db.prepare('SELECT snapshot FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ? AND action IN (\'create\', \'update\')').bind(v.id, baseVersion + 1, userId).first<string>('snapshot');
+  if (!shot) return false;
+  const { data, ...s } = JSON.parse(shot), [restaurant, category, city, country, visitedAt, , mine] = visitFields(v);
+  return JSON.stringify([s.restaurant, s.category, s.city, s.country, s.visitedAt, data]) === JSON.stringify([restaurant, category, city, country, visitedAt, JSON.parse(mine as string)]);
+}
+
 const rowById = (db: D1Database, gid: string, id: string) => db.prepare('SELECT * FROM visits WHERE id = ? AND group_id = ?').bind(id, gid).first<VisitRow>();
 
 /** Crea o actualiza. Es idempotente: la cola del móvil puede reenviar sin duplicar ni pisar cambios ajenos. */
@@ -426,9 +472,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const db = c.env.DB;
   const a = await requireMember(db, c.var.user, c.req.param('gid'));
   const body = parse(z.object({ visit: visitSchema, baseVersion: z.number().int().min(0) }), await json(c));
-  // Lo escrito a mano, por ejemplo sin conexión, se guarda con el nombre de la lista si está en ella.
-  const listed = canonical(await cityRows(db, body.visit.city), body.visit.city, body.visit.country);
-  const v = tidy({ ...body.visit, ...(listed && { city: listed.city, country: listed.country }) });
+  const v = tidy(listed(await cityRows(db, body.visit.city), body.visit));
   if (v.id !== c.req.param('vid')) stop(400, 'El identificador no coincide');
 
   const { results } = await db.prepare('SELECT id FROM people WHERE group_id = ?').bind(a.group.id).all<{ id: string }>();
@@ -441,6 +485,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(v.id).first<VisitRow>();
   if (old) {
     if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
+    if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, body.baseVersion, a.user.id)) return c.json({ ...toVisit(old, a.user, a), landed: true, ...(old.deleted_at && { deleted: true }) });
     if (old.deleted_at) stop(410, 'Esta visita está en la papelera');
     const same = [old.restaurant, old.category, old.city, old.country, old.visited_at, old.score, old.data].every((x, i) => x === fields[i]);
     if (same) {
@@ -457,6 +502,8 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
     ]);
     if (!r!.meta.changes) stop(409, 'Otra persona ha cambiado esta visita');
   } else {
+    // Solo pasa si se ha vuelto a importar el grupo: guardarla ahora recuperaría una visita que ya no está.
+    if (body.baseVersion) stop(410, 'Esta visita ya no está en el grupo');
     await db.batch([
       insertVisit(db, a.group.id, v, a.user.id, now),
       history(db, v.id, 1, 'create', a.user.id, now),

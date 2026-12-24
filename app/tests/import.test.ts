@@ -55,6 +55,14 @@ UPDATE visits SET deleted_at = 5 WHERE id = 'v2';`);
   expect(await all('PRAGMA foreign_key_check')).toEqual([]);
 });
 
+test('una visita que no vale se nombra con su campo, y --fix la arregla', () => {
+  const broken = legacy({ city: '' });
+  expect(() => run(broken)).toThrow(/v1 \(Uno\): city: /);
+  expect(() => run(legacy({ restaurantName: undefined, mains: undefined }))).toThrow(/v1 \(sin nombre\): restaurant: .*mains: /);
+  writeFileSync(`${dir}/fix.json`, JSON.stringify({ v1: { city: 'Lugo' } }));
+  expect(run(broken, `--fix=${dir}/fix.json`).sql).toContain("'Uno', 'Bar', 'Lugo'");
+});
+
 test('si cambia una nota se detiene y la enseña; solo sigue si se acepta', () => {
   const skipped = legacy({ mains: [plate('m1', { a: 9 }), plate('m2', { b: 5 }, { skipped: { b: true } })] });
   expect(() => run(skipped)).toThrow(/Uno: 7\.00 → 9\.00/);
@@ -104,4 +112,20 @@ test('los arreglos solo cambian campos que existen, con valores que valen, y ant
   expect(fix({ restaurant: 'Otro', city: 'Lugo', pricePerPerson: 20 })().sql).toContain("'Otro', 'Bar', 'Lugo'");
   // Una nota corregida también cuenta como cambio.
   expect(fix({ mains: [{ id: 'm1', name: 'x', dinerId: 'a', scores: { a: 1 }, skipped: [] }, { id: 'm2', name: 'y', dinerId: 'b', scores: { b: 5 }, skipped: [] }] })).toThrow(/Uno: 7\.00 → 3\.00/);
+});
+
+test('las visitas reemplazadas toman una versión mayor que cualquiera anterior, también al repetirlo', async () => {
+  const versions = async () => (await db.prepare(`SELECT v.id, v.version, h.version AS h FROM visits v JOIN visit_history h ON h.visit_id = v.id WHERE group_id = 'fundadores' ORDER BY v.id`).all<{ id: string; version: number; h: number }>()).results;
+  // Una editada varias veces y otra en la papelera, con historial por delante.
+  await apply(`UPDATE visits SET version = 7 WHERE id = 'v1'; UPDATE visits SET version = 4, deleted_at = 1 WHERE id = 'v2'; INSERT INTO visit_history VALUES ('v2', 9, 'delete', NULL, '{}', 1);`.replaceAll('; ', ';\n'));
+  const copy = run(legacy(), '--replace').sql;
+  await apply(copy);
+  expect(await versions()).toEqual([{ id: 'v1', version: 10, h: 10 }, { id: 'v2', version: 10, h: 10 }]);
+  // Falta una en la copia siguiente y vuelve en la otra: tampoco repite número.
+  const { visits: { v1 }, ...rest } = legacy();
+  await apply(run({ ...rest, visits: { v1 } }, '--replace').sql);
+  expect((await versions()).map((v) => [v.id, v.version])).toEqual([['v1', 11]]);
+  await apply(copy);
+  expect(await versions()).toEqual([{ id: 'v1', version: 12, h: 12 }, { id: 'v2', version: 12, h: 12 }]);
+  expect(await db.prepare('SELECT deleted_at, created_by FROM visits WHERE id = ?').bind('v2').first()).toEqual({ deleted_at: null, created_by: null });
 });

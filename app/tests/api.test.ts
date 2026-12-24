@@ -236,6 +236,10 @@ test('repetir la creación de un grupo o de un comensal no los duplica ni toca l
   for (let i = 0; i < 19; i++) await create(ana, `G${i}`, crypto.randomUUID());
   expect((await create(ana)).status).toBe(201);
   expect((await create(ana, 'De más', crypto.randomUUID())).status).toBe(400);
+  // Un grupo borrado deja sitio.
+  const spare = (await ana<Me>('GET', '/api/me')).body.groups.find((g) => g.name === 'G3')!.id;
+  await ana('DELETE', `/api/groups/${spare}`);
+  expect((await create(ana, 'En su lugar', crypto.randomUUID())).status).toBe(201);
 
   const person = { id: crypto.randomUUID(), name: 'Zoe' }, add = (p: object) => ana('POST', `/api/groups/${gid}/people`, p);
   expect([(await add(person)).status, (await add(person)).status, (await add({ ...person, id: crypto.randomUUID() })).status]).toEqual([201, 201, 409]);
@@ -350,7 +354,7 @@ test('solo quien administra cambia el nombre de un comensal', async () => {
 });
 
 // ── Comensales e invitaciones ───────────────────────────────────────────────
-test('no hay dos comensales que solo se distingan por las mayúsculas, salvo al unirse', async () => {
+test('no hay dos comensales que solo se distingan por las mayúsculas, tampoco al unirse', async () => {
   const add = (name: string) => owner('POST', '/api/groups/fundadores/people', { id: crypto.randomUUID(), name });
   expect((await add('Ángel')).status).toBe(201);
   expect((await add('ángel')).status).toBe(409);
@@ -359,8 +363,23 @@ test('no hay dos comensales que solo se distingan por las mayúsculas, salvo al 
   expect((await owner('PATCH', '/api/groups/fundadores/people/p3', { name: 'P3' })).status).toBe(204);
   const { gid } = await newGroup(ana);
   await ana('POST', `/api/groups/${gid}/people`, { id: crypto.randomUUID(), name: 'Bea' });
-  expect((await bea('POST', `/api/invites/${await link(ana, gid)}`, {})).status).toBe(200);
-  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.name)).toEqual(['Ana', 'Bea', 'Bea']);
+  const token = await link(ana, gid), names = async () => (await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.name);
+  const join = await bea('POST', `/api/invites/${token}`, {});
+  expect([join.status, join.body.error]).toEqual([409, 'Ya hay alguien que se llama Bea en el grupo. Elígelo si eres tú, o entra con otro nombre']);
+  expect((await bea('POST', `/api/invites/${token}`, { name: 'BÉA' })).status).toBe(409);
+  expect(await names()).toEqual(['Ana', 'Bea']);
+  expect((await bea('POST', `/api/invites/${token}`, { name: 'Bea G.' })).status).toBe(200);
+  expect(await names()).toEqual(['Ana', 'Bea', 'Bea G.']);
+  // A la vez tampoco: ni al añadir, ni al cambiar el nombre, ni al unirse.
+  const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+  for (const id of [first, second]) await ana('POST', `/api/groups/${gid}/people`, { id, name: id.slice(0, 8) });
+  await Promise.all([first, second].map((id) => ana('PATCH', `/api/groups/${gid}/people/${id}`, { name: 'Leo' })));
+  await Promise.all([0, 1, 2].map(() => ana('POST', `/api/groups/${gid}/people`, { id: crypto.randomUUID(), name: 'Zoe' })));
+  await Promise.all([owner, founder].map((who) => who('POST', `/api/invites/${token}`, { name: 'Sam' })));
+  // Con nombres distintos entran todos: que el grupo cambie mientras tanto no es un error.
+  const crowd = await Promise.all(['Mar', 'Luz', 'Sol', 'Paz'].map(async (n) => (await login(n))('POST', `/api/invites/${token}`, {})));
+  expect(crowd.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+  for (const name of ['Leo', 'Zoe', 'Sam']) expect([name, (await names()).filter((n) => n === name).length]).toEqual([name, 1]);
 });
 
 test('si no se puede usar una invitación personal, no se gasta', async () => {
@@ -404,7 +423,7 @@ test('si una visita de la copia no vale, se dice cuál y no se importa nada', as
   const old = (id: string, restaurantName: string, o: object = {}) => ({ id, date: 1_600_000_000_000, restaurantName, category: 'Bar', city: 'Lugo', country: 'España', diners: ['p1'], mains: [{ id: 'a', name: 'A', scores: { p1: 9 } }], ...o });
   const r = await owner('POST', '/api/groups/fundadores/import', { people: [{ id: 'p1', name: 'p1' }], visits: [old('o1', 'Buena'), old('o2', 'Casa Coja', { city: undefined }), old('o3', 'Otra', { country: '' }), old('o4', 'Rota', { mains: undefined })] });
   expect(r.status).toBe(400);
-  expect(r.body.error).toBe('No se ha importado nada. «Casa Coja»: Falta la ciudad. «Otra»: Falta el país. «Rota»: Datos no válidos');
+  expect(r.body.error).toBe('No se ha importado nada. «Casa Coja»: Falta la ciudad. «Otra»: Falta el país. «Rota»: Revisa los principales');
   expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits).toEqual([]);
 });
 
@@ -530,7 +549,7 @@ const editTwice = async (arrives: boolean, meanwhile: (o: { gid: string; v: Inpu
 
   let net: 'ok' | 'lost' | 'down' = 'ok';
   const disk = new Map<string, string>();
-  vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, x: string) => disk.set(k, x), removeItem: (k: string) => disk.delete(k) });
+  vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, x: string) => disk.set(k, x), removeItem: (k: string) => disk.delete(k) });
   vi.stubGlobal('document', { visibilityState: 'hidden' });
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (net === 'down') throw new TypeError('sin red');
@@ -573,6 +592,29 @@ test.each<[string, boolean, number, (o: { gid: string; v: Input; first: Input; o
   expect(r.note).not.toBe('Segunda');
 });
 
+test('si mi subida ya entró, que otra persona la cambie o la borre después no es un conflicto', async () => {
+  const { gid, me } = await newGroup(ana);
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  await db.prepare("UPDATE memberships SET role = 'owner' WHERE group_id = ?").bind(gid).run();
+  const v = visit([me]), edited = { ...v, note: 'Mía' };
+  await save(ana, gid, v);
+  await save(bea, gid, { ...v, note: 'Ajena' }, 1);
+  // La creación se repite: ya está, y responde con lo que hay ahora.
+  expect(await save(ana, gid, v)).toMatchObject({ status: 200, body: { note: 'Ajena', version: 2, landed: true } });
+  // Lo mismo con una edición.
+  await save(ana, gid, edited, 2);
+  await save(bea, gid, { ...v, note: 'Otra' }, 3);
+  expect(await save(ana, gid, edited, 2)).toMatchObject({ status: 200, body: { note: 'Otra', version: 4, landed: true } });
+  // Algo que no llegó a entrar, o que envía otra cuenta, sí choca.
+  expect((await save(ana, gid, { ...v, note: 'Nunca entró' }, 2)).status).toBe(409);
+  expect((await save(bea, gid, edited, 2)).status).toBe(409);
+  await bea('DELETE', `/api/groups/${gid}/visits/${v.id}`);
+  expect(await save(ana, gid, edited, 2)).toMatchObject({ status: 200, body: { landed: true, deleted: true } });
+  expect((await save(ana, gid, { ...v, note: 'Nunca entró' }, 2)).status).toBe(410);
+  // Editar algo que ya no existe no lo vuelve a crear.
+  expect((await save(ana, gid, visit([me]), 3)).status).toBe(410);
+});
+
 test('las ciudades se buscan por prefijo y lo escrito a mano se guarda con el nombre de la lista', async () => {
   const rows = [['Turín', '', 'Italia', 'torino', 'turin'], ['Turis', 'Valencia', 'España', 'torino falso']];
   await db.batch([['tor', rows], ['mux', [['Muxía', 'A Coruña', 'España', 'mugia']]], ['qua', [['Quart', 'Girona', 'España'], ['Quart de Poblet', 'Valencia', 'España']]]]
@@ -587,6 +629,12 @@ test('las ciudades se buscan por prefijo y lo escrito a mano se guarda con el no
   expect(await put('Torino', 'Argentina')).toEqual(['Torino', 'Argentina', 1]);
   expect(await put('Quart de Pob', 'España')).toEqual(['Quart de Pob', 'España', 1]);
   expect(await put('Menorca', 'España')).toEqual(['Menorca', 'España', 1]);
+  // Importar una copia, de la v3 o de esta app, hace lo mismo.
+  const old = (id: string, city: string, country: string) => ({ id, date: 1_600_000_000_000, restaurantName: id, category: 'Bar', city, country, diners: ['p1'], mains: [{ id: 'a', name: 'A', scores: { p1: 9 } }] });
+  const copy = { people: [{ id: 'p1', name: 'p1' }], visits: [old('i1', 'MUXIA', 'España'), old('i2', 'TORINO', 'Italia'), old('i3', 'Lejos', 'España'), visit(['p1'], 'i4', { city: 'muxia' }), old('i5', 'O', 'España')] };
+  expect((await owner('POST', '/api/groups/fundadores/import', copy)).body).toEqual({ people: 0, visits: 5 });
+  const { visits } = (await guest<GroupData>('GET', '/api/groups/fundadores')).body;
+  expect(copy.visits.map((v) => visits.find((x) => x.id === v.id)!.city)).toEqual(['Muxía', 'Turín', 'Lejos', 'Muxía', 'O']);
 });
 
 test('volver a mostrar a alguien no deja dos comensales con el mismo nombre', async () => {

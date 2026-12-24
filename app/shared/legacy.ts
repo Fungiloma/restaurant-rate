@@ -30,9 +30,12 @@ export function legacyScore(v: LegacyVisit, people: { id: string; name: string }
 const sortedDiners = (v: LegacyVisit, people: { id: string; name: string }[]) =>
   v.diners.map((id) => people.find((p) => p.id === id)).filter((p) => !!p).sort((a, b) => a.name.localeCompare(b.name, 'es')).map((p) => p.id);
 
-export function convert(db: LegacyDb): { visit: VisitInput; legacyScore: number; updatedAt: number }[] {
+/** `fixes`: campos de la visita ya convertida que sustituyen a los de la copia. Van antes de validar, porque pueden ser justo lo que falta. */
+export function convert(db: LegacyDb, fixes: Record<string, Partial<VisitInput>> = {}): { visit: VisitInput; legacyScore: number; updatedAt: number }[] {
   const people = Object.values(db.people);
   return Object.values(db.visits).map((v) => {
+    // Una copia estropeada puede no traer estas listas: que lo diga el esquema, con su campo.
+    v = { ...v, diners: v.diners ?? [], mains: v.mains ?? [] };
     const owners = v.mainShared ? [] : sortedDiners(v, people);
     const plate = (p: LegacyPlate, dinerId?: string): Plate => ({
       id: p.id, name: p.name ?? '', ...(dinerId ? { dinerId } : {}), scores: p.scores ?? {}, skipped: Object.entries(p.skipped ?? {}).filter(([, x]) => x).map(([id]) => id),
@@ -43,7 +46,7 @@ export function convert(db: LegacyDb): { visit: VisitInput; legacyScore: number;
       mains: v.mains.map((p, i) => plate(p, owners[i])),
       desserts: v.hasDessert === false ? [] : (v.desserts ?? []).map((p) => plate(p)),
       adjustments: Object.fromEntries(Object.entries(v.adjustments ?? {}).map(([k, a]) => [k, { service: a.service ?? 0, price: a.price ?? 0 }])),
-      pricePerPerson: v.pricePerPerson ?? null, note: v.note ?? '',
+      pricePerPerson: v.pricePerPerson ?? null, note: v.note ?? '', ...fixes[v.id],
     }));
     return { visit, legacyScore: legacyScore(v, people), updatedAt: v.updatedAt ?? v.date };
   });

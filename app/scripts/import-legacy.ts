@@ -3,7 +3,7 @@
 // --replace vuelve a copiar todo sobre un grupo que ya existe: cambia sus visitas por las de la copia y conserva cuentas, miembros y los demás grupos.
 // --accept-changes sigue aunque cambie alguna nota, por ejemplo por «No probó» en un principal individual, que aquí no cuenta. Antes las enseña.
 // Lo que se ha creado o cambiado en la app nueva se pierde: antes de aplicarlo, la consulta del README dice cuánto es. Si algún comensal o visita choca con otro grupo, el SQL se para antes de tocar nada.
-// --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
+// --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de validar la visita y de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
 // La salida contiene datos personales e invitaciones: no se sube al repositorio.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -13,13 +13,12 @@ import { canonical, type CityRow } from '../shared/cities.ts';
 import { convert, type LegacyDb } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 import { plateSchema, visitSchema } from '../shared/types.ts';
-import { CATEGORIES, tidy } from '../shared/visit.ts';
+import { CATEGORIES } from '../shared/visit.ts';
 
 const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'Constitución' }, founders: { type: 'string', default: '' }, replace: { type: 'boolean', default: false }, 'accept-changes': { type: 'boolean', default: false }, fix: { type: 'string' }, 'base-url': { type: 'string', default: 'http://localhost:8787' } } });
 if (!input || !output || !o.owner) throw new Error('Faltan argumentos');
 
 const db = JSON.parse(readFileSync(input, 'utf8')) as LegacyDb;
-const rows = convert(db);
 const listed = JSON.parse(readFileSync(new URL('../public/ciudades.json', import.meta.url), 'utf8')) as { countries: string[]; cities: CityRow[] };
 const cities = listed.cities.map((r): CityRow => [r[0], r[1], r[2] || 'España', ...r.slice(3)]);
 
@@ -29,15 +28,23 @@ const fixSchema = z.record(z.string(), z.strictObject({ ...fields, category: z.e
 const checked = fixSchema.safeParse(o.fix ? JSON.parse(readFileSync(o.fix, 'utf8')) : {});
 if (!checked.success) throw new Error(`Arreglos que no valen:\n${z.prettifyError(checked.error)}`);
 const fixes = checked.data;
-const lost = Object.keys(fixes).filter((id) => !rows.some((r) => r.visit.id === id));
+const lost = Object.keys(fixes).filter((id) => !db.visits[id]);
 if (lost.length) throw new Error(`Hay arreglos para visitas que no existen: ${lost.join(', ')}`);
+
+// ── Visitas: si alguna no vale, se dice cuál y por qué ──
+z.config(z.locales.es());
+const rows: ReturnType<typeof convert> = [], wrong: string[] = [];
+for (const [id, v] of Object.entries(db.visits)) {
+  try { rows.push(...convert({ people: db.people, visits: { [id]: { ...v, id: v.id ?? id } } }, fixes)); }
+  catch (e) { wrong.push(`${id} (${v.restaurantName ?? 'sin nombre'}): ${e instanceof z.ZodError ? e.issues.map((i) => [i.path.join('.'), i.message].filter(Boolean).join(': ')).join('; ') : (e as Error).message}`); }
+}
+if (wrong.length) throw new Error(`Hay ${wrong.length} visitas que no valen. Se corrigen con --fix:\n${wrong.join('\n')}`);
+const before = new Map(Object.entries(db.visits).map(([id, v]) => [id, `${v.city}, ${v.country}`]));
 const unlisted = new Set<string>();
 for (const { visit: v } of rows) {
-  const before = `${v.city}, ${v.country}`;
-  if (fixes[v.id]) Object.assign(v, tidy(visitSchema.parse({ ...v, ...fixes[v.id] })));
   const hit = canonical(cities, v.city, v.country);
   if (hit) Object.assign(v, { city: hit.city, country: hit.country }); else unlisted.add(`${v.city}, ${v.country}`);
-  if (before !== `${v.city}, ${v.country}`) console.log(`${v.restaurant}: ${before} → ${v.city}, ${v.country}`);
+  if (before.get(v.id) !== `${v.city}, ${v.country}`) console.log(`${v.restaurant}: ${before.get(v.id)} → ${v.city}, ${v.country}`);
 }
 if (unlisted.size) console.log(`Ciudades que no están en la lista: ${[...unlisted].join('; ')}`);
 const drift = rows.filter((r) => !(Math.abs((breakdown(r.visit).final ?? NaN) - r.legacyScore) <= 1e-9));
@@ -47,8 +54,10 @@ if (drift.length) {
   console.log(`Cambian ${drift.length} notas:\n${list}`);
 }
 
-const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replaceAll("'", "''")}'`);
-const insert = (table: string, row: Record<string, string | number | null>) => `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(q).join(', ')});`;
+/** Un valor o, con `sql`, una expresión. */
+type Value = string | number | null | { sql: string };
+const q = (v: Value) => (v === null ? 'NULL' : typeof v === 'object' ? v.sql : typeof v === 'number' ? String(v) : `'${v.replaceAll("'", "''")}'`);
+const insert = (table: string, row: Record<string, Value>) => `INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(q).join(', ')});`;
 const now = Date.now();
 const G = 'fundadores';
 const people = Object.values(db.people), fold = (name: string) => name.normalize('NFC').trim().toLowerCase();
@@ -65,18 +74,23 @@ const sql = o.replace ? [
   stopIf(`'PARADO: la visita a ' || restaurant || ' tiene el identificador de una de otro grupo'`, `visits WHERE group_id <> ${q(G)} AND id IN ${list(rows.map((r) => r.visit.id))}`),
   stopIf(`'PARADO: ya hay otro comensal llamado ' || name || '. Cambiale el nombre u ocultalo en la app'`, `people WHERE group_id = ${q(G)} AND deleted_at IS NULL AND id NOT IN ${list(people.map((p) => p.id))} AND ${folded} IN ${list(people.map((p) => fold(p.name)))}`),
   `UPDATE groups SET name = ${q(o.name!)} WHERE id = ${q(G)};`,
+  // Todas pasan a una versión mayor que cualquiera que haya tenido el grupo: una edición sin subir hecha antes del cambio choca en vez de pisar lo copiado.
+  `UPDATE visits SET version = 1 + (SELECT max(n) FROM (SELECT version AS n FROM visits WHERE group_id = ${q(G)} UNION ALL SELECT h.version FROM visit_history h JOIN visits v ON v.id = h.visit_id WHERE v.group_id = ${q(G)})) WHERE group_id = ${q(G)};`,
   `DELETE FROM visit_history WHERE visit_id IN (SELECT id FROM visits WHERE group_id = ${q(G)});`,
-  `DELETE FROM visits WHERE group_id = ${q(G)};`,
   `DELETE FROM invites WHERE group_id = ${q(G)} AND used_at IS NULL;`,
 ] : [insert('groups', { id: G, name: o.name!, is_public: 1, created_at: now })];
 for (const p of people) sql.push(insert('people', { id: p.id, group_id: G, name: p.name, created_at: p.createdAt ?? now }).replace(/;$/, o.replace ? ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL WHERE people.group_id = excluded.group_id;' : ';'));
+const version = o.replace ? { sql: `coalesce((SELECT max(version) FROM visits WHERE group_id = ${q(G)}), 1)` } : 1;
+const KEEP = ['restaurant', 'category', 'city', 'country', 'visited_at', 'score', 'data', 'created_at', 'updated_at'];
 for (const { visit: v, updatedAt } of rows) {
   const { diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note } = v;
   const data = JSON.stringify({ diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note });
   const score = breakdown(v).final;
-  sql.push(insert('visits', { id: v.id, group_id: G, restaurant: v.restaurant, category: v.category, city: v.city, country: v.country, visited_at: v.visitedAt, score, data, created_at: v.visitedAt, updated_at: updatedAt }));
-  sql.push(insert('visit_history', { visit_id: v.id, version: 1, action: 'import', snapshot: JSON.stringify(db.visits[v.id]), at: now }));
+  sql.push(insert('visits', { id: v.id, group_id: G, restaurant: v.restaurant, category: v.category, city: v.city, country: v.country, visited_at: v.visitedAt, score, data, created_at: v.visitedAt, updated_at: updatedAt, version }).replace(/;$/, `${o.replace ? ` ON CONFLICT (id) DO UPDATE SET ${KEEP.map((c) => `${c} = excluded.${c}`).join(', ')}, created_by = NULL, deleted_at = NULL` : ''};`));
+  sql.push(insert('visit_history', { visit_id: v.id, version, action: 'import', snapshot: JSON.stringify(db.visits[v.id]), at: now }));
 }
+// Las que no están en la copia se quitan al final: mientras tanto dicen qué versión toca.
+if (o.replace) sql.push(`DELETE FROM visits WHERE group_id = ${q(G)} AND id NOT IN ${list(rows.map((r) => r.visit.id))};`);
 const person = (name: string) => Object.values(db.people).find((p) => p.name === name) ?? (() => { throw new Error(`No existe ${name}`); })();
 const links: string[] = [];
 for (const [name, role] of [[o.owner, 'owner'], ...o.founders!.split(',').filter(Boolean).map((n) => [n, 'member'])] as [string, string][]) {
