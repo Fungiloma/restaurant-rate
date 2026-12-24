@@ -1,9 +1,10 @@
 import '@fontsource-variable/bricolage-grotesque/index.css';
 import './styles.css';
-import { StrictMode, useEffect, useState } from 'react';
+import './taps.ts';
+import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { GroupSummary } from '../shared/types.ts';
-import { go, link, usePath } from './router.ts';
+import { go, link, segments, usePath } from './router.ts';
 import { Account, Join, SignIn } from './screens/Account.tsx';
 import { Group } from './screens/Group.tsx';
 import { Places } from './screens/Places.tsx';
@@ -11,7 +12,7 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { api, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
+import { api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore } from './store.ts';
 import { Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -41,7 +42,7 @@ function App() {
   const [groups, setGroups] = useState(false);
   const [signIn, setSignIn] = useState(false);
   const [other, setOther] = useState(false);
-  const [, section, a = '', b = ''] = path.split('/').map(decodeURIComponent);
+  const [, section, a = '', b = ''] = segments(path);
   const gid = section === 'visita' ? a : section === 'puntuar' && s.draft ? s.draft.gid : s.gid;
   const visit = section === 'visita';
   const data = groupView(s, gid) ?? (visit || section === 'puntuar' ? orphanView(s, gid) : null);
@@ -60,6 +61,7 @@ function App() {
   useEffect(() => { if (section === 'puntuar' && !s.draft) go('/', true); }, [section, s.draft]);
   useEffect(() => { if (new URLSearchParams(location.search).get('error')) { toast('No se ha podido iniciar sesión. Inténtalo otra vez.'); history.replaceState(null, '', path); } }, []);
 
+  const [starting, setStarting] = useState(false);
   const start = async (discard = false) => {
     setOther(false);
     // Con mala cobertura se puede pulsar antes de saber quién eres o qué grupo es: primero se carga.
@@ -67,7 +69,13 @@ function App() {
     const target = () => (visit ? a : get().gid);
     const kept = () => (discard ? null : openDraft(get()));
     let error = OFFLINE;
-    if (!kept() && (!get().me || !get().data[target()]) && await sync() && !get().data[target()]) await loadGroup(target()).catch((e: Error) => { error = e.message; });
+    if (!kept() && (!get().me || !get().data[target()])) {
+      setStarting(true); toast('Cargando…');
+      if (await sync() && !get().data[target()]) await loadGroup(target()).catch((e: Error) => { error = e.message; });
+      setStarting(false); set({ toast: null });
+      // Mientras tanto, la persona se ha ido a otra cosa: no se le abre el formulario encima.
+      if (location.pathname !== path || document.querySelector('dialog[open]')) return;
+    }
     const now = get(), group = now.data[target()]?.group;
     const draft = kept();
     if (draft && isEdit(now, draft)) return setOther(true);
@@ -96,7 +104,17 @@ function App() {
   const draft = openDraft(s);
   const draftName = draft && ((draft.original ?? draft.visit).restaurant.trim() || (isEdit(s, draft) ? 'una visita' : 'Visita'));
   const tab = TABS.find(([p]) => p === path);
-  const stuck = s.pending.filter((p) => p.error);
+  const title = visit ? data?.visits.find((v) => v.id === b)?.restaurant : section === 'puntuar' ? 'Puntuar' : section === 'unirse' ? 'Invitación' : tab && path !== '/' ? tab[1] : '';
+  useEffect(() => { document.title = [title, 'Restaurant Rater'].filter(Boolean).join(' - '); }, [title]);
+  // Al cambiar de pantalla, el lector anuncia la nueva y el tabulador empieza por ella. Al acabar la nota final, también.
+  const moved = useRef(false), revealing = !!s.reveal;
+  useEffect(() => {
+    const h1 = moved.current && document.querySelector<HTMLElement>('main h1');
+    moved.current = true;
+    if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
+  }, [path, revealing, !title]);
+  const alien = s.pending.filter((p) => foreign(s, p)), own = s.pending.filter((p) => !foreign(s, p)), stuck = own.filter((p) => p.error);
+  const open = (ps: typeof own) => <div className="actions">{ps.map((p) => <a className="btn" key={p.key} {...link(`/visita/${p.gid}/${p.visit.id}`)}>{p.visit.restaurant}</a>)}</div>;
   return (
     <div className="app" data-full={full}>
       <main>
@@ -105,13 +123,14 @@ function App() {
           {path !== '/cuenta' && <button className="switcher" onClick={() => setGroups(true)} aria-label={`Cambiar de grupo. Actual: ${data?.group.name ?? ''}`}><span>{data?.group.name ?? 'Grupos'}</span><Icon name="down" /></button>}
         </header>}
         {tab && !s.online && <p className="notice" role="status">Sin conexión. Ves los últimos datos guardados.</p>}
-        {tab && s.pending.length > 0 && <div className={`notice ${stuck.length ? 'bad' : ''}`} role="status">{stuck.length ? <>Hay visitas que no se han podido subir. Ábrelas para resolverlo.<div className="actions">{stuck.map((p) => <a className="btn" key={p.visit.id} {...link(`/visita/${p.gid}/${p.visit.id}`)}>{p.visit.restaurant}</a>)}</div></> : s.me?.user ? 'Subiendo visitas guardadas en este móvil…' : 'Inicia sesión para subir las visitas guardadas en este móvil.'}</div>}
+        {tab && alien.length > 0 && <div className="notice bad" role="status">En este móvil hay visitas sin subir que no se guardaron con tu cuenta. Ábrelas para decidir qué hacer.{open(alien)}</div>}
+        {tab && own.length > 0 && <div className={`notice ${stuck.length ? 'bad' : ''}`} role="status">{stuck.length ? <>Hay visitas que no se han podido subir. Ábrelas para resolverlo.{open(stuck)}</> : s.me?.user ? 'Subiendo visitas guardadas en este móvil…' : 'Inicia sesión para subir las visitas guardadas en este móvil.'}</div>}
         {path === '/' && draft && <button className="notice draft" onClick={() => go('/puntuar')}><span><strong>{isEdit(s, draft) ? `Edición de ${draftName}` : draftName} a medias</strong></span>Continuar</button>}
         {view}
       </main>
       {!full && <nav className="tabs" aria-label="Principal">
         {TABS.slice(0, 2).map(([p, t, i]) => <a key={p} {...link(p)} aria-current={p === path ? 'page' : undefined}><Icon name={i} />{t}</a>)}
-        <button className="add" onClick={() => void start()} aria-label="Puntuar un restaurante"><Icon name="plus" /></button>
+        <button className="add" onClick={() => { if (!starting) void start(); }} aria-busy={starting} aria-label="Puntuar un restaurante"><Icon name="plus" /></button>
         {TABS.slice(2).map(([p, t, i]) => <a key={p} {...link(p)} aria-current={p === path ? 'page' : undefined}><Icon name={i} />{t}</a>)}
       </nav>}
       {groups && <Groups onClose={() => setGroups(false)} />}

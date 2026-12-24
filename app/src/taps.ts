@@ -1,0 +1,16 @@
+/** Un doble toque dura menos que esto; quien va rápido tarda más en ver lo que ha cambiado. */
+const WINDOW = 400, NEAR = 30;
+let last: { t: number; x: number; y: number; on: Element | null } | undefined;
+
+/**
+ * El segundo toque de un doble toque no pulsa lo que el primero ha puesto en ese sitio: otro paso, otra pantalla o un diálogo.
+ * Repetir sobre el mismo botón sí vale, como en «Más platos». El teclado llega con `detail` 0 y nunca se frena.
+ */
+addEventListener('click', (e) => {
+  if (!e.detail) return;
+  const target = e.target as Element, on = target.closest('label') ?? target.closest('button, a, input, select, textarea, [role=option]') ?? target;
+  if (last && e.timeStamp - last.t < WINDOW && Math.hypot(e.clientX - last.x, e.clientY - last.y) < NEAR && on !== last.on) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  last = { t: e.timeStamp, x: e.clientX, y: e.clientY, on };
+}, true);
+// Si entre los dos toques se ha escrito algo, no era un doble toque.
+for (const t of ['input', 'keydown']) addEventListener(t, () => { last = undefined; }, true);

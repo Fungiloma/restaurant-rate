@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { GroupData, InviteInfo } from '../../shared/types.ts';
-import { plural } from '../lib.ts';
+import { norm, plural } from '../lib.ts';
 import { go } from '../router.ts';
-import { api, clearLocal, openDraft, refreshMe, selectGroup, sync, toast, useAction, useStore } from '../store.ts';
+import { api, clearLocal, foreign, openDraft, refreshMe, selectGroup, sync, toast, useAction, useStore } from '../store.ts';
 import { Empty, Sheet } from '../ui.tsx';
 import { Data } from './Data.tsx';
 
@@ -23,7 +23,8 @@ const Install = () => (installed ? null : <p className="hint">Para instalarla, �
 
 export function Account({ data }: { data: GroupData | null }) {
   const s = useStore();
-  const { me, pending } = s, draft = openDraft(s);
+  // Lo de otra cuenta no se pierde al cerrar esta (clearLocal).
+  const { me } = s, pending = s.pending.filter((p) => !foreign(s, p)), open = openDraft(s), draft = open?.by && foreign(s, open) ? null : open;
   const [busy, run] = useAction();
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
@@ -50,14 +51,22 @@ export function Join({ token }: { token: string }) {
   const { me } = useStore();
   const [info, setInfo] = useState<InviteInfo | null>(null);
   const [error, setError] = useState('');
-  const [who, setWho] = useState<string | null>(null);
+  const [picked, setWho] = useState<string | null>();
+  const [typed, setName] = useState<string>();
+  const [taken, setTaken] = useState(false);
   const [busy, run] = useAction();
   const user = me?.user;
   useEffect(() => { api<InviteInfo>('GET', `/invites/${token}`).then((i) => { setInfo(i); setError(''); }, (e: Error) => setError(e.message)); }, [token, user?.id]);
   if (error) return <Empty title="No se puede usar esta invitación"><p>{error}</p>{!user && <><p>Si ya la usaste tú, entra con la misma cuenta de Google.</p><SignIn /></>}<button className="btn" onClick={() => go('/', true)}>Ver el ranking</button></Empty>;
   if (!info) return <p className="hint" role="status">Abriendo la invitación…</p>;
   const enter = () => { selectGroup(info.groupId); go('/', true); };
-  const accept = () => run(async () => { await api('POST', `/invites/${token}`, who ? { personId: who } : {}); await refreshMe(); enter(); });
+  // Quien se llama igual que alguien sin cuenta casi siempre es esa persona: sale elegida hasta que se diga otra cosa.
+  const name = typed ?? user?.name ?? '', twin = info.claimable.find((p) => norm(p.name) === norm(user?.name ?? ''));
+  const who = picked === undefined ? twin?.id : picked, chosen = info.claimable.find((p) => p.id === who), clash = !who && (taken || !!twin);
+  const accept = () => run(async () => {
+    await api('POST', `/invites/${token}`, who ? { personId: who } : typed === undefined ? {} : { name }).catch((e) => { if (e.status === 409 && !who) setTaken(true); throw e; });
+    await refreshMe(); enter();
+  });
   return (
     <div className="join">
       <img src="/icons/icon-192.png" alt="" width="72" height="72" />
@@ -65,7 +74,9 @@ export function Join({ token }: { token: string }) {
       {info.alreadyMember ? <><p>Ya estás en este grupo.</p><button className="btn primary wide" onClick={enter}>Entrar</button></>
         : !user ? <><p>{info.person ? `Hola, ${info.person}. ` : ''}Te han invitado a puntuar restaurantes en este grupo.</p><SignIn /></>
         : <>{info.claimable.length > 0 && <><p>¿Ya apareces en alguna visita? Elige tu nombre y recuperas tu historial.</p><div className="chips">{info.claimable.map((p) => <button className="chip" key={p.id} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>{p.name}</button>)}</div></>}
-          <button className="btn primary wide" disabled={busy} onClick={accept}>{info.person || who ? `Unirme como ${info.person ?? info.claimable.find((p) => p.id === who)!.name}` : `Unirme como ${user.name}`}</button>
+          {chosen && chosen === twin && <p className="hint">Hemos elegido a {chosen.name} porque se llama como tú. Si es otra persona, tócalo para quitarlo.</p>}
+          {clash && !info.person && <label>Ya hay alguien con ese nombre. ¿Cómo te llamamos a ti?<input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>}
+          <button className="btn primary wide" disabled={busy || (!who && !info.person && !name.trim())} onClick={accept}>{info.person ? `Unirme como ${info.person}` : chosen ? `Unirme como ${chosen.name}, con su historial` : `Unirme como ${name.trim()}${info.claimable.length ? ', alguien nuevo' : ''}`}</button>
           {!info.isPublic && <p className="hint">Las notas del grupo las ven sus miembros y los fundadores.</p>}</>}
     </div>
   );

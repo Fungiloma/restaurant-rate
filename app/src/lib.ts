@@ -5,7 +5,7 @@ export const round2 = (n: number) => (Math.sign(n) * Math.round(Math.abs(n) * 10
 const two = { format: (n: number) => (round2(n) || 0).toFixed(2).replace('.', ',') };
 const day = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
 export const fmt = (n: number | null) => (n === null ? '–' : two.format(n));
-export const fmtDelta = (n: number) => (n > 0.004 ? '+' : '') + two.format(Math.abs(n) < 0.005 ? 0 : n);
+export const fmtDelta = (n: number) => (round2(n) > 0 ? '+' : '') + two.format(n);
 export const fmtDate = (t: number) => day.format(t);
 export const fmtEuro = (n: number) => new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -15,6 +15,12 @@ export const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g
 /** A quien se ha eliminado del grupo puede seguir en una visita sin subir: tiene que verse para poder quitarlo. */
 export const personIn = (data: GroupData, id: string): Person => data.people.find((p) => p.id === id) ?? { id, name: 'Comensal eliminado', linked: false, isMe: false, active: false };
 export const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+/** Quiénes son el mejor y el peor entre varias notas, según lo que se ve: todos los empatados, y nadie es a la vez lo uno y lo otro. */
+export function bestAndWorst(scores: number[]) {
+  const seen = scores.map(round2), top = Math.max(...seen), low = Math.min(...seen);
+  return { best: (s: number) => scores.length > 1 && round2(s) === top, worst: (s: number) => scores.length > 2 && low < top && round2(s) === low };
+}
 
 export interface Place { key: string; latest: Visit; visits: Visit[]; score: number | null }
 const byDate = (a: Visit, b: Visit) => b.visitedAt - a.visitedAt;

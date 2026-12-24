@@ -7,13 +7,13 @@ import { useCities } from '../cities.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
 import { go } from '../router.ts';
-import { addPerson, editDraft, get, isEdit, openDraft, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
+import { addPerson, editDraft, get, isEdit, openDraft, owner, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
 const uid = () => crypto.randomUUID();
 export const newDraft = (gid: string): Draft => ({
-  gid, baseVersion: 0, step: 0,
+  by: owner(get()), gid, baseVersion: 0, step: 0,
   visit: { id: uid(), restaurant: '', category: '', city: '', country: '', visitedAt: Date.now(), diners: [], mainShared: false, starters: [newPlate('Entrante 1')], mains: [], desserts: [newPlate('Postre 1')], adjustments: {}, pricePerPerson: null, note: '' },
 });
 /** Qué pesa cada parte según lo que haya habido. */
@@ -25,7 +25,10 @@ function CityField({ city, country, known, onChange }: { city: string; country: 
   const [free, setFree] = useState(false), [active, setActive] = useState(0);
   const text = city.trim(), open = !country && !free && !!text;
   const { options, countries, searching } = useCities(open ? text : '', known);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLUListElement>(null), input = useRef<HTMLInputElement>(null), entering = useRef(false);
+  // Lo que se escriba al entrar sustituye a la ciudad ya puesta, también si la app la rellena justo entonces. Un segundo toque deja corregir una letra.
+  const replace = () => { if (country && entering.current && document.activeElement === input.current) input.current!.select(); };
+  useEffect(replace, [city, country]);
   const pick = (c: City) => { setFree(false); onChange({ city: c.city, country: c.country }); };
   // «No está» va la última y solo cuando ya no puede llegar nada: si no, se movería bajo el dedo.
   const rows = open ? options.length + Number(!searching) : 0, at = Math.min(active, rows - 1);
@@ -39,7 +42,8 @@ function CityField({ city, country, known, onChange }: { city: string; country: 
   return (
     <div className="city">
       <label>Ciudad<input value={city} maxLength={80} autoComplete="off" role="combobox" aria-expanded={rows > 0} aria-controls="cities" aria-autocomplete="list" aria-activedescendant={rows ? `city-${at}` : undefined}
-        onKeyDown={keys} onChange={(e) => { setActive(0); setFree(false); onChange({ city: e.target.value, country: '' }); }} /></label>
+        ref={input} onFocus={() => { entering.current = true; replace(); }} onClick={() => { replace(); entering.current = false; }}
+        onKeyDown={keys} onChange={(e) => { entering.current = false; setActive(0); setFree(false); onChange({ city: e.target.value, country: '' }); }} /></label>
       {country && !free && <p className="hint">{country}</p>}
       {rows > 0 && <ul id="cities" ref={list} role="listbox" aria-label="Ciudades">
         {options.map((c, i) => <li key={`${c.city}|${c.country}`} id={`city-${i}`} role="option" aria-selected={i === at} onClick={() => pick(c)}><strong>{c.city}</strong><small>{[c.region !== c.city && c.region, c.country].filter(Boolean).join(', ')}</small></li>)}
@@ -199,8 +203,9 @@ export function Rate({ data }: { data: GroupData }) {
       </>}
 
       <footer className="rate-foot">
-        {step > 0 && <button type="button" className="btn" onClick={() => move(step - 1)}>Atrás</button>}
-        <button className="btn primary">{step < 5 ? 'Siguiente' : edit ? 'Guardar cambios' : 'Descubrir la nota'}</button>
+        {/* Botones nuevos en cada paso: el segundo toque de un doble toque no pulsa los del siguiente (src/taps.ts). */}
+        {step > 0 && <button type="button" className="btn" key={`atras-${step}`} onClick={() => move(step - 1)}>Atrás</button>}
+        <button className="btn primary" key={step}>{step < 5 ? 'Siguiente' : edit ? 'Guardar cambios' : 'Descubrir la nota'}</button>
       </footer>
 
       {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}

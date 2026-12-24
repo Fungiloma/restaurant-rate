@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict';
 import { a11y, BASE, device, freeze, login, next, run, step } from './harness.mjs';
 
-const KEY = 'restaurant-rater';
-const local = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+const local = (page) => page.evaluate(() => globalThis.stored());
 const server = async (page, gid = 'fundadores') => (await page.evaluate((g) => fetch(`/api/groups/${g}`).then((r) => r.json()), gid)).visits;
 const call = (page, method, path, body) => page.evaluate(([method, path, body]) => fetch(`/api${path}`, { method, body: body && JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) })), [method, path, body]);
 const plus = (page) => page.click('[aria-label="Puntuar un restaurante"]');
@@ -71,7 +70,7 @@ await run(async () => {
     const { score, version, createdBy, canEdit, ...visit } = (await server(elsewhere)).find((v) => v.id === 'v1');
     assert.equal((await call(elsewhere, 'PUT', '/groups/fundadores/visits/v1', { visit: { ...visit, ...change }, baseVersion: version })).status, 200);
     await sync(ana);
-    await ana.waitForFunction(([k, n]) => JSON.parse(localStorage.getItem(k)).data.fundadores.visits.some((v) => v.id === 'v1' && v.version === n), [KEY, version + 1]);
+    await ana.waitForFunction((n) => globalThis.stored().data.fundadores.visits.some((v) => v.id === 'v1' && v.version === n), version + 1);
   };
 
   await step('editar otra visita, o la misma otra vez, no pisa el borrador', async () => {
@@ -114,7 +113,7 @@ await run(async () => {
     await ana.waitForSelector('text=Contando los votos');
     await ana.goto('about:blank');
     await ana.context().setOffline(false);
-    await other.waitForFunction((k) => !JSON.parse(localStorage.getItem(k)).pending.length, KEY);
+    await other.waitForFunction(() => !globalThis.stored().pending.length);
     assert.equal((await server(other)).filter((v) => v.restaurant === 'Casa Dos Pestañas').length, 1);
     await other.close();
     await ana.goto(BASE); await ana.waitForSelector('text=Casa Dos Pestañas');
@@ -250,7 +249,7 @@ await run(async () => {
     await ana.waitForSelector('.diary');
     assert.equal((await local(ana)).draft, null);
     // Quedó guardado así con una versión anterior, que además borraba los datos del grupo.
-    await ana.evaluate(([k, visit]) => { const s = JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify({ ...s, data: {}, pending: [{ gid: 'fuera', baseVersion: 0, visit }], draft: { gid: 'fuera', baseVersion: 0, step: 0, visit: { ...visit, id: 'otro' } } })); }, [KEY, copy.visits[0]]);
+    await ana.evaluate((visit) => globalThis.storeOld((s) => Object.assign(s, { data: {}, pending: [{ gid: 'fuera', baseVersion: 0, visit }], draft: { gid: 'fuera', baseVersion: 0, step: 0, visit: { ...visit, id: 'otro' } } })), copy.visits[0]);
     await ana.reload();
     await ana.click('.notice.bad >> text=Casa Huérfana');
     await ana.waitForSelector('text=Comensal 1');
@@ -270,7 +269,7 @@ await run(async () => {
     assert.equal((await local(ana)).draft.visit.note, 'De otra persona');
     // Abierta y sin tocar, si cambia mientras tanto también se actualiza.
     await remote({ note: 'Otra vez', visitedAt: 1600000000000 });
-    await ana.waitForFunction((k) => JSON.parse(localStorage.getItem(k)).draft.visit.note === 'Otra vez', KEY);
+    await ana.waitForFunction(() => globalThis.stored().draft.visit.note === 'Otra vez');
     assert.equal(await ana.inputValue('input[type=date]'), '2020-09-13');
     // Salir no pregunta por un borrador que no se va a guardar.
     await ana.click('[aria-label=Salir]'); await ana.waitForSelector('text=Editar visita');
@@ -307,7 +306,7 @@ await run(async () => {
     assert.equal(await ana.inputValue('text=Nombre >> input'), 'Bar "El Ñu"');
     assert.equal((await local(ana)).draft.visit.note, 'Ajena 2');
     // Un borrador guardado por la versión anterior de la app también avisa.
-    await ana.evaluate((k) => { const s = JSON.parse(localStorage.getItem(k)); delete s.draft.original; s.draft.baseVersion = 1; s.draft.visit.note = 'Vieja'; localStorage.setItem(k, JSON.stringify(s)); }, KEY);
+    await ana.evaluate(() => globalThis.storeOld((s) => { delete s.draft.original; s.draft.baseVersion = 1; s.draft.visit.note = 'Vieja'; }));
     await ana.reload(); await ana.click('text=Editar la versión actual');
     await ana.click('[aria-label=Salir]'); await ana.waitForSelector('text=Ajena 2');
   });
@@ -393,7 +392,7 @@ await run(async () => {
   await step('una visita con un comensal eliminado del grupo se ve, se descarga y se arregla', async () => {
     const id = crypto.randomUUID();
     assert.equal((await call(ana, 'POST', `/groups/${g.id}/people`, { id, name: 'Temporal' })).status, 201);
-    await sync(ana); await ana.waitForFunction(([k, g, id]) => JSON.parse(localStorage.getItem(k)).data[g].people.some((p) => p.id === id), [KEY, g.id, id]);
+    await sync(ana); await ana.waitForFunction(([g, id]) => globalThis.stored().data[g].people.some((p) => p.id === id), [g.id, id]);
     await ana.context().setOffline(true);
     await plus(ana); await fill(ana, 'Casa Temporal'); await next(ana); await ana.click('.chip >> text=Ana'); await ana.click('.chip >> text=Temporal');
     for (let i = 0; i < 5; i++) await next(ana);
@@ -588,7 +587,7 @@ await run(async () => {
     const page = await device(), title = 'text=Nombre >> input', draft = async () => (await local(page)).draft;
     const day = () => page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
     await login(page, 'Ana'); await page.waitForSelector('.diary');
-    const pick = async (name) => { await page.click('.switcher'); await page.click(`dialog >> text=${name}`); await page.waitForSelector(`.switcher >> text=${name}`); await page.waitForFunction((k) => { const s = JSON.parse(localStorage.getItem(k)); return !!s.data[s.gid]; }, KEY); };
+    const pick = async (name) => { await page.click('.switcher'); await page.click(`dialog >> text=${name}`); await page.waitForSelector(`.switcher >> text=${name}`); await page.waitForFunction(() => { const s = globalThis.stored(); return !!s.data[s.gid]; }); };
     await plus(page); await page.waitForSelector('.where >> text=Constitución');
     // Recargar, volver atrás y adelante no saca del formulario.
     await page.reload(); await page.waitForSelector(title);
@@ -596,7 +595,7 @@ await run(async () => {
     await page.goBack(); await page.waitForSelector('.diary');
     assert.equal(await page.locator('.notice.draft').count(), 0);
     // Días después, y también si lo dejó guardado una versión anterior: fecha de hoy y grupo que se está viendo.
-    const old = await page.evaluate((k) => { const s = JSON.parse(localStorage.getItem(k)); s.draft.visit.visitedAt = 1700000012345; localStorage.setItem(k, JSON.stringify(s)); return s.draft.visit.id; }, KEY);
+    const old = await page.evaluate(() => { globalThis.storeOld((s) => { s.draft.visit.visitedAt = 1700000012345; }); return JSON.parse(localStorage.getItem('restaurant-rater')).draft.visit.id; });
     await page.reload(); await page.waitForSelector('.diary');
     assert.equal(await page.locator('.notice.draft').count(), 0);
     await pick('Los martes');
@@ -701,7 +700,7 @@ await run(async () => {
     await page.click('text=Editar visita'); await city(page, 'Soria'); for (let i = 0; i < 6; i++) await next(page);
     await page.waitForSelector('.hero >> text=Soria');
     await page.context().setOffline(false);
-    await page.waitForFunction((k) => { const [p] = JSON.parse(localStorage.getItem(k)).pending; return !p || p.error; }, KEY);
+    await page.waitForFunction(() => { const [p] = globalThis.stored().pending; return !p || p.error; });
     assert.deepEqual((await local(page)).pending, []);
     assert.deepEqual((await server(page)).filter((v) => v.restaurant === 'Casa Eco').map((v) => [v.city, v.version]), [['Soria', 2]]);
     await page.context().close();
@@ -794,6 +793,174 @@ await run(async () => {
       // No carga o no contesta: se puede seguir igual.
       ...[(r) => r.abort(), () => {}].map((answer) => start(answer).then(async (page) => { await page.click(none); await page.selectOption('.city select', 'España'); await page.context().close(); })),
     ]);
+  });
+
+  /** Un grupo recién hecho con sus visitas, abierto en un móvil nuevo. */
+  const group = async (who, name, visits = []) => {
+    const page = await device();
+    await login(page, who); await page.waitForSelector('.diary');
+    const { body: mine } = await call(page, 'POST', '/groups', { name });
+    const me = (await call(page, 'GET', `/groups/${mine.id}`)).body.people[0].id;
+    for (const v of visits) {
+      const plates = (names) => names.map(([n, x], i) => ({ id: `${n}${i}`, name: n, scores: { [me]: x }, skipped: [] }));
+      const visit = { category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1700000000000, diners: [me], mainShared: true, adjustments: {}, pricePerPerson: null, note: '', ...v, id: `${name}-${v.id}`, starters: plates(v.starters ?? []), mains: plates(v.mains), desserts: [] };
+      assert.equal((await call(page, 'PUT', `/groups/${mine.id}/visits/${visit.id}`, { visit, baseVersion: 0 })).status, 201);
+    }
+    await page.reload(); await page.click('.switcher'); await page.click(`dialog >> text="${name}"`); await page.waitForSelector(`.switcher >> text=${name}`);
+    return { page, gid: mine.id, me };
+  };
+  const shot = (page, name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+  const at = async (page, selector) => { const b = await page.locator(selector).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+
+  await step('un doble toque no se salta pantallas ni guarda sin querer; ir rápido y el teclado, sí avanzan', async () => {
+    const { page } = await group('Dora', 'Toques'), title = () => page.textContent('h1');
+    const twice = async (selector, delay = 120) => { const [x, y] = await at(page, selector); await page.mouse.click(x, y); await page.waitForTimeout(delay); await page.mouse.click(x, y); await page.waitForTimeout(450); };
+    await twice('[aria-label="Puntuar un restaurante"]'); assert.equal(await page.locator('.toast span').count(), 0);
+    await fill(page, 'Casa Toques'); await twice('.rate-foot .primary'); assert.equal(await title(), 'Mesa');
+    await page.click('.chip >> text=Dora');
+    for (const name of ['Entrantes', 'Principales', 'Postres', 'Servicio y precio']) { await twice('.rate-foot .primary', name === 'Entrantes' ? 20 : 250); assert.equal(await title(), name); }
+    assert.equal((await local(page)).pending.length, 0);
+    // Tampoco hacia atrás, ni donde «Atrás» desaparece y queda «Siguiente».
+    await twice('.rate-foot >> text=Atrás'); assert.equal(await title(), 'Postres');
+    for (let i = 0; i < 3; i++) await page.press('.rate-foot >> text=Atrás', 'Enter');
+    assert.equal(await title(), 'Mesa'); await twice('.rate-foot >> text=Atrás'); assert.equal(await title(), 'Restaurante');
+    // Quien va rápido, a medio segundo por pantalla, no pierde ningún toque.
+    for (const name of ['Mesa', 'Entrantes']) { const [x, y] = await at(page, '.rate-foot .primary'); await page.mouse.click(x, y); await page.waitForTimeout(500); assert.equal(await title(), name); }
+    // Repetir sobre el mismo botón vale siempre.
+    const [x, y] = await at(page, '[aria-label="Más: Platos"]'); for (let i = 0; i < 4; i++) await page.mouse.click(x, y);
+    assert.equal(await page.textContent('.stepper output'), '5');
+    for (const name of ['Principales', 'Postres', 'Servicio y precio']) { await next(page); assert.equal(await title(), name); }
+    // El aviso de notas sin tocar no se acepta con el mismo doble toque, ni «Borrar» pasa de la ficha a confirmarse.
+    await twice('.rate-foot .primary'); assert.equal(await page.locator('text=Guardar así').count(), 1); assert.equal((await local(page)).pending.length, 0);
+    await page.click('text=Guardar así'); await seen(page);
+    await page.click('text=Editar visita'); for (let i = 0; i < 5; i++) await next(page);
+    await page.fill('textarea', 'Cambio'); await twice('.rate-foot .primary'); await page.waitForSelector('text=Editar visita'); assert.match(page.url(), /visita/);
+    await page.context().close();
+  });
+
+  await step('la ciudad que escribe la persona sustituye a la que rellena la app', async () => {
+    const { page } = await group('Ciro', 'Rellenos', [{ id: 'a', restaurant: 'Casa Norte', city: 'Bilbao', mains: [['Uno', 7]] }]), input = 'text=Ciudad >> input';
+    for (const go of [() => page.click(input), () => page.locator(input).focus()]) {
+      await plus(page); await page.fill('text=Nombre >> input', 'Casa Norte'); await page.focus('text=Nombre >> input'); await go();
+      assert.equal(await page.inputValue(input), 'Bilbao');
+      await page.keyboard.type('Valencia'); assert.equal(await page.inputValue(input), 'Valencia');
+      // Un segundo toque sí deja corregir una letra.
+      await page.click('[role=option] >> text="Valencia" >> nth=0'); await page.locator('text=Nombre >> input').focus(); await page.click(input); await page.waitForTimeout(450); await page.click(input); await page.keyboard.press('End'); await page.keyboard.type('x');
+      assert.equal(await page.inputValue(input), 'Valenciax');
+      await page.click('[aria-label=Salir]'); await page.click('dialog >> text=Descartar'); await page.waitForSelector('.diary');
+    }
+    await page.context().close();
+  });
+
+  await step('ranking: países, ciudades, «Mejor» y lista cuadran, y filtrar no cambia la nota', async () => {
+    const { page, gid } = await group('Gema', 'Cuadrar', [
+      { id: '1', restaurant: 'Dos Caras', category: 'Bar', city: 'Lugo', mains: [['Paella mixta', 10]] }, { id: '2', restaurant: 'Dos Caras', category: 'Española', city: 'Lugo', visitedAt: 1710000000000, mains: [['Paella mixta', 4]] },
+      { id: '3', restaurant: 'Fijo', category: 'Bar', city: 'Lugo', mains: [['Arroz negro', 8]] }, { id: '4', restaurant: 'Lejos', category: 'Bar', city: 'Burgos', mains: [['Tarta', 9], ['Croquetas', 9], ['Flan', 5], ['Café', 5]] },
+      { id: '5', restaurant: 'Pub', category: 'Bar', city: 'Londres', country: 'Inglaterra', mains: [['Pastel', 6]] }, { id: '6', restaurant: 'Taberna', category: 'Bar', city: 'Londres', country: 'Reino Unido', mains: [['Pastel', 5]] },
+    ]);
+    const rows = () => page.locator('.board li').evaluateAll((l) => l.map((x) => [x.querySelector('strong').textContent, x.querySelector('.score').textContent, x.querySelector('small').innerText.match(/Mejor: (.*)/)?.[1]]));
+    await page.click('nav >> text=Ranking');
+    assert.deepEqual((await rows()).slice(0, 3).map((r) => r.slice(0, 2)), [['Fijo', '8,00'], ['Dos Caras', '7,00'], ['Lejos', '7,00']].sort((a, b) => b[1].localeCompare(a[1])));
+    // Dos Caras es de las dos cocinas y conserva su media en cualquiera.
+    await page.click('.filter-btn'); await page.selectOption('[aria-label=Cocina]', 'Española');
+    assert.deepEqual((await rows())[0].slice(0, 2), ['Dos Caras', '7,00']); assert.match(await page.textContent('.board small'), /Española · Lugo · media de 2 visitas/);
+    await page.click('text=Platos'); await page.waitForSelector('.families'); await page.selectOption('[aria-label=Cocina]', 'Española');
+    assert.deepEqual((await rows()).map((r) => r.slice(0, 2)), [['Paella mixta', '7,00']]); assert.match(await page.textContent('.board small'), /media de 2 visitas/); await shot(page, 'platos-media');
+    await page.click('text=GeoRanking');
+    const countries = await rows();
+    assert.deepEqual(countries, [['España', '7,33', 'Fijo'], ['Inglaterra', '6,00', 'Pub'], ['Reino Unido', '5,00', 'Taberna']]);
+    await shot(page, 'georanking');
+    for (const [country] of countries) {
+      await page.click(`.board >> text="${country}"`); await page.waitForSelector('.crumb');
+      for (const [name, score, best] of await rows()) {
+        await page.waitForTimeout(450); await page.click(`.board >> text="${name}"`); await page.waitForSelector('text=/restaurantes?, media/');
+        assert.equal((await page.textContent('.count span')).split('media ')[1], score); assert.equal((await rows())[0][0], best);
+        await page.click('.crumb'); await page.waitForSelector('text=Ciudades de');
+      }
+      await page.waitForTimeout(450); await page.click('.crumb'); await page.waitForSelector('text=Países, por');
+    }
+    // En la ficha, los empatados comparten etiqueta.
+    await page.goto(`${BASE}/visita/${gid}/Cuadrar-4`); await page.waitForSelector('.plate');
+    assert.deepEqual(await page.$$eval('.plate h3', (l) => l.map((x) => x.textContent)), ['TartaEl mejor', 'CroquetasEl mejor', 'FlanEl peor', 'CaféEl peor']); await shot(page, 'empates');
+    await page.context().close();
+  });
+
+  await step('platos: sin nombres se explica qué falta, y al volver la familia elegida está a la vista', async () => {
+    const none = await group('Nil', 'Sin nombres', [{ id: 'a', restaurant: 'Uno', mains: [['Principal 1', 7], ['Principal de Rosa', 9]] }]);
+    await none.page.click('nav >> text=Ranking'); await none.page.click('text=Platos'); await none.page.waitForSelector('text=Aún no hay platos con nombre');
+    assert.equal(await none.page.locator('text=/de 0|Quita/i').count(), 0); await a11y(none.page, 'platos sin nombre'); await shot(none.page, 'platos-sin-nombre'); await none.page.context().close();
+    const many = ['Hamburguesa', 'Pizza', 'Croquetas', 'Tarta de queso', 'Tiramisú', 'Torrija', 'Brownie', 'Flan', 'Ramen', 'Tacos', 'Nachos', 'Gildas', 'Pulpo', 'Ostras'].map((n) => [n, 7]);
+    const { page } = await group('Vera', 'Familias', ['A', 'B', 'C'].map((r) => ({ id: r, restaurant: `Sitio ${r}`, mains: many })));
+    await page.click('nav >> text=Ranking'); await page.click('text=Platos');
+    const chip = page.locator('.families .chip').last(), label = await chip.textContent();
+    await chip.click(); await page.click('.board .row >> nth=0'); await page.waitForSelector('.hero'); await page.click('[aria-label=Volver]'); await page.waitForSelector('.families');
+    assert.equal(await page.textContent('.families [aria-pressed=true]'), label);
+    assert.ok(await page.$eval('.families [aria-pressed=true]', (e) => { const b = e.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; })); await shot(page, 'familia-visible');
+    // Con el teclado, lo que desaparece al pulsarlo no se lleva el foco.
+    const focused = () => page.evaluate(() => document.activeElement.className + '|' + document.activeElement.textContent.slice(0, 12));
+    await page.focus('text=Quitar filtros'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.activeElement.matches('.filter-btn'));
+    await page.focus('text=Ver los 42'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.activeElement.matches('.row')); assert.match(await focused(), /^row\|31/);
+    await page.context().close();
+  });
+
+  await step('al cambiar de pantalla cambian el título y el foco', async () => {
+    const page = await device(), title = (t) => page.waitForFunction((x) => document.title === x && document.activeElement.tagName === 'H1', t);
+    await page.goto(`${BASE}/`); await page.waitForSelector('.diary'); assert.equal(await page.title(), 'Restaurant Rater');
+    for (const [tab, name] of [['Ranking', 'Ranking'], ['Grupo', 'Grupo'], ['Cuenta', 'Cuenta']]) { await page.focus(`nav >> text=${tab}`); await page.keyboard.press('Enter'); await title(`${name} - Restaurant Rater`); }
+    await page.click('nav >> text=Sitios'); await title('Restaurant Rater');
+    await page.click('.rows a >> nth=0'); await page.waitForFunction(() => document.activeElement.tagName === 'H1' && document.title.startsWith(document.activeElement.textContent));
+    await page.goBack(); await title('Restaurant Rater');
+    // Una dirección mal escrita se explica en vez de quedarse en blanco.
+    for (const bad of ['/visita/%E0%A4%A/x', '/%', '/unirse/%zz']) { await page.goto(BASE + bad); await page.waitForSelector('main :is(h1, h2)'); }
+    await page.context().close();
+  });
+
+  await step('con red lenta, + da señal y no abre el formulario si ya se está en otra pantalla', async () => {
+    const page = await device(), add = '[aria-label="Puntuar un restaurante"]';
+    await login(page, 'Ana'); await page.waitForSelector('.diary');
+    const slow = async () => { let open; const wait = new Promise((ok) => { open = ok; }); await page.evaluate(() => localStorage.clear()); await page.route('**/api/me', async (r) => { await wait; await r.continue().catch(() => {}); }); await page.goto(BASE); await page.waitForSelector('.tabs'); return async () => { open(); await page.unroute('**/api/me'); }; };
+    let release = await slow();
+    await page.click(add); await page.waitForSelector(`${add}[aria-busy=true]`); await visibleToast(page, 'Cargando…'); await shot(page, 'mas-lento');
+    await page.click('nav >> text=Cuenta'); await release();
+    await page.waitForSelector(`${add}[aria-busy=false]`); await page.waitForTimeout(300);
+    assert.match(page.url(), /cuenta$/); assert.equal((await local(page)).draft, null);
+    release = await slow(); await page.click(add); await page.waitForSelector(`${add}[aria-busy=true]`); await release();
+    await page.waitForSelector('.rate'); assert.equal(await page.locator('.toast span').count(), 0);
+    await page.context().close();
+  });
+
+  await step('lo que dejó otra cuenta en este móvil no se sube sin preguntar', async () => {
+    const { page, gid } = await group('Rosa', 'Compartido');
+    await page.context().setOffline(true); await plus(page); await fill(page, 'Casa de Rosa'); await finish(page, 'Rosa'); await seen(page);
+    // Caduca su sesión y entra otra persona, que también es del grupo.
+    const { url } = (await (async () => { await page.context().setOffline(false); return call(page, 'POST', `/groups/${gid}/invites`, {}); })()).body;
+    await page.waitForFunction(() => !globalThis.stored().pending.length);
+    await page.route('**/visits/*', (r) => r.abort()); await plus(page); await fill(page, 'Casa Pendiente'); await finish(page, 'Rosa'); await seen(page);
+    await page.waitForFunction(() => globalThis.stored().pending.length === 1); await page.context().clearCookies(); await page.unroute('**/visits/*');
+    await login(page, 'Blas', new URL(url).pathname); await page.click('text=Unirme como Blas'); await page.waitForSelector('.switcher >> text=Compartido');
+    await page.waitForSelector('text=que no se guardaron con tu cuenta'); await a11y(page, 'aviso de otra cuenta'); await shot(page, 'otra-cuenta-portada');
+    await noticeButtons(page, 1, 'otra-cuenta');
+    assert.ok(!(await server(page, gid)).some((v) => v.restaurant === 'Casa Pendiente'));
+    await page.click('.notice >> text=Casa Pendiente'); await page.waitForSelector('text=Rosa dejó esta visita sin subir en este móvil'); await a11y(page, 'ficha de otra cuenta'); await shot(page, 'otra-cuenta-ficha');
+    assert.equal(await page.locator('text=Editar visita').count(), 0);
+    await page.click('text=Subir con mi cuenta'); await page.waitForSelector('main .notice', { state: 'detached' });
+    assert.ok((await server(page, gid)).some((v) => v.restaurant === 'Casa Pendiente')); assert.deepEqual((await local(page)).pending, []);
+    await page.context().close();
+  });
+
+  await step('quien entra por un enlace y se llama como un comensal no queda duplicado', async () => {
+    const { page, gid } = await group('Alba', 'Cuadrilla'), people = async () => (await call(page, 'GET', `/groups/${gid}`)).body.people.map((p) => p.name);
+    assert.equal((await call(page, 'POST', `/groups/${gid}/people`, { id: crypto.randomUUID(), name: 'brúno' })).status, 201);
+    const path = new URL((await call(page, 'POST', `/groups/${gid}/invites`, {})).body.url).pathname;
+    const bruno = await device(); await login(bruno, 'Bruno', path);
+    await bruno.waitForSelector('text=Unirme como brúno, con su historial'); await bruno.waitForSelector('.chip[aria-pressed=true] >> text=brúno'); await a11y(bruno, 'unirse con el mismo nombre'); await shot(bruno, 'unirse-elegido');
+    await bruno.click('text=Unirme como brúno'); await bruno.waitForSelector('.switcher >> text=Cuadrilla'); assert.deepEqual(await people(), ['Alba', 'brúno']);
+    // Otra Alba, cuando la primera ya tiene cuenta: se le pide otro nombre.
+    const other = await device(); await login(other, 'Alba%20', path);
+    await other.click('text=Unirme como Alba'); await visibleToast(other, 'Ya hay alguien que se llama Alba'); await other.waitForSelector('text=¿Cómo te llamamos a ti?'); await a11y(other, 'unirse con otro nombre'); await shot(other, 'unirse-otro-nombre');
+    await other.fill('.join input', 'Alba Ruiz'); await other.click('text=Unirme como Alba Ruiz'); await other.waitForSelector('.switcher >> text=Cuadrilla');
+    assert.deepEqual(await people(), ['Alba', 'Alba Ruiz', 'brúno']);
+    await Promise.all([page, bruno, other].map((p) => p.context().close()));
   });
 
   await step('un fichero que no existe da 404 y no se guarda; las rutas de la app siguen abriendo', async () => {

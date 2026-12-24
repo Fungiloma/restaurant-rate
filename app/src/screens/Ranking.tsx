@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
 import { bestByPlace, dishes, familiesIn, searchDishes, type Dish } from '../dishes.ts';
-import { byScore, fmt, groupBy, mean, norm, places, plural } from '../lib.ts';
-import { link } from '../router.ts';
+import { byScore, fmt, groupBy, mean, norm, placeKey, places, plural, type Place } from '../lib.ts';
+import { focusOn, link } from '../router.ts';
 import { Empty, Icon, Score, Segmented } from '../ui.tsx';
 import { zoneOf, zoneStyle, type Zone } from '../zones.ts';
 
@@ -34,9 +34,19 @@ export function Ranking({ data }: { data: GroupData }) {
   const [open, setOpen] = useState<boolean>(saved.open ?? false);
   useEffect(() => history.replaceState({ ...history.state, ranking: { gid: data.group.id, tab, country, q, f, open, family, all } }, ''), [tab, country, q, f, open, family, all]);
   const menu = useMemo(() => (tab === 'dishes' ? dishes(data) : []), [data, tab]);
+  // Todo va por restaurante, con la media de sus visitas, y en este orden: países, ciudades, «Mejor» y lista cuadran entre sí.
+  const board = useMemo(() => places(data.visits).sort(byScore), [data]);
+  // Al volver de una ficha, la familia elegida puede quedar fuera de su fila.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const chip = row.current?.querySelector<HTMLElement>('[aria-pressed=true]');
+    if (chip) row.current!.scrollLeft += chip.getBoundingClientRect().left - row.current!.getBoundingClientRect().left - (row.current!.clientWidth - chip.offsetWidth) / 2;
+  }, [tab]);
   if (!data.visits.length) return <Empty title="Todavía no hay ranking"><p>Aparecerá con el primer restaurante puntuado.</p></Empty>;
 
-  const inZone = (v: Visit, zone = f.zone) => !zone || norm(v.country) === norm(zone) || zoneOf(v.country, v.city).name === zone;
+  // Si es un país del grupo, manda su nombre: «Inglaterra» tiene el color del Reino Unido, pero no es el mismo de la lista.
+  const nation = data.visits.some((v) => norm(v.country) === norm(f.zone));
+  const inZone = (v: Visit) => !f.zone || (nation ? norm(v.country) === norm(f.zone) : zoneOf(v.country, v.city).name === f.zone);
   const labels = (vs: Visit[], by: (v: Visit) => string) => groupBy(vs, by).map((g) => g.label).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
   const zones = labels(data.visits, (v) => v.country).flatMap((c) => [c, ...labels(data.visits.filter((v) => norm(v.country) === norm(c)), (v) => zoneOf(v.country, v.city).name).filter((z) => norm(z) !== norm(c)).map((z) => `\u2003${z}`)]);
   const select = (key: keyof typeof NONE, label: string, options: string[]) => (
@@ -49,11 +59,13 @@ export function Ranking({ data }: { data: GroupData }) {
   const top = (
     <div className="rank-top">
       <Segmented label="Ver el ranking por" value={tab} options={[['places', 'Restaurantes'], ['dishes', 'Platos'], ['areas', 'GeoRanking']]} onChange={show} />
-      {tab !== 'areas' && <button className="filter-btn" aria-expanded={open} aria-controls="filtros" onClick={() => setOpen(!open)}><Icon name="filter" /><span className="sr">Filtrar</span>{active > 0 && <b><span className="sr">, activos: </span>{active}</b>}</button>}
+      {tab !== 'areas' && (tab === 'places' || menu.length > 0) && <button className="filter-btn" aria-expanded={open} aria-controls="filtros" onClick={() => setOpen(!open)}><Icon name="filter" /><span className="sr">Filtrar</span>{active > 0 && <b><span className="sr">, activos: </span>{active}</b>}</button>}
     </div>
   );
 
-  const visits = data.visits.filter((v) => inZone(v) && (!f.city || norm(v.city) === norm(f.city)) && (!f.category || v.category === f.category));
+  // Se filtran sitios enteros: su nota no cambia aunque solo una de sus visitas sea de esa cocina.
+  const fits = (v: Visit) => inZone(v) && (!f.city || norm(v.city) === norm(f.city)) && (!f.category || v.category === f.category);
+  const shown = board.filter((p) => p.visits.some(fits));
   const selects = (
     <div className="filter-row">
       {select('zone', 'Zona', zones)}
@@ -61,62 +73,64 @@ export function Ranking({ data }: { data: GroupData }) {
       {select('category', 'Cocina', labels(data.visits, (v) => v.category))}
     </div>
   );
+  /** El botón pulsado desaparece: el foco pasa al de filtrar en vez de perderse. */
+  const reset = () => { setF(NONE); setQ(''); focusOn('.filter-btn'); };
   const search = (what: string) => <label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={what} aria-label={what} /></label>;
 
   if (tab === 'dishes') {
-    const here = chosen ? new Set(visits.map((v) => v.id)) : null, list = here ? dishes(data, data.visits.filter((v) => here.has(v.id))) : menu;
+    if (!menu.length) return <>{top}<Empty title="Aún no hay platos con nombre"><p>Al puntuar, cambia «Entrante 1» o «Principal de…» por el nombre del plato y aparecerá aquí.</p></Empty></>;
+    const here = new Set(shown.map((p) => p.key)), list = chosen ? menu.filter((d) => here.has(placeKey(d.visit))) : menu;
     const hits = q.trim() ? searchDishes(list, q) : family ? list.filter((d) => d.families.includes(family)) : null;
-    const row = (d: Dish, others: Dish[] = []): Entry => ({
+    const entry = (d: Dish, others: Dish[] = []): Entry => ({
       key: d.key, title: d.name, score: d.score, zone: zoneOf(d.visit.country, d.visit.city), href: `/visita/${data.group.id}/${d.visit.id}`,
-      sub: <>{d.visit.restaurant} · {d.visit.city}{others.length > 0 && <span className="also">También: {others.slice(0, 3).map((o) => `${o.name} (${fmt(o.score)})`).join(', ')}{others.length > 3 && ` y ${others.length - 3} más`}</span>}</>,
+      sub: <>{d.visit.restaurant} · {d.visit.city}{d.visits > 1 && ` · media de ${d.visits} visitas`}{others.length > 0 && <span className="also">También: {others.slice(0, 3).map((o) => `${o.name} (${fmt(o.score)})`).join(', ')}{others.length > 3 && ` y ${others.length - 3} más`}</span>}</>,
     });
-    const items = hits ? bestByPlace(hits).map(({ best, others }) => row(best, others)) : list.slice(0, all ? undefined : SHORT).map((d) => row(d));
+    const items = hits ? bestByPlace(hits).map(({ best, others }) => entry(best, others)) : list.slice(0, all ? undefined : SHORT).map((d) => entry(d));
     return (
       <>
         {top}
         <div className="filters" id="filtros">{search('Buscar un plato')}{open && selects}</div>
-        <div className="families" role="group" aria-label="Tipos de plato">{familiesIn(menu).map((l) => <button key={l} className="chip" aria-pressed={!q.trim() && family === l} onClick={() => { setQ(''); setFamily(family === l && !q.trim() ? '' : l); }}>{l}</button>)}</div>
+        <div className="families" ref={row} role="group" aria-label="Tipos de plato">{familiesIn(menu).map((l) => <button key={l} className="chip" aria-pressed={!q.trim() && family === l} onClick={() => { setQ(''); setFamily(family === l && !q.trim() ? '' : l); }}>{l}</button>)}</div>
         <p className="count" aria-live="polite"><span>{hits ? `${plural(items.length, 'restaurante')}, por su mejor plato` : `Los mejores platos, de ${list.length}`}</span>
-          {(chosen > 0 || hits) && <button className="text-btn" onClick={() => { setF(NONE); setQ(''); setFamily(''); }}>Quitar filtros</button>}</p>
+          {(chosen > 0 || hits) && <button className="text-btn" onClick={() => { reset(); setFamily(''); }}>Quitar filtros</button>}</p>
         {items.length ? <Board items={items} /> : <Empty title="Ningún plato así"><p>Prueba con otro nombre o quita los filtros.</p></Empty>}
-        {!hits && list.length > items.length && <button className="btn wide" onClick={() => setAll(true)}>Ver los {list.length}</button>}
+        {!hits && list.length > items.length && <button className="btn wide" onClick={() => { setAll(true); focusOn(`.board li:nth-child(${SHORT + 1}) .row`); }}>Ver los {list.length}</button>}
       </>
     );
   }
 
   if (tab === 'areas') {
-    // Medias por visita, como en la v3: un sitio con dos visitas pesa el doble.
-    const area = (vs: Visit[], by: (v: Visit) => string, what: (vs: Visit[]) => string, zone: (l: string) => Zone, open: (l: string) => void) => groupBy(vs, by).map((g): Entry => ({
-      key: g.label, title: g.label, zone: zone(g.label), open: () => open(g.label), score: mean(g.items.map((v) => v.score).filter((s) => s !== null)),
-      sub: <>{plural(places(g.items).length, 'restaurante')} · {what(g.items)}<br />Mejor: {[...g.items].sort(byScore)[0]!.restaurant}</>,
+    const area = (ps: Place[], by: (v: Visit) => string, what: (vs: Visit[]) => string, zone: (l: string) => Zone, open: (l: string) => void) => groupBy(ps, (p) => by(p.latest)).map((g): Entry => ({
+      key: g.label, title: g.label, zone: zone(g.label), open: () => { open(g.label); scrollTo(0, 0); focusOn('.crumb'); }, score: mean(g.items.map((p) => p.score).filter((s) => s !== null)),
+      sub: <>{plural(g.items.length, 'restaurante')} · {what(g.items.flatMap((p) => p.visits))}<br />Mejor: {g.items[0]!.latest.restaurant}</>,
     })).sort(byScore);
-    const inside = data.visits.filter((v) => norm(v.country) === norm(country));
+    const inside = board.filter((p) => norm(p.latest.country) === norm(country));
     return (
       <>
         {top}
-        {country && <button className="crumb" onClick={() => setCountry('')}><Icon name="back" />Países</button>}
+        {country && <button className="crumb" onClick={() => { setCountry(''); focusOn('.board .row'); }}><Icon name="back" />Países</button>}
         <p className="count">{country ? `Ciudades de ${country}, por nota media` : 'Países, por nota media'}</p>
         <Board items={country
-          ? area(inside, (v) => v.city, (vs) => plural(labels(vs, (v) => v.category).length, 'cocina'), (l) => zoneOf(country, l), (city) => { setTab('places'); setF({ zone: country, city, category: '' }); scrollTo(0, 0); })
-          : area(data.visits, (v) => v.country, (vs) => plural(labels(vs, (v) => v.city).length, 'ciudad', 'ciudades'), (l) => zoneOf(l), (l) => { setCountry(l); scrollTo(0, 0); })} />
+          ? area(inside, (v) => v.city, (vs) => plural(labels(vs, (v) => v.category).length, 'cocina'), (l) => zoneOf(country, l), (city) => { setTab('places'); setF({ zone: country, city, category: '' }); })
+          : area(board, (v) => v.country, (vs) => plural(labels(vs, (v) => v.city).length, 'ciudad', 'ciudades'), (l) => zoneOf(l), setCountry)} />
       </>
     );
   }
 
   const found = (v: Visit) => norm(q).split(/\s+/).every((w) => norm(`${v.restaurant} ${v.category} ${v.city} ${v.country}`).includes(w));
-  const items = places(visits.filter(found)).sort(byScore)
-    .map(({ key, latest: v, visits, score }): Entry => ({ key, title: v.restaurant, sub: `${v.category} · ${v.city}${visits.length > 1 ? ` · media de ${visits.length} visitas` : ''}`, score, zone: zoneOf(v.country, v.city), href: `/visita/${data.group.id}/${v.id}` }));
+  const items = shown.filter((p) => p.visits.some(found))
+    .map(({ key, latest: v, visits, score }): Entry => ({ key, title: v.restaurant, sub: `${f.category || v.category} · ${v.city}${visits.length > 1 ? ` · media de ${visits.length} visitas` : ''}`, score, zone: zoneOf(v.country, v.city), href: `/visita/${data.group.id}/${v.id}` }));
   const avg = mean(items.map((i) => i.score).filter((s) => s !== null));
   return (
     <>
       {top}
-      {country && <button className="crumb" onClick={() => { setTab('areas'); setF(NONE); }}><Icon name="back" />{country}</button>}
+      {country && <button className="crumb" onClick={() => { setTab('areas'); setF(NONE); focusOn('.crumb'); }}><Icon name="back" />{country}</button>}
       {open && <div className="filters" id="filtros">
         {search('Buscar')}
         {selects}
       </div>}
       <p className="count" aria-live="polite"><span>{plural(items.length, 'restaurante')}{avg !== null && `, media ${fmt(avg)}`}</span>
-        {active > 0 && <button className="text-btn" onClick={() => { setF(NONE); setQ(''); setCountry(''); }}>Quitar filtros</button>}</p>
+        {active > 0 && <button className="text-btn" onClick={() => { reset(); setCountry(''); }}>Quitar filtros</button>}</p>
       {items.length ? <Board items={items} /> : <Empty title="Nada con esos filtros"><p>Prueba con otra zona o cocina.</p></Empty>}
     </>
   );

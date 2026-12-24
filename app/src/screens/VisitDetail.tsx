@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { breakdown, plateScore } from '../../shared/scoring.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
-import { byScore, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
+import { bestAndWorst, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
-import { api, discardPending, editDraft, forcePending, get, loadGroup, openDraft, retryPending, set, toast, useAction, useStore } from '../store.ts';
+import { api, claimPending, discardPending, editDraft, forcePending, foreign, get, loadGroup, openDraft, pendingOf, retryPending, set, toast, useAction, useStore } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
@@ -21,11 +21,10 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
 
   const b = breakdown(v);
   const zone = zoneOf(v.country, v.city);
-  const pending = s.pending.find((p) => p.visit.id === id);
+  const pending = pendingOf(s, id), alien = !!pending && foreign(s, pending);
   const name = (pid: string) => personIn(data, pid).name;
-  const plates = [...v.starters, ...v.mains, ...v.desserts].map((p) => ({ p, score: plateScore(p, v.diners) })).filter((x) => x.score !== null).sort(byScore);
-  const best = plates.length > 1 ? plates[0]!.p.id : '';
-  const worst = plates.length > 2 ? plates.at(-1)!.p.id : '';
+  const { best, worst } = bestAndWorst([...v.starters, ...v.mains, ...v.desserts].map((p) => plateScore(p, v.diners)).filter((x) => x !== null));
+  const tag = (score: number | null) => (score === null ? null : best(score) ? <span className="tag best">El mejor</span> : worst(score) && <span className="tag worst">El peor</span>);
   const others = data.visits.filter((x) => x.id !== id && placeKey(x) === placeKey(v)).sort((a, z) => z.visitedAt - a.visitedAt);
 
   const remove = () => run(async () => {
@@ -43,7 +42,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const discard = () => {
     setConfirm(null);
     if (!s.data[data.group.id]?.visits.some((x) => x.id === id)) go('/', true);
-    discardPending(id);
+    discardPending(pending!);
   };
   const other = draft?.visit.restaurant.trim() || 'otra visita';
 
@@ -51,7 +50,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     <section className="course"><header><h2>{title}</h2><Score value={score} size="s" /></header>
       {ps.map((p) => (
         <article className="plate" key={p.id}>
-          <header><h3>{p.name || 'Sin nombre'}{p.id === best && <span className="tag best">El mejor</span>}{p.id === worst && <span className="tag worst">El peor</span>}</h3>{!p.dinerId && <Score value={plateScore(p, v.diners)} size="s" />}</header>
+          <header><h3>{p.name || 'Sin nombre'}{tag(plateScore(p, v.diners))}</h3>{!p.dinerId && <Score value={plateScore(p, v.diners)} size="s" />}</header>
           <ul>{(p.dinerId ? [p.dinerId] : v.diners).map((d) => {
             const skipped = p.skipped.includes(d), n = p.scores[d] ?? 5;
             return <li key={d}><span>{name(d)}</span><span className="bar" aria-hidden="true">{!skipped && <i className={tone(n)} style={{ width: `${n * 10}%` }} />}</span><b>{skipped ? 'No probó' : fmt(n)}</b></li>;
@@ -79,8 +78,12 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       </div>
       </div>
       {pending && (
-        <div className={`notice ${pending.error ? 'bad' : ''}`} role="status">
-          {pending.error ? <><strong>No se ha podido subir.</strong> {pending.error}.
+        <div className={`notice ${pending.error || alien ? 'bad' : ''}`} role="status">
+          {alien ? <><strong>{pending.by ? `${pending.by.name} dejó ${s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita'} sin subir en este móvil.` : 'Esta visita se guardó en este móvil y no se sabe con qué cuenta.'}</strong> {pending.by ? 'Se subirá cuando vuelva a entrar con su cuenta. También puedes subirla con la tuya.' : 'Si es tuya, súbela.'}
+            <div className="actions"><button className="btn" disabled={busy} onClick={() => run(() => claimPending(pending))}>Subir con mi cuenta</button>
+              <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, pending.visit.restaurant)}>Descargar copia</button>
+              <button className="btn" onClick={() => setConfirm('discard')}>Descartar</button></div></>
+            : pending.error ? <><strong>No se ha podido subir.</strong> {pending.error}.
             <div className="actions">{pending.status === 409 ? <button className="btn" disabled={busy} onClick={() => run(() => forcePending(pending))}>Guardar la mía</button> : <button className="btn" disabled={busy} onClick={() => run(() => retryPending(pending))}>Reintentar</button>}
               <button className="btn" onClick={edit}>Editar</button>
               <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, v.restaurant)}>Descargar copia</button>
@@ -97,11 +100,11 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       {others.length > 0 && <section className="course" id="otras"><header><h2>Otras visitas</h2></header><ul className="rows">{others.map((o) => <li key={o.id}><a className="row" {...link(`/visita/${data.group.id}/${o.id}`)}><span className="row-main"><strong>{fmtDate(o.visitedAt)}</strong><small>{o.diners.map(name).join(', ')}</small></span><Score value={o.score} /></a></li>)}</ul></section>}
       {v.canEdit && <div className="actions end">
         <button className="btn" onClick={edit}>Editar visita</button>
-        {!pending && <button className="btn danger" onClick={() => setConfirm('delete')}>Borrar</button>}
+        {(!pending || alien) && <button className="btn danger" onClick={() => setConfirm('delete')}>Borrar</button>}
       </div>}
       {shareSheet}
       {confirm === 'delete' && <Sheet title="¿Borrar esta visita?" onClose={() => setConfirm(null)}><p>Irá a la papelera del grupo y podrás restaurarla.</p>{draft?.visit.id === id && <p><strong>Perderás los cambios que tienes a medias.</strong></p>}<div className="actions"><button className="btn danger" disabled={busy} onClick={remove}>Borrar visita</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
-      {confirm === 'discard' && <Sheet title="¿Descartar tus cambios?" onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.</p><div className="actions"><button className="btn danger" onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
+      {confirm === 'discard' && <Sheet title={alien ? '¿Descartar esta visita sin subir?' : '¿Descartar tus cambios?'} onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.</p><div className="actions"><button className="btn danger" onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
       {instead && <Sheet title="Tienes un borrador a medias" onClose={() => setInstead(false)}><p>Si editas esta visita, perderás el borrador de {other}.</p><div className="actions"><button className="btn primary" onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={start}>Perderlo y editar esta</button></div></Sheet>}
     </>
   );

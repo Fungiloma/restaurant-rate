@@ -24,10 +24,27 @@ const server = spawn('npx', ['wrangler', 'dev', ...config, '--port', PORT, '--in
 const browser = await chromium.launch();
 export const problems = [];
 
+/** Lo guardado en el móvil, junto: cada visita pendiente y el borrador tienen su propia clave. */
+function readStore() {
+  globalThis.stored = () => {
+    const K = 'restaurant-rater', read = (k) => JSON.parse(localStorage.getItem(k));
+    return { ...read(K), draft: read(`${K}:borrador`), pending: Object.keys(localStorage).filter((k) => k.startsWith(`${K}:visita:`)).map(read).sort((a, b) => a.at - b.at) };
+  };
+  /** Deja lo guardado como lo dejaba la versión anterior: todo en una clave y sin dueño. */
+  globalThis.storeOld = (change) => {
+    const s = globalThis.stored();
+    for (const p of s.pending) for (const k of ['key', 'at', 'by']) delete p[k];
+    delete s.draft?.by;
+    change(s);
+    for (const k of Object.keys(localStorage)) if (k.startsWith('restaurant-rater')) localStorage.removeItem(k);
+    localStorage.setItem('restaurant-rater', JSON.stringify(s));
+  };
+}
 export const device = async (colorScheme = 'light') => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'es-ES', colorScheme, reducedMotion: 'reduce' });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
+  await ctx.addInitScript(readStore);
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_INTERNET/.test(m.text())) problems.push(m.text()); });
   return page;
@@ -41,7 +58,8 @@ export const a11y = async (page, where) => {
 };
 export const login = (page, name, path = '/') => page.goto(`${BASE}/auth/dev?name=${name}&return=${encodeURIComponent(path)}`);
 export const step = async (name, f) => { const t = Date.now(); await f(); console.log(`✓ ${name} (${Date.now() - t} ms)`); };
-export const next = (page) => page.click('.rate-foot .primary');
+// Con el teclado: dos toques seguidos en «Siguiente» son un doble toque y el segundo no cuenta.
+export const next = (page) => page.press('.rate-foot .primary', 'Enter');
 /** El servidor sigue aceptando conexiones pero no contesta, como con mala cobertura. */
 export const freeze = (on) => process.kill(-server.pid, on ? 'SIGSTOP' : 'SIGCONT');
 
@@ -51,6 +69,10 @@ export async function run(f) {
     await f();
     assert.deepEqual([...new Set(problems)], []);
     console.log('Sin errores de consola, accesibilidad ni desbordes.');
+  } catch (e) {
+    // Con SHOTS, lo que se veía al fallar.
+    if (process.env.SHOTS) for (const [i, p] of browser.contexts().flatMap((c) => c.pages()).entries()) await p.screenshot({ path: `${process.env.SHOTS}/fallo-${i}.png` }).catch(() => {});
+    throw e;
   } finally {
     await browser.close();
     process.kill(-server.pid, 'SIGKILL');

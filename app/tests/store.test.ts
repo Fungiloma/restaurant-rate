@@ -19,7 +19,7 @@ let calls: string[], disk: Map<string, string>, full: boolean, on: Record<string
 beforeEach(() => {
   down = false; busy = false; clash = false; lost = 0; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; on = {};
   const listen = (t: string, f: (e: object) => void) => (on[t] ??= []).push(f);
-  vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error('lleno'); disk.set(k, v); }, removeItem: (k: string) => disk.delete(k) });
+  vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error('lleno'); disk.set(k, v); }, removeItem: (k: string) => disk.delete(k) });
   vi.stubGlobal('addEventListener', listen);
   vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: listen });
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -49,7 +49,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 
 /** Cada copia del módulo es una pestaña: comparten localStorage y nada más. */
 const tab = async () => { vi.resetModules(); return import('../src/store.ts'); };
-const stored = () => JSON.parse(disk.get(KEY)!);
+const stored = () => ({ ...JSON.parse(disk.get(KEY) ?? '{}'), draft: JSON.parse(disk.get(`${KEY}:borrador`) ?? 'null'), pending: [...disk].filter(([k]) => k.startsWith(`${KEY}:visita:`)).map(([, v]) => JSON.parse(v)).sort((a, b) => a.at - b.at) });
 const holding = (match: string) => { let release!: () => void; hold = { match, go: new Promise<void>((ok) => { release = ok; }) }; return () => { hold = null; release(); }; };
 const until = (f: () => unknown) => vi.waitFor(() => { if (!f()) throw new Error('aún no'); });
 
@@ -130,6 +130,7 @@ test('editar mientras la visita se sube no choca con uno mismo', async () => {
 test('si algo falla sin aviso de corte se reintenta con esperas crecientes', async () => {
   vi.useFakeTimers();
   const a = await tab();
+  await a.sync(); calls = [];
   down = true;
   a.saveVisit('g1', visit('v1'), 0);
   await vi.advanceTimersByTimeAsync(0);
@@ -173,11 +174,15 @@ test('una petición que no responde se corta', async () => {
 });
 
 test('lo guardado con el formato anterior se lee, aunque su grupo ya no esté', async () => {
-  disk.set(KEY, JSON.stringify({ me: null, gid: 'g1', data: {}, pending: [{ gid: 'fuera', visit: visit('v1', 'vieja'), baseVersion: 0 }], draft: { gid: 'fuera', visit: visit('v2'), baseVersion: 0, step: 1 } }));
+  disk.set(KEY, JSON.stringify({ me: { user, groups: [], devLogin: false }, gid: 'g1', data: {}, pending: [{ gid: 'fuera', visit: visit('v1', 'vieja'), baseVersion: 0 }], draft: { gid: 'fuera', visit: visit('v2'), baseVersion: 0, step: 1 } }));
   const a = await tab();
   await a.sync();
   expect(a.get().pending).toMatchObject([{ status: 404, error: 'Ese grupo no existe o ya no estás en él' }]);
   expect(a.get().draft!.visit.id).toBe('v2');
+  // Queda en el formato nuevo, y otra pestaña lee lo mismo.
+  expect(Object.keys(JSON.parse(disk.get(KEY)!)).sort()).toEqual(['data', 'gid', 'me']);
+  expect(stored()).toMatchObject({ draft: { visit: { id: 'v2' }, by: { id: 'u' } }, pending: [{ visit: { note: 'vieja' }, by: { id: 'u' } }] });
+  expect((await tab()).get()).toMatchObject({ draft: { visit: { id: 'v2' } }, pending: [{ visit: { id: 'v1' } }] });
   const view = a.orphanView(a.get(), 'fuera')!;
   expect(view.visits.map((v) => v.id)).toEqual(['v1']);
   expect(view.people.map((p) => p.name)).toEqual(['Comensal 1']);
@@ -193,7 +198,7 @@ test('los datos de un grupo que desaparece se conservan mientras quede algo sin 
   down = false; groups = ['g1'];
   await a.sync();
   expect(a.groupView(a.get(), 'g2')!.visits).toHaveLength(1);
-  a.discardPending('v1');
+  a.discardPending(a.get().pending[0]!);
   await a.sync();
   expect(a.get().data.g2).toBeUndefined();
 });
@@ -235,6 +240,7 @@ test('«Guardar la mía» deja el borrador de esa visita sobre la versión reci�
 test('si el servidor pide esperar, la visita no se da por rechazada', async () => {
   vi.useFakeTimers();
   const a = await tab();
+  await a.sync();
   busy = true;
   a.saveVisit('g1', visit('v1'), 0);
   await vi.advanceTimersByTimeAsync(0);
@@ -348,6 +354,7 @@ test('una edición vuelta a editar tras perderse la respuesta de su subida no ch
 
 test('lo rechazado se puede reintentar cuando se arregla la causa', async () => {
   const a = await tab();
+  await a.sync();
   groups = ['g1'];
   a.saveVisit('g2', visit('v1'), 2);
   await a.sync();
@@ -389,4 +396,103 @@ test('si ya existe ese comensal, se recarga la lista antes de decirlo', async ()
   clash = true;
   await expect(a.addPerson('g2', { id: 'n', name: 'a' })).rejects.toMatchObject({ status: 409 });
   expect(a.get().data.g2!.people).toHaveLength(1);
+});
+
+/** Una pestaña que lee con retraso: lo que escribe la otra después de `freeze` no lo ve hasta `thaw`. Sus propios cambios sí. */
+const lagging = () => {
+  const real = localStorage, shot = new Map(disk);
+  const stale = { get length() { return shot.size; }, key: (i: number) => [...shot.keys()][i] ?? null, getItem: (k: string) => shot.get(k) ?? null, setItem: (k: string, v: string) => { real.setItem(k, v); shot.set(k, v); }, removeItem: (k: string) => { real.removeItem(k); shot.delete(k); } };
+  return (f: () => void) => { vi.stubGlobal('localStorage', stale); try { f(); } finally { vi.stubGlobal('localStorage', real); } };
+};
+
+test('una pestaña que lee con retraso no borra lo que otra acaba de guardar', async () => {
+  const a = await tab(), b = await tab();
+  await a.sync(); await b.sync();
+  down = true;
+  a.saveVisit('g1', visit('v0', 'cero'), 0);
+  b.set({});
+  let late = lagging();
+  a.saveVisit('g1', visit('v1', 'recién guardada'), 0);
+  a.saveVisit('g1', visit('v0', 'cero, corregida'), 0);
+  a.set({ draft: { gid: 'g1', visit: visit('v3', 'a medias'), baseVersion: 0, step: 1 } });
+  // La otra guarda la suya, sus datos y descarta lo que conocía, sin saber nada de lo anterior.
+  late(() => { b.set({ gid: 'g2' }); b.discardPending(b.get().pending[0]!); b.saveVisit('g2', visit('v2', 'otra'), 0); });
+  const notes = () => stored().pending.map((p: { visit: VisitInput }) => p.visit.note).sort();
+  expect(notes()).toEqual(['cero, corregida', 'otra', 'recién guardada']);
+  expect(stored().draft.visit.note).toBe('a medias');
+  // Y si lo que marca o sube es una versión que la otra ya ha sustituido, vale la última.
+  late = lagging();
+  a.saveVisit('g1', visit('v1', 'la buena'), 0);
+  late(() => b.set((s) => ({ pending: s.pending.map((p) => ({ ...p, error: 'vieja' })) })));
+  expect((await tab()).get().pending.map((p) => [p.visit.id, p.visit.note]).sort()).toEqual([['v0', 'cero, corregida'], ['v1', 'la buena'], ['v2', 'otra']]);
+  down = false;
+  a.set((s) => ({ pending: s.pending.map(({ error: _, ...p }) => p) }));
+  await a.sync();
+  expect([...saved.values()].map((x) => x.visit.note).sort()).toEqual(['cero, corregida', 'la buena', 'otra']);
+  expect(stored().pending).toEqual([]);
+});
+
+test('lo que guardó una cuenta no lo sube otra sin preguntar, y vuelve a subirse con la suya', async () => {
+  const a = await tab(), other = { id: 'otra', name: 'Bruno', email: 'b@example.com' }, me = user;
+  await a.sync();
+  down = true;
+  a.saveVisit('g1', visit('v1', 'de U'), 0); await a.sync();
+  down = false; user = other;
+  await a.sync();
+  expect(puts).toEqual([]);
+  expect(a.get().pending).toMatchObject([{ by: { id: 'u', name: 'U' }, visit: { note: 'de U' } }]);
+  expect(a.groupView(a.get(), 'g1')!.visits).toMatchObject([{ id: 'v1', canEdit: false }]);
+  // La otra cuenta guarda, sube y cierra sesión sin llevarse lo ajeno.
+  a.saveVisit('g1', visit('v2', 'de Bruno'), 0); await a.sync();
+  expect(puts).toEqual(['de Bruno']);
+  a.clearLocal();
+  expect(stored().pending).toHaveLength(1);
+  user = me;
+  await a.sync();
+  expect(puts).toEqual(['de Bruno', 'de U']);
+  expect(stored().pending).toEqual([]);
+  a.clearLocal();
+  expect([...disk.keys()]).toEqual([]);
+});
+
+test('lo antiguo sin dueño no se pierde ni se sube hasta que alguien dice que es suyo', async () => {
+  // Así lo dejaba la versión anterior con la sesión caducada.
+  disk.set(KEY, JSON.stringify({ me: { user: null, groups: [], devLogin: false }, gid: 'g1', data: {}, pending: [{ gid: 'g1', visit: visit('v1', 'antigua'), baseVersion: 0 }], draft: null }));
+  const a = await tab();
+  await a.sync();
+  expect(puts).toEqual([]);
+  expect(a.foreign(a.get(), a.get().pending[0]!)).toBe(true);
+  await a.claimPending(a.get().pending[0]!);
+  expect(puts).toEqual(['antigua']);
+  expect(a.get().pending).toEqual([]);
+});
+
+test('el borrador de otra cuenta, al guardarlo, sigue siendo de quien lo empezó', async () => {
+  const a = await tab();
+  await a.sync();
+  a.set({ draft: { ...a.editDraft('g1', { ...visit('v1', 'de U'), score: 7, version: 1, createdBy: 'u', canEdit: true }) } });
+  user = { id: 'otra', name: 'Bruno', email: 'b@example.com' };
+  await a.sync();
+  a.saveVisit('g1', visit('v1', 'terminada'), 1);
+  await a.sync();
+  expect(puts).toEqual([]);
+  expect(a.get().pending).toMatchObject([{ by: { id: 'u' } }]);
+});
+
+test('si mi subida ya entró y otra persona la ha cambiado, se da por subida; lo que falte choca', async () => {
+  const a = await tab();
+  await a.sync();
+  const real = fetch, landed = (deleted = false) => vi.stubGlobal('fetch', async (path: string, init: RequestInit) => (init.method === 'PUT' && JSON.parse(init.body as string).baseVersion === 0
+    ? reply(200, { ...visit('v1', 'ajena'), score: 7, version: 2, createdBy: 'u', canEdit: true, landed: true, ...(deleted && { deleted }) }) : real(path, init)));
+  landed();
+  saved.set('v1', { visit: visit('v1', 'ajena'), version: 2 });
+  a.set({ draft: { by: { id: 'u', name: 'U' }, gid: 'g1', visit: visit('v1', 'sigo editando'), baseVersion: 0, step: 0 } });
+  a.set((s) => ({ pending: [...s.pending, { key: `${KEY}:visita:x`, at: 1, by: { id: 'u', name: 'U' }, gid: 'g1', visit: visit('v1', 'mía'), baseVersion: 0 }] }));
+  await a.sync();
+  expect(a.get().pending).toEqual([]);
+  expect(a.get().data.g1!.visits).toMatchObject([{ note: 'ajena', version: 2 }]);
+  // El borrador parte de lo mío, no de lo ajeno: al retomarlo se avisa y al guardarlo choca.
+  expect(a.get().draft!.baseVersion).toBe(1);
+  a.saveVisit('g1', visit('v1', 'sigo editando'), 1); await a.sync();
+  expect(a.get().pending).toMatchObject([{ status: 409 }]);
 });

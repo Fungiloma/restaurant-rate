@@ -15,6 +15,10 @@ export function go(path: string, replace = false) {
 }
 /** Vuelve a la pantalla anterior o, si se entró por un enlace directo, a `fallback`. */
 export const back = (fallback = '/') => (history.state?.inApp ? history.back() : go(fallback, true));
+/** Cuando lo pulsado desaparece, el teclado y el lector siguen en lo que lo sustituye. */
+export const focusOn = (selector: string) => void setTimeout(() => document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }));
+/** Un `%` mal escrito en la dirección no debe dejar la página en blanco. */
+export const segments = (path: string) => path.split('/').map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
 export const link = (path: string) => ({
   href: path,
   onClick: (e: MouseEvent) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) { e.preventDefault(); go(path); } },
