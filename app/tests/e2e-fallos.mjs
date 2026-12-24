@@ -352,6 +352,25 @@ await run(async () => {
     await ana.waitForSelector('.hero >> text=Valencia'); await ana.click('[aria-label=Volver]'); await ana.waitForSelector('.diary');
   });
 
+  await step('ranking por plato: familias, búsqueda, un puesto por restaurante y vuelta de la ficha', async () => {
+    const plate = (id, name, n) => ({ id, name, scores: { 'p-ana': n }, skipped: [] });
+    const visit = (id, restaurant, city, starters) => ({ id, restaurant, category: 'Bar', city, country: 'España', visitedAt: 1690000000000, diners: ['p-ana'], mainShared: true, starters, mains: [plate(`${id}m`, 'Principal 1', 9.9)], desserts: [], adjustments: {}, pricePerPerson: null, note: '' });
+    for (const v of [visit('pl1', 'Casa Croqueta', 'Lugo', [plate('c1', 'Croqueta de setas', 6), plate('c2', 'Croquetas de jamón', 9.5)]), visit('pl2', 'La Freiduría', 'Burgos', [plate('c3', 'Croqueton', 8)])])
+      assert.equal((await call(ana, 'PUT', `/groups/fundadores/visits/${v.id}`, { visit: v, baseVersion: 0 })).status, 201);
+    await ana.reload(); await ana.click('nav >> text=Ranking'); await ana.click('text=Platos'); await ana.waitForSelector('.families');
+    const titles = () => ana.locator('.board strong').allTextContents();
+    assert.equal((await titles())[0], 'Croquetas de jamón'); assert.ok(!(await titles()).includes('Principal 1'));
+    await ana.click('.families >> text=Croquetas'); await a11y(ana, 'platos');
+    assert.deepEqual(await titles(), ['Croquetas de jamón', 'Croqueton']);
+    await ana.waitForSelector('text=También: Croqueta de setas (6,00)'); await ana.waitForSelector('text=2 restaurantes, por su mejor plato');
+    await ana.click('.board .row >> nth=1'); await ana.waitForSelector('h1 >> text=La Freiduría'); await ana.click('[aria-label=Volver]'); await ana.waitForSelector('.families');
+    assert.deepEqual(await titles(), ['Croquetas de jamón', 'Croqueton']);
+    await ana.click('.filter-btn'); await ana.selectOption('[aria-label=Ciudad]', 'Burgos'); assert.deepEqual(await titles(), ['Croqueton']);
+    await ana.click('text=Quitar filtros'); await ana.fill('[aria-label="Buscar un plato"]', 'croqueta setas'); assert.deepEqual(await titles(), ['Croqueta de setas']);
+    await ana.fill('[aria-label="Buscar un plato"]', 'zzz'); await ana.waitForSelector('text=Ningún plato así');
+    for (const id of ['pl1', 'pl2']) assert.ok((await call(ana, 'DELETE', `/groups/fundadores/visits/${id}`)).status < 300);
+    await ana.click('nav >> text=Sitios'); await ana.reload(); await ana.waitForSelector('.tabs');
+  });
   await step('al volver de una ficha el ranking sigue como estaba; desde el menú empieza plegado', async () => {
     await ana.click('nav >> text=Ranking'); await ana.click('.filter-btn');
     await ana.selectOption('[aria-label=Cocina]', 'Bar'); await ana.fill('[aria-label=Buscar]', 'nu');
@@ -502,6 +521,7 @@ await run(async () => {
       const { url } = (await call(page, 'POST', `/groups/${big.id}/invites`, {})).body;
       await page.reload(); await page.click('.switcher'); await look('hoja grupos'); await page.click('dialog >> .pick >> nth=1'); await page.waitForSelector('.diary .row'); await look('sitios');
       await page.click('nav >> text=Ranking'); await page.click('.filter-btn'); await look('ranking');
+      await page.click('text=Platos'); await look('platos'); await page.fill('[aria-label="Buscar un plato"]', 'W'); await look('platos por sitio');
       await page.click('text=GeoRanking'); await look('países'); await page.click('.board .row'); await look('ciudades'); await page.click('.board .row'); await look('ciudad');
       await page.click('nav >> text=Grupo'); await look('grupo'); await page.click('text=Gestionar >> nth=0'); await look('hoja comensal'); await page.click('[aria-label=Cerrar]');
       await page.click('text=Cambiar nombre'); await look('hoja nombre'); await page.click('[aria-label=Cerrar]'); await page.click('text=Borrar grupo'); await look('hoja borrar'); await page.click('[aria-label=Cerrar]');

@@ -1,11 +1,14 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
+import { bestByPlace, dishes, familiesIn, searchDishes, type Dish } from '../dishes.ts';
 import { byScore, fmt, groupBy, mean, norm, places, plural } from '../lib.ts';
 import { link } from '../router.ts';
 import { Empty, Icon, Score, Segmented } from '../ui.tsx';
 import { zoneOf, zoneStyle, type Zone } from '../zones.ts';
 
-type Tab = 'places' | 'areas';
+type Tab = 'places' | 'dishes' | 'areas';
+/** Sin buscar nada, la lista de platos empieza por los mejores. */
+const SHORT = 30;
 interface Entry { key: string; title: string; sub: ReactNode; score: number | null; zone: Zone; href?: string; open?: () => void }
 
 /** El color del número 1 y las medallas dependen solo de la posición: si cambia el orden, cambian con él. */
@@ -26,8 +29,11 @@ export function Ranking({ data }: { data: GroupData }) {
   const [country, setCountry] = useState<string>(saved.country ?? '');
   const [q, setQ] = useState<string>(saved.q ?? '');
   const [f, setF] = useState<typeof NONE>(saved.f ?? NONE);
+  const [family, setFamily] = useState<string>(saved.family ?? '');
+  const [all, setAll] = useState<boolean>(saved.all ?? false);
   const [open, setOpen] = useState<boolean>(saved.open ?? false);
-  useEffect(() => history.replaceState({ ...history.state, ranking: { gid: data.group.id, tab, country, q, f, open } }, ''), [tab, country, q, f, open]);
+  useEffect(() => history.replaceState({ ...history.state, ranking: { gid: data.group.id, tab, country, q, f, open, family, all } }, ''), [tab, country, q, f, open, family, all]);
+  const menu = useMemo(() => (tab === 'dishes' ? dishes(data) : []), [data, tab]);
   if (!data.visits.length) return <Empty title="Todavía no hay ranking"><p>Aparecerá con el primer restaurante puntuado.</p></Empty>;
 
   const inZone = (v: Visit, zone = f.zone) => !zone || norm(v.country) === norm(zone) || zoneOf(v.country, v.city).name === zone;
@@ -38,14 +44,45 @@ export function Ranking({ data }: { data: GroupData }) {
       <option value="">{label}</option>{options.map((o) => <option key={o} value={o.trim()}>{o}</option>)}
     </select>
   );
-  const show = (t: Tab) => { setTab(t); setCountry(''); setF(NONE); setQ(''); scrollTo(0, 0); };
-  const active = Object.values(f).filter(Boolean).length + (q.trim() ? 1 : 0);
+  const show = (t: Tab) => { setTab(t); setCountry(''); setF(NONE); setQ(''); setFamily(''); setAll(false); scrollTo(0, 0); };
+  const chosen = Object.values(f).filter(Boolean).length, active = chosen + (tab === 'places' && q.trim() ? 1 : 0);
   const top = (
     <div className="rank-top">
-      <Segmented label="Ver el ranking por" value={tab} options={[['places', 'Restaurantes'], ['areas', 'GeoRanking']]} onChange={show} />
-      {tab === 'places' && <button className="filter-btn" aria-expanded={open} aria-controls="filtros" onClick={() => setOpen(!open)}><Icon name="filter" />Filtrar{active > 0 && <b><span className="sr">, activos: </span>{active}</b>}</button>}
+      <Segmented label="Ver el ranking por" value={tab} options={[['places', 'Restaurantes'], ['dishes', 'Platos'], ['areas', 'GeoRanking']]} onChange={show} />
+      {tab !== 'areas' && <button className="filter-btn" aria-expanded={open} aria-controls="filtros" onClick={() => setOpen(!open)}><Icon name="filter" /><span className="sr">Filtrar</span>{active > 0 && <b><span className="sr">, activos: </span>{active}</b>}</button>}
     </div>
   );
+
+  const visits = data.visits.filter((v) => inZone(v) && (!f.city || norm(v.city) === norm(f.city)) && (!f.category || v.category === f.category));
+  const selects = (
+    <div className="filter-row">
+      {select('zone', 'Zona', zones)}
+      {select('city', 'Ciudad', labels(data.visits.filter((v) => inZone(v)), (v) => v.city))}
+      {select('category', 'Cocina', labels(data.visits, (v) => v.category))}
+    </div>
+  );
+  const search = (what: string) => <label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={what} aria-label={what} /></label>;
+
+  if (tab === 'dishes') {
+    const here = chosen ? new Set(visits.map((v) => v.id)) : null, list = here ? dishes(data, data.visits.filter((v) => here.has(v.id))) : menu;
+    const hits = q.trim() ? searchDishes(list, q) : family ? list.filter((d) => d.families.includes(family)) : null;
+    const row = (d: Dish, others: Dish[] = []): Entry => ({
+      key: d.key, title: d.name, score: d.score, zone: zoneOf(d.visit.country, d.visit.city), href: `/visita/${data.group.id}/${d.visit.id}`,
+      sub: <>{d.visit.restaurant} · {d.visit.city}{others.length > 0 && <span className="also">También: {others.slice(0, 3).map((o) => `${o.name} (${fmt(o.score)})`).join(', ')}{others.length > 3 && ` y ${others.length - 3} más`}</span>}</>,
+    });
+    const items = hits ? bestByPlace(hits).map(({ best, others }) => row(best, others)) : list.slice(0, all ? undefined : SHORT).map((d) => row(d));
+    return (
+      <>
+        {top}
+        <div className="filters" id="filtros">{search('Buscar un plato')}{open && selects}</div>
+        <div className="families" role="group" aria-label="Tipos de plato">{familiesIn(menu).map((l) => <button key={l} className="chip" aria-pressed={!q.trim() && family === l} onClick={() => { setQ(''); setFamily(family === l && !q.trim() ? '' : l); }}>{l}</button>)}</div>
+        <p className="count" aria-live="polite"><span>{hits ? `${plural(items.length, 'restaurante')}, por su mejor plato` : `Los mejores platos, de ${list.length}`}</span>
+          {(chosen > 0 || hits) && <button className="text-btn" onClick={() => { setF(NONE); setQ(''); setFamily(''); }}>Quitar filtros</button>}</p>
+        {items.length ? <Board items={items} /> : <Empty title="Ningún plato así"><p>Prueba con otro nombre o quita los filtros.</p></Empty>}
+        {!hits && list.length > items.length && <button className="btn wide" onClick={() => setAll(true)}>Ver los {list.length}</button>}
+      </>
+    );
+  }
 
   if (tab === 'areas') {
     // Medias por visita, como en la v3: un sitio con dos visitas pesa el doble.
@@ -67,7 +104,7 @@ export function Ranking({ data }: { data: GroupData }) {
   }
 
   const found = (v: Visit) => norm(q).split(/\s+/).every((w) => norm(`${v.restaurant} ${v.category} ${v.city} ${v.country}`).includes(w));
-  const items = places(data.visits.filter((v) => inZone(v) && (!f.city || norm(v.city) === norm(f.city)) && (!f.category || v.category === f.category) && found(v))).sort(byScore)
+  const items = places(visits.filter(found)).sort(byScore)
     .map(({ key, latest: v, visits, score }): Entry => ({ key, title: v.restaurant, sub: `${v.category} · ${v.city}${visits.length > 1 ? ` · media de ${visits.length} visitas` : ''}`, score, zone: zoneOf(v.country, v.city), href: `/visita/${data.group.id}/${v.id}` }));
   const avg = mean(items.map((i) => i.score).filter((s) => s !== null));
   return (
@@ -75,12 +112,8 @@ export function Ranking({ data }: { data: GroupData }) {
       {top}
       {country && <button className="crumb" onClick={() => { setTab('areas'); setF(NONE); }}><Icon name="back" />{country}</button>}
       {open && <div className="filters" id="filtros">
-        <label className="search"><Icon name="search" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar" aria-label="Buscar" /></label>
-        <div className="filter-row">
-          {select('zone', 'Zona', zones)}
-          {select('city', 'Ciudad', labels(data.visits.filter((v) => inZone(v)), (v) => v.city))}
-          {select('category', 'Cocina', labels(data.visits, (v) => v.category))}
-        </div>
+        {search('Buscar')}
+        {selects}
       </div>}
       <p className="count" aria-live="polite"><span>{plural(items.length, 'restaurante')}{avg !== null && `, media ${fmt(avg)}`}</span>
         {active > 0 && <button className="text-btn" onClick={() => { setF(NONE); setQ(''); setCountry(''); }}>Quitar filtros</button>}</p>

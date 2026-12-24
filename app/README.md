@@ -27,6 +27,8 @@ PWA para puntuar restaurantes en grupo. Sustituirá a la v3 (`/index.html`, Fire
 - **Una edición recuerda cómo era la visita.** Si no se ha cambiado nada no queda borrador y se abre la versión actual (tampoco queda de una visita nueva sin nada escrito); si se ha cambiado y la visita también, se avisa antes de seguir.
 - **Repetir no duplica.** Al crear un grupo o un comensal, el móvil envía el identificador y lo repite si no le llega la respuesta. El del grupo se deriva de la cuenta, así que no puede coincidir con el de otra. Una visita que se vuelve a editar antes de que llegue la respuesta guarda también lo ya enviado: si al subirla choca, lo reenvía para saber si el choque es consigo misma. En una edición solo se da por propio si es la versión siguiente y la guardó la misma cuenta.
 - **Importar solo añade.** Si una visita no vale, dice cuál y no importa nada. Acepta copias de la v3 y de la v4, no cambia lo que ya existe y repetirla no duplica.
+- **Ranking por plato.** Se calcula en el móvil con lo ya descargado (`src/dishes.ts`), sin tocar la base. Los platos se agrupan por familias, buscando en el nombre escrito: «Cheeseburger» es una hamburguesa. En una hamburguesería o una pizzería, un principal que no encaja en ninguna otra cuenta como hamburguesa o pizza. Cada restaurante tiene un puesto, con su mejor plato. No entra lo que nadie probó ni los nombres automáticos.
+- **Redondeo.** Las notas se guardan enteras y solo se redondean al enseñarlas. Un empate va hacia arriba: 6,925 se ve como 6,93, aunque la v3 enseñaba 6,92.
 - **Nada se borra de verdad.** Hay papelera y `visit_history` guarda cada versión con su autor.
 
 ## Migración desde Firebase
@@ -79,11 +81,3 @@ La ciudad se elige de una lista, para que cada una se escriba siempre igual. `pu
 4. `npm run check && wrangler deploy`.
 
 Si la subida de assets devuelve 401 (pasa detrás de un proxy que sustituye `Authorization`): `npm run build && node scripts/inline.mjs && npx wrangler deploy -c .inline/wrangler.json`.
-
-## Pendiente
-
-- **Ranking por plato.** Buscar la mejor hamburguesa o el mejor tiramisú: una pestaña «Platos» en el ranking, con las familias más repetidas y un buscador.
-  - Se agrupa por familia, no por nombre exacto: «Cheeseburger» y «Hamburguesa pollo» son hamburguesas; «Croqueta de jamón» y «Croquetas de marisco», croquetas. Hace falta una lista de familias con sus sinónimos, sin tocar los nombres guardados.
-  - Se ordena por la nota del plato, no la del restaurante. Si en una visita hay varios de la misma familia, o se repite sitio, se enseña el mejor y se puede desplegar el resto.
-  - No cuenta «No probó» ni salen los nombres automáticos («Entrante 1»).
-  - Se calcula en el móvil con lo ya descargado: funciona sin conexión, no cambia la base y vale también para los grupos privados.
