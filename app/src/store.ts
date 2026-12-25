@@ -22,15 +22,15 @@ export interface Draft {
   /** Lo escrito en el precio, mientras no sea un precio. */
   price?: string;
 }
-/** `uploading`: la clave de lo que se está subiendo ahora mismo. */
-interface State { uploading: string | null; me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
+/** `uploading`: la clave de lo que se está subiendo ahora mismo. `working`: lo que se avisa mientras dura algo largo. */
+interface State { uploading: string | null; working: string | null; me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
 
 export const OFFLINE = 'Sin conexión. Inténtalo cuando vuelvas a tener red.';
 const STALE = -1;
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
-/** Cuántas escrituras ha aceptado el servidor. */
+/** Cuántas escrituras ha aceptado el servidor, o puede haber aceptado: si no llega la respuesta no se sabe. */
 let written = 0;
 /** AbortSignal.timeout no existe en iOS 15. */
 const timeout = (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
@@ -44,15 +44,16 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     r = await fetch('/api' + path, { method, signal: timeout(path.endsWith('/import') ? 90_000 : 20_000), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
     json = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   } catch {
+    if (method !== 'GET') written++;
     throw new ApiError(0, OFFLINE);
   }
   // Si mientras tanto se ha cerrado la sesión, aquí o en otra pestaña, la respuesta es de quien ya no está.
   pull();
   if (user && user !== state.me?.user?.id) throw new ApiError(STALE, 'La sesión ha cambiado. Inténtalo otra vez.');
+  if (method !== 'GET' && (r.ok || r.status >= 500)) written++;
   if (!r.ok) throw new ApiError(r.status, json?.error ?? 'El servidor no responde. Inténtalo más tarde.');
-  if (method !== 'GET') written++;
   // Lo que se pidió antes de una escritura puede venir sin ella, y taparía lo que ya se ve: se pide otra vez.
-  else if (written !== before) return api<T>(method, path);
+  else if (method === 'GET' && written !== before) return api<T>(method, path);
   return json as T;
 }
 
@@ -62,7 +63,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
  */
 const KEY = 'restaurant-rater', DRAFT = `${KEY}:borrador`, SAVE = `${KEY}:visita:`, GROUPS = `${KEY}:grupos`;
 const SHARED = ['me', 'gid', 'data'] as const;
-const empty: State = { uploading: null, me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
+const empty: State = { uploading: null, working: null, me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
 
 let state = empty;
 /** Lo último leído o escrito en cada clave. */
@@ -183,9 +184,17 @@ export function toast(text: string) {
   set({ toast: { text, id } });
   setTimeout(() => { if (state.toast?.id === id) set({ toast: null }); }, 4000);
 }
-/** Ejecuta una acción y muestra su error, si lo hay. Los del navegador están en inglés y no dicen nada a quien usa la app. */
+/**
+ * Ejecuta una acción y muestra su error, si lo hay. Los del navegador están en inglés y no dicen nada a quien usa la app.
+ * Si ha fallado la red puede haberse hecho igual, y si la rechaza el servidor es que aquí se veía algo que ya no es así: se mira otra vez.
+ */
 export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
-  try { await f(); return true; } catch (e) { toast(e instanceof ApiError || (e as Error)?.constructor === Error ? (e as Error).message : 'Error inesperado'); return false; }
+  try { await f(); return true; } catch (e) {
+    toast(e instanceof ApiError || (e as Error)?.constructor === Error ? (e as Error).message : 'Error inesperado');
+    // Lo que ya se estuviera descargando pudo salir antes.
+    if (e instanceof ApiError) void Promise.resolve(running).then(syncNow);
+    return false;
+  }
 }
 
 /** Como `attempt`, pero de una en una: un segundo toque mientras responde el servidor no repite la acción. */
@@ -274,6 +283,9 @@ function keepGroup(s: State, forget = false) {
 }
 export async function refreshMe() {
   const me = await api<Me>('GET', '/me');
+  // Se había pedido cerrar la sesión o borrar la cuenta y no llegó la respuesta: ya está hecho.
+  if (closing && !me.user) forgetAccount();
+  else if (closing && me.user!.id !== closing.id) closing = null;
   const known = new Set(me.groups.map((g) => g.id));
   set((s) => {
     // Los datos de un grupo al que ya no se llega se conservan mientras quede algo suyo sin subir: traen los nombres.
@@ -300,6 +312,12 @@ export async function addPerson(gid: string, person: { id: string; name: string 
 let running: Promise<boolean> | null = null;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let wait = 0;
+/** El grupo de la visita o del borrador que se está viendo, si no es el elegido: también hay que tenerlo al día. */
+let viewed: string | undefined;
+export function viewGroup(gid?: string) {
+  viewed = gid;
+  if (gid) syncNow();
+}
 const RETRY_MIN = 5000, RETRY_MAX = 5 * 60_000;
 /** Sube lo pendiente y después baja lo nuevo. Devuelve si se ha podido actualizar. */
 export const sync = (): Promise<boolean> => (running ??= (async () => {
@@ -371,8 +389,11 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
     }
     const { gid } = state;
     await loadGroup(gid);
+    const other = viewed === gid ? undefined : viewed;
+    // Si a ese ya no se llega, lo demás está al día: la pantalla que lo enseña lo dice.
+    if (other) await loadGroup(other).catch((e) => { if (transient(e)) throw e; });
     set({ online: true });
-    return state.gid !== gid || (session && nextPending()) ? 'more' : 'done';
+    return state.gid !== gid || (viewed && ![gid, other].includes(viewed)) || (session && nextPending()) ? 'more' : 'done';
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
     if (e.status === STALE) return 'more';
@@ -393,8 +414,10 @@ export function saveVisit(gid: string, visit: VisitInput, baseVersion: number) {
   });
   syncNow();
 }
+/** La edición a medias de esa misma visita, de la misma cuenta: parte de lo que está sin subir y sin ello no se sostiene. */
+export const draftOn = (s: State, p: Pending) => (s.draft?.visit.id === p.visit.id && s.draft.by?.id === p.by?.id ? s.draft : null);
 /** Ni a medias de una subida, que podría entrar igual, ni lo que ya no está en la cola. Lo que hubiera llegado al servidor sigue allí. */
-export const discardPending = (p: Pending) => { if (state.uploading === p.key) return; set((s) => ({ pending: s.pending.filter((x) => x.key !== p.key) })); syncNow(); };
+export const discardPending = (p: Pending) => { if (state.uploading === p.key) return; set((s) => ({ pending: s.pending.filter((x) => x.key !== p.key), ...(draftOn(s, p) && { draft: null }) })); syncNow(); };
 /** Lo que impedía subirla puede haberse arreglado fuera: otra cuenta, o una visita restaurada. */
 export async function retryPending(p: Pending) {
   set((s) => ({ pending: s.pending.map((x) => { if (!sameSave(x, p)) return x; const { error: _e, status: _s, ...rest } = x; return rest; }) }));
@@ -435,14 +458,35 @@ export function selectGroup(gid: string) {
   syncNow();
 }
 /** Al cerrar sesión se borra todo salvo lo que dejó sin subir otra cuenta y cuál era su grupo, que con `forget` también. */
-export function clearLocal(forget = false) {
+export function clearLocal(forget = false, id = state.me?.user?.id) {
   pull();
-  keepGroup(state, forget);
-  const draft = state.draft?.by && foreign(state, state.draft) ? state.draft : null, pending = state.pending.filter((p) => foreign(state, p));
+  if (state.me?.user?.id === id) keepGroup(state, forget);
+  const others = (p: Pick<Pending, 'by'>) => id !== undefined && p.by?.id !== id;
+  const draft = state.draft?.by && others(state.draft) ? state.draft : null, pending = state.pending.filter(others);
   const gone = state.pending.filter((p) => !pending.includes(p));
   for (const k of [KEY, ...(draft ? [] : [DRAFT]), ...gone.map((p) => p.key), ...[...held].filter(([, id]) => gone.some((p) => p.visit.id === id)).map(([k]) => k)]) drop(k);
   state = { ...empty, pending, draft };
   listeners.forEach((f) => f());
+}
+/** La sesión que se está cerrando, o la cuenta que se está borrando (`forget`), hasta saber que el servidor lo ha hecho. */
+let closing: { id: string; forget: boolean } | null = null;
+function forgetAccount() {
+  const { id, forget } = closing!;
+  closing = null;
+  clearLocal(forget, id);
+}
+export async function closeAccount(forget: boolean) {
+  const id = state.me?.user?.id;
+  if (!id) return;
+  const again = closing?.id === id && closing.forget === forget, done = () => !closing;
+  closing = { id, forget };
+  try { await api(forget ? 'DELETE' : 'POST', forget ? '/me' : '/logout'); } catch (e) {
+    // Mientras se esperaba, `refreshMe` ha visto que ya no hay sesión y lo ha quitado todo.
+    if (done()) return;
+    // Al repetir, sin sesión: la primera vez había llegado.
+    if (!(again && e instanceof ApiError && e.status === 401)) { if (!transient(e)) closing = null; throw e; }
+  }
+  if (!done()) forgetAccount();
 }
 
 export function startSync() {

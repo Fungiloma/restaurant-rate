@@ -761,3 +761,99 @@ test('un precio a medio escribir no se pierde ni cuenta como un borrador vacío'
   expect(a.openDraft(a.get())?.price).toBe('12,555');
   expect((await tab()).get().draft?.price).toBe('12,555');
 });
+
+test('el grupo de lo que se está viendo, si no es el elegido, se descarga al abrirlo, al volver y al volver la red', async () => {
+  const a = await tab(); a.startSync(); await a.sync();
+  await a.loadGroup('g2');
+  const fresh = async (f: () => unknown, note: string) => { saved.set('v1', { visit: visit('v1', note), version: 1 }); const from = calls.length; f(); await until(() => !a.get().syncing && calls.length > from); return [a.get().gid, a.get().data.g2?.visits[0]?.note, calls.slice(from).filter((c) => c.endsWith('/g2')).length]; };
+  expect(await fresh(() => a.viewGroup('g2'), 'al abrir')).toEqual(['g1', 'al abrir', 1]);
+  expect(await fresh(() => on.visibilitychange![0]!({}), 'al volver a la app')).toEqual(['g1', 'al volver a la app', 1]);
+  expect(await fresh(() => on.online![0]!({}), 'al volver la red')).toEqual(['g1', 'al volver la red', 1]);
+  // Que a ese ya no se llegue no estropea lo demás.
+  groups = ['g1'];
+  expect(await fresh(() => on.online![0]!({}), 'x')).toEqual(['g1', undefined, 1]);
+  expect([a.get().online, await a.sync()]).toEqual([true, true]);
+  groups = ['g1', 'g2']; a.viewGroup();
+  expect((await fresh(() => on.online![0]!({}), 'x'))[2]).toBe(0);
+  // Lo que se abre con una descarga ya empezada entra en ella.
+  const release = holding('/groups/g1'), from = calls.length; void a.sync(); await until(() => calls.length > from + 1); a.viewGroup('g2'); release();
+  await until(() => a.get().data.g2?.visits[0]?.note === 'x');
+});
+
+test('si una acción falla se vuelve a mirar cómo está todo, aunque ya se estuviera descargando', async () => {
+  const a = await tab(); await a.sync();
+  saved.set('v1', { visit: visit('v1'), version: 1 }); await a.sync();
+  const real = fetch;
+  // Llega al servidor, pero no la respuesta.
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { const r = await real(path, init); if (init.method === 'DELETE') throw new TypeError('respuesta perdida'); return r; });
+  expect(await a.attempt(() => a.api('DELETE', '/groups/g1/visits/v1'))).toBe(false);
+  expect(a.get().toast?.text).toContain('Sin conexión');
+  await until(() => !a.get().data.g1!.visits.length);
+  // Lo mismo si lo rechaza porque aquí se veía algo viejo.
+  vi.stubGlobal('fetch', real); saved.set('v2', { visit: visit('v2'), version: 1 }); clash = true;
+  await a.attempt(() => a.api('POST', '/groups/g1/x', {})); await until(() => a.get().data.g1!.visits.length === 1);
+  // La lista ya había salido del servidor cuando se pierde la respuesta: no vale.
+  let free!: () => void, first = true; const gate = new Promise<void>((ok) => { free = ok; });
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { const r = await real(path, init); if (init.method === 'DELETE') throw new TypeError('respuesta perdida'); if (first && path.endsWith('/g1')) { first = false; await gate; } return r; });
+  const loading = a.loadGroup('g1'); await until(() => !first);
+  await expect(a.api('DELETE', '/groups/g1/visits/v2')).rejects.toThrow('Sin conexión');
+  free(); expect((await loading).visits).toEqual([]);
+});
+
+test('cerrar la sesión o borrar la cuenta sin que llegue la respuesta quita lo suyo en cuanto se sabe, y nunca antes', async () => {
+  for (const forget of [false, true]) for (const how of ['sincronizando', 'repitiendo', 'a la vez'] as const) {
+    disk.clear(); user = { id: 'u', name: 'U', email: 'u@example.com' }; down = false; saved.clear();
+    const a = await tab(), real = fetch, said = `${forget} ${how}`; await a.sync();
+    down = true; a.saveVisit('g1', visit('v1', 'mía'), 0); await a.sync();
+    a.set((s) => ({ pending: [...s.pending, { ...s.pending[0]!, key: `${KEY}:visita:z`, by: { id: 'z', name: 'Zoe' }, visit: visit('v9', 'de Zoe') }] }));
+    down = false; busy = true;
+    // `gone`: la petición llega. Después, la respuesta se pierde o tarda.
+    let gone = false, slow: Promise<void> | null = null;
+    const stub = () => vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (!['/api/me', '/api/logout'].includes(path) || init.method === 'GET') return real(path, init);
+      if (!user) return forget ? reply(401, { error: 'Inicia sesión para continuar' }) : new Response(null, { status: 204 });
+      if (gone) user = null;
+      if (slow) { await slow; return new Response(null, { status: 204 }); }
+      throw new TypeError('respuesta perdida');
+    });
+    stub();
+    const notes = () => a.get().pending.map((p) => p.visit.note).sort();
+    // No había llegado: nada se toca.
+    await expect(a.closeAccount(forget)).rejects.toThrow('Sin conexión'); await a.sync();
+    expect([said, notes(), !!a.get().me?.user]).toEqual([said, ['de Zoe', 'mía'], true]);
+    gone = true;
+    if (how === 'a la vez') {
+      // `/me` dice que ya no hay sesión antes de que llegue la respuesta: tampoco es un error.
+      let free!: () => void; slow = new Promise((ok) => { free = ok; });
+      const closing = a.closeAccount(forget); await until(() => !user); await a.sync();
+      expect([said, notes()]).toEqual([said, ['de Zoe']]);
+      free(); await closing;
+    } else {
+      await expect(a.closeAccount(forget)).rejects.toThrow('Sin conexión');
+      expect(notes()).toHaveLength(2);
+      if (how === 'repitiendo') await a.closeAccount(forget); else await a.sync();
+    }
+    expect([said, notes(), stored().pending.length, a.get().me?.user ?? null]).toEqual([said, ['de Zoe'], 1, null]);
+    vi.stubGlobal('fetch', real); busy = false;
+  }
+  // Una sesión caducada no es una cuenta borrada.
+  disk.clear(); user = { id: 'u', name: 'U', email: 'u@example.com' };
+  const a = await tab(); await a.sync(); down = true; a.saveVisit('g1', visit('v1', 'mía'), 0); await a.sync(); down = false;
+  const real = fetch; user = null;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => (init.method === 'DELETE' && path === '/api/me' ? reply(401, { error: 'Inicia sesión para continuar' }) : real(path, init)));
+  await expect(a.closeAccount(true)).rejects.toThrow('Inicia sesión'); await a.sync();
+  expect(a.get().pending).toHaveLength(1);
+});
+
+test('descartar lo que está sin subir quita también la edición a medias de esa visita, si es de la misma cuenta', async () => {
+  const a = await tab(); await a.sync(); down = true;
+  const me = { id: 'u', name: 'U' }, zoe = { id: 'z', name: 'Zoe' }, draft = (id: string, by: object) => ({ by, gid: 'g1', visit: visit(id, 'a medias'), baseVersion: 0, step: 2 }) as never;
+  a.saveVisit('g1', visit('v1', 'sin subir'), 0); await a.sync();
+  for (const [by, id, stays] of [[me, 'v1', false], [me, 'v2', true], [zoe, 'v1', true]] as const) {
+    if (!a.get().pending.length) { a.saveVisit('g1', visit('v1', 'sin subir'), 0); await a.sync(); }
+    a.set({ draft: draft(id, by) });
+    expect(!!a.draftOn(a.get(), a.get().pending[0]!)).toBe(!stays);
+    a.discardPending(a.get().pending[0]!);
+    expect([a.get().pending, !!a.get().draft, !!stored().draft]).toEqual([[], stays, stays]);
+  }
+});

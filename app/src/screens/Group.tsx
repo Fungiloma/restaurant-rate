@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { GroupData, Person } from '../../shared/types.ts';
-import { addPerson, api, byName, selectGroup, set, toast, useAction, wrote } from '../store.ts';
+import { addPerson, api, byName, get, selectGroup, set, syncNow, toast, useAction, wrote } from '../store.ts';
 import { Sheet, useShare } from '../ui.tsx';
 
 export function Group({ data }: { data: GroupData }) {
@@ -29,7 +29,8 @@ export function Group({ data }: { data: GroupData }) {
   const exit = () => run(async () => {
     await api(owner ? 'DELETE' : 'POST', owner ? base : `${base}/leave`);
     set(({ me }) => ({ me: me && { ...me, groups: me.groups.filter((g) => g.id !== group.id) } }));
-    selectGroup('fundadores');
+    // Con red lenta puede haberse elegido ya otro grupo.
+    if (get().gid === group.id) selectGroup('fundadores'); else syncNow();
   });
 
   return (

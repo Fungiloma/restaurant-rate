@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
 import { fmtDate, plural } from '../lib.ts';
-import { api, OFFLINE, sync, syncNow, toast, useAction, wrote } from '../store.ts';
+import { api, OFFLINE, set, sync, syncNow, toast, useAction, wrote } from '../store.ts';
 import { download, Score, Sheet } from '../ui.tsx';
 
 /** Visitas por petición al importar: cada una puede gastar 10 ms de CPU y validar 100 los agota. */
@@ -22,11 +22,14 @@ export function Data({ data }: { data: GroupData }) {
     const { people, visits } = copy, parts = visits.length > PART ? Array.from({ length: Math.ceil(visits.length / PART) }, (_, i) => visits.slice(i * PART, (i + 1) * PART)) : [visits];
     const send = (visits: unknown, check?: boolean) => api<{ visits: number; people: number; trashed?: string[] }>('POST', `${base}/import`, { people, visits, check });
     const r = { visits: 0, people: 0 }, trashed = new Set<string>();
-    if (parts.length > 1) { toast('Importando. No cierres la app.'); for (const p of parts) await send(p, true); }
-    for (const [i, p] of parts.entries()) {
-      const done = await send(p).catch((e: Error) => { if (!i) throw e; syncNow(); throw new Error(`Solo ha entrado una parte: ${plural(r.visits, 'visita')}. Importa otra vez la misma copia y seguirá donde estaba.`); });
-      r.visits += done.visits; r.people += done.people; done.trashed?.forEach((id) => trashed.add(id));
-    }
+    set({ working: 'Importando. No cierres la app.' });
+    try {
+      if (parts.length > 1) for (const p of parts) await send(p, true);
+      for (const [i, p] of parts.entries()) {
+        const done = await send(p).catch((e: Error) => { if (!i) throw e; syncNow(); throw new Error(`Solo ha entrado una parte: ${plural(r.visits, 'visita')}. Importa otra vez la misma copia y seguirá donde estaba.`); });
+        r.visits += done.visits; r.people += done.people; done.trashed?.forEach((id) => trashed.add(id));
+      }
+    } finally { set({ working: null }); }
     syncNow();
     const bin = trashed.size ? `${plural(trashed.size, 'visita')} de la copia ${trashed.size === 1 ? 'está' : 'están'} en la papelera` : '';
     toast(r.visits || r.people ? `Añadido: ${plural(r.visits, 'visita')} y ${plural(r.people, 'comensal', 'comensales')}${bin && `. ${bin}`}` : bin ? `No hay nada nuevo. ${bin}` : 'Ya lo tenías todo');

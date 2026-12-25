@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { GroupData, InviteInfo } from '../../shared/types.ts';
 import { norm, plural } from '../lib.ts';
 import { go } from '../router.ts';
-import { api, clearLocal, foreign, openDraft, selectGroup, set, sync, syncNow, toast, useAction, useStore } from '../store.ts';
+import { api, closeAccount, foreign, openDraft, refreshMe, selectGroup, set, sync, syncNow, toast, useAction, useStore, writes } from '../store.ts';
 import { Empty, Sheet } from '../ui.tsx';
 import { Data } from './Data.tsx';
 
@@ -23,26 +23,31 @@ const Install = () => (installed ? null : <p className="hint">Para instalarla, �
 
 export function Account({ data }: { data: GroupData | null }) {
   const s = useStore();
-  // Lo de otra cuenta no se pierde al cerrar esta (clearLocal).
+  // Lo de otra cuenta no se pierde al cerrar esta (closeAccount).
   const { me } = s, pending = s.pending.filter((p) => !foreign(s, p)), open = openDraft(s), draft = open?.by && foreign(s, open) ? null : open;
   const [busy, run] = useAction();
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
   if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p>{data && <Data data={data} key={data.group.id} />}<Install /></>;
-  const leave = (method: string, path: string) => run(async () => { await api(method, path); clearLocal(method === 'DELETE'); go('/', true); await sync(); });
+  const leave = (forget: boolean) => run(async () => { await closeAccount(forget); if (location.pathname === '/cuenta') go('/', true); await sync(); });
+  // Quién más hay en cada grupo se mira en el momento.
+  const askDelete = () => run(async () => { await refreshMe(); setAsk('delete'); });
+  const alone = me.groups.filter((g) => g.alone).map((g) => g.name);
   return (
     <>
       <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/me', { name }); set(({ me }) => ({ me: me?.user ? { ...me, user: { ...me.user, name: name.trim() } } : me })); syncNow(); toast('Nombre guardado'); }); }}>
-        <label>Tu nombre<input value={name} maxLength={60} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={busy || !name.trim() || name === me.user.name}>Guardar</button></form>
+        <label>Tu nombre<input value={name} maxLength={60} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={busy || !name.trim() || name === me.user.name}>Guardar</button>
+        <p className="hint">En cada grupo sales con tu nombre de comensal, que lo cambia quien administra el grupo.</p></form>
       <p className="hint">{me.user.email}. <a href="/privacidad"><u>Privacidad</u></a></p>
       {data && <Data data={data} key={data.group.id} />}
-      <section className="block"><h2>Sesión</h2><div className="actions"><button className="btn" disabled={busy} onClick={() => (pending.length || draft ? setAsk('out') : leave('POST', '/logout'))}>Cerrar sesión</button><button className="btn danger" onClick={() => setAsk('delete')}>Borrar cuenta</button></div></section>
+      <section className="block"><h2>Sesión</h2><div className="actions"><button className="btn" disabled={busy} onClick={() => (pending.length || draft ? setAsk('out') : leave(false))}>Cerrar sesión</button><button className="btn danger" disabled={busy} onClick={askDelete}>Borrar cuenta</button></div></section>
       <Install />
       {ask && <Sheet title={ask === 'out' ? '¿Cerrar sesión?' : '¿Borrar tu cuenta?'} onClose={() => setAsk(null)}>
         {pending.length > 0 && <p><strong>Perderás {plural(pending.length, 'visita')} sin subir.</strong></p>}
         {draft && <p><strong>Perderás {draft.visit.restaurant.trim() ? `el borrador de ${draft.visit.restaurant.trim()}` : 'el borrador que tienes a medias'}.</strong></p>}
         {ask === 'delete' && <p>Se borran tu correo y tus accesos. Las visitas se quedan en sus grupos con el nombre de comensal que tengas en cada uno.</p>}
-        <div className="actions"><button className="btn danger" disabled={busy} onClick={() => leave(ask === 'out' ? 'POST' : 'DELETE', ask === 'out' ? '/logout' : '/me')}>{ask === 'out' ? 'Cerrar sesión' : 'Borrar cuenta'}</button><button className="btn" onClick={() => setAsk(null)}>Cancelar</button></div></Sheet>}
+        {ask === 'delete' && alone.length > 0 && <p><strong>{alone.length > 1 ? 'Estos grupos también se borran, con sus visitas, porque no hay nadie más en ellos' : 'Este grupo también se borra, con sus visitas, porque no hay nadie más en él'}: {alone.join(', ')}.</strong></p>}
+        <div className="actions"><button className="btn danger" disabled={busy} onClick={() => leave(ask === 'delete')}>{ask === 'out' ? 'Cerrar sesión' : 'Borrar cuenta'}</button><button className="btn" onClick={() => setAsk(null)}>Cancelar</button></div></Sheet>}
     </>
   );
 }
@@ -55,11 +60,14 @@ export function Join({ token }: { token: string }) {
   const [typed, setName] = useState<string>();
   const [taken, setTaken] = useState(false);
   const [busy, run] = useAction();
-  const user = me?.user;
+  const user = me?.user, here = `/unirse/${token}`;
   useEffect(() => { api<InviteInfo>('GET', `/invites/${token}`).then((i) => { setInfo(i); setError(''); }, (e: Error) => setError(e.message)); }, [token, user?.id]);
   if (error) return <Empty title="No se puede usar esta invitación"><p>{error}</p>{!user && <><p>Si ya la usaste tú, entra con la misma cuenta de Google.</p><SignIn /></>}<button className="btn" onClick={() => go('/', true)}>Ver el ranking</button></Empty>;
   if (!info) return <p className="hint" role="status">Abriendo la invitación…</p>;
-  const enter = () => { selectGroup(info.groupId); go('/', true); };
+  // Si la respuesta llega cuando ya se está en otra pantalla, no se cambia ni esa ni el grupo.
+  const enter = () => { if (location.pathname !== here) { toast(`Ya estás en ${info.groupName}`); return syncNow(); } selectGroup(info.groupId); go('/', true); };
+  // También cuando se aceptó y no llegó la respuesta.
+  const member = info.alreadyMember || writes(me?.groups.find((g) => g.id === info.groupId));
   // Quien se llama igual que alguien sin cuenta casi siempre es esa persona: sale elegida hasta que se diga otra cosa.
   const name = typed ?? user?.name ?? '', twin = info.claimable.find((p) => norm(p.name) === norm(user?.name ?? ''));
   const who = picked === undefined ? twin?.id : picked, chosen = info.claimable.find((p) => p.id === who), clash = !who && (taken || !!twin);
@@ -71,7 +79,7 @@ export function Join({ token }: { token: string }) {
     <div className="join">
       <img src="/icons/icon-192.png" alt="" width="72" height="72" />
       <h1>{info.groupName}</h1>
-      {info.alreadyMember ? <><p>Ya estás en este grupo.</p><button className="btn primary wide" onClick={enter}>Entrar</button></>
+      {member ? <><p>Ya estás en este grupo.</p><button className="btn primary wide" onClick={enter}>Entrar</button></>
         : !user ? <><p>{info.person ? `Hola, ${info.person}. ` : ''}Te han invitado a puntuar restaurantes en este grupo.</p><SignIn /></>
         : <>{info.claimable.length > 0 && <><p>¿Ya apareces en alguna visita? Elige tu nombre y recuperas tu historial.</p><div className="chips">{info.claimable.map((p) => <button className="chip" key={p.id} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>{p.name}</button>)}</div></>}
           {chosen && chosen === twin && <p className="hint">Hemos elegido a {chosen.name} porque se llama como tú. Si es otra persona, tócalo para quitarlo.</p>}

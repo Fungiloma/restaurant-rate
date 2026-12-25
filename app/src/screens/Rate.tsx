@@ -115,8 +115,10 @@ export function Rate({ data }: { data: GroupData }) {
   // La visita ha cambiado desde que se empezó a editar: sin nada escrito se abre la actual; si no, se pregunta.
   const newer = draft && isEdit(s, draft) ? data.visits.find((x) => x.id === draft.visit.id && x.version > draft.baseVersion) : undefined;
   const reopen = newer && unchanged(draft!), same = newer && !reopen && sameAsBefore(draft!, newer);
+  // Está en el grupo en el servidor o aquí, sin subir. Si no, la han borrado: no se podría guardar.
+  const gone = !!draft && draft.baseVersion > 0 && !!s.data[draft.gid] && !foreign(s, draft) && !data.visits.some((x) => x.id === draft.visit.id);
   // Aparece solo, quizá bajo un dedo que iba a otra cosa: sus botones esperan un poco.
-  const asks = !!newer && !reopen && !same, [ready, setReady] = useState(false);
+  const asks = gone || (!!newer && !reopen && !same), [ready, setReady] = useState(false);
   useEffect(() => { const t = setTimeout(() => setReady(asks), asks ? 500 : 0); return () => clearTimeout(t); }, [asks]);
   const restart = () => set((s) => (newer && s.draft?.visit.id === newer.id ? { draft: editDraft(s.draft.gid, newer, s.draft.step) } : {}));
   useEffect(() => { if (reopen) restart(); else if (same) set((s) => (s.draft?.visit.id === newer.id ? { draft: { ...s.draft, baseVersion: newer.version } } : {})); }, [reopen, same]);
@@ -256,7 +258,10 @@ export function Rate({ data }: { data: GroupData }) {
       </footer>
 
       {leave && <Sheet title="¿Salir sin guardar?" onClose={() => setLeave(false)}><p>Puedes dejar el borrador en este móvil y seguir luego.</p><div className="actions"><button type="button" className="btn primary" onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" onClick={() => { set({ draft: null }); go('/', true); }}>Descartar</button></div></Sheet>}
-      {newer && asks && <Sheet title="Esta visita ha cambiado" onClose={() => go(detail, true)}><p>Alguien la ha guardado después de que empezaras a editarla. Si guardas tus cambios, sustituirán a los suyos. Si editas la versión actual, perderás los tuyos.</p><div className="actions"><button type="button" className="btn primary" disabled={!ready} onClick={restart}>Editar la versión actual</button><button type="button" className="btn danger" disabled={!ready} onClick={() => change(() => ({ baseVersion: newer.version, original: editDraft(draft.gid, newer).visit }))}>Seguir con mis cambios</button></div></Sheet>}
+      {newer && asks && <Sheet title="Esta visita ha cambiado" onClose={() => go(detail, true)}><p>Se ha guardado otra versión después de que empezaras a editarla. Si guardas tus cambios, la sustituirán. Si editas la versión actual, los perderás.</p><div className="actions"><button type="button" className="btn primary" disabled={!ready} onClick={restart}>Editar la versión actual</button><button type="button" className="btn danger" disabled={!ready} onClick={() => change(() => ({ baseVersion: newer.version, original: editDraft(draft.gid, newer).visit }))}>Seguir con mis cambios</button></div></Sheet>}
+      {gone && <Sheet title="Esta visita ya no está" onClose={() => go('/', true)}><p>La han borrado del grupo. Mientras siga en la papelera no se pueden guardar cambios en ella.</p><div className="actions">{unchanged(draft)
+        ? <button type="button" className="btn primary" disabled={!ready} onClick={() => { set({ draft: null }); go('/', true); }}>Salir</button>
+        : <><button type="button" className="btn primary" disabled={!ready} onClick={() => go('/', true)}>Dejar en borrador</button><button type="button" className="btn danger" disabled={!ready} onClick={() => { set({ draft: null }); go('/', true); }}>Descartar mis cambios</button></>}</div></Sheet>}
       {untouched > 0 && <Sheet title={`${plural(untouched, 'nota')} sin tocar`} onClose={review}><p>Contarán como un 5. Si alguien no comió un plato, marca «No probó».</p><div className="actions"><button type="button" className="btn primary" onClick={() => save(true)}>Guardar así</button><button type="button" className="btn" onClick={review}>Revisar</button></div></Sheet>}
     </form>
   );

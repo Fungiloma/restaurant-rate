@@ -3,7 +3,7 @@ import { breakdown, plateScore } from '../../shared/scoring.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
 import { bestAndWorst, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
-import { api, ApiError, canUpload, claimPending, discardPending, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, set, toast, useAction, useStore, without, wrote } from '../store.ts';
+import { api, ApiError, canUpload, claimPending, discardPending, draftOn, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, set, toast, useAction, useStore, without, wrote } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
@@ -86,7 +86,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       </div>
       {pending && (
         <div className={`notice ${pending.error || alien ? 'bad' : ''}`} role="status">
-          {alien ? <><strong>{pending.by ? `${pending.by.name} dejó ${s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita'} sin subir en este móvil.` : 'Esta visita se guardó en este móvil y no se sabe con qué cuenta.'}</strong> {pending.by ? `Se subirá cuando vuelva a entrar con su cuenta. ${mine ? 'También puedes subirla con la tuya.' : 'Con la tuya no se puede.'}` : mine ? 'Si es tuya, súbela.' : 'Con la tuya no se puede subir.'}{clash && ' Otra persona la ha cambiado: si guardas esta, sustituirá a la suya.'}
+          {alien ? <><strong>{pending.by ? `${pending.by.name} dejó ${s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita'} sin subir en este móvil.` : 'Esta visita se guardó en este móvil y no se sabe con qué cuenta.'}</strong> {pending.by ? `Se subirá cuando vuelva a entrar con su cuenta. ${mine ? 'También puedes subirla con la tuya.' : 'Con la tuya no se puede.'}` : mine ? 'Si es tuya, súbela.' : 'Con la tuya no se puede subir.'}{clash && ' La visita ha cambiado después: si guardas esta, sustituirá a la que hay ahora.'}
             <div className="actions">{mine && <button className="btn" disabled={busy} onClick={claim}>{clash ? 'Guardar esta' : 'Subir con mi cuenta'}</button>}
               <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, pending.visit.restaurant)}>Descargar copia</button>
               <button className="btn" disabled={sending} onClick={() => setConfirm('discard')}>Descartar</button></div></>
@@ -112,7 +112,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       </div>}
       {shareSheet}
       {confirm === 'delete' && <Sheet title="¿Borrar esta visita?" onClose={() => setConfirm(null)}><p>Irá a la papelera del grupo y podrás restaurarla.</p>{draft?.visit.id === id && <p><strong>Perderás los cambios que tienes a medias.</strong></p>}<div className="actions"><button className="btn danger" disabled={busy} onClick={remove}>Borrar visita</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
-      {confirm === 'discard' && pending && <Sheet title={alien ? '¿Descartar esta visita sin subir?' : '¿Descartar tus cambios?'} onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.{!pending.error && ' Si ya habían llegado a subirse, seguirán en el grupo.'}</p><div className="actions"><button className="btn danger" disabled={sending} onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
+      {confirm === 'discard' && pending && <Sheet title={alien ? '¿Descartar esta visita sin subir?' : '¿Descartar tus cambios?'} onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.{!pending.error && ' Si ya habían llegado a subirse, seguirán en el grupo.'}</p>{draft && draft === draftOn(s, pending) && <p><strong>Perderás también los cambios que tienes a medias.</strong></p>}<div className="actions"><button className="btn danger" disabled={sending} onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
       {instead && <Sheet title="Tienes un borrador a medias" onClose={() => setInstead(false)}><p>Si editas esta visita, perderás el borrador de {other}.</p><div className="actions"><button className="btn primary" onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={start}>Perderlo y editar esta</button></div></Sheet>}
     </>
   );

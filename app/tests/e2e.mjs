@@ -119,7 +119,7 @@ await run(async () => {
     await edit(other, 'Versión B');
     await other.waitForSelector('text=Se subirá', { state: 'detached' });
     await ana.context().setOffline(false);
-    await ana.waitForSelector('text=Otra persona ha cambiado esta visita');
+    await ana.waitForSelector('text=Esta visita ha cambiado desde que la abriste');
     await a11y(ana, 'conflicto');
     await ana.click('text=Guardar la mía');
     await ana.waitForSelector('main .notice', { state: 'detached' });

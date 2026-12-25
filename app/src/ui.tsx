@@ -19,8 +19,8 @@ export const Empty = ({ title, children }: { title: string; children?: ReactNode
 
 /** Un diálogo modal tapa lo que queda fuera, así que cada uno lleva el suyo. */
 export function Toast() {
-  const { toast } = useStore();
-  return <div className="toast" role="status" aria-live="polite">{toast && <span key={toast.id}>{toast.text}</span>}</div>;
+  const { toast, working } = useStore();
+  return <div className="toast" role="status" aria-live="polite">{toast ? <span key={toast.id}>{toast.text}</span> : working && <span key="working">{working}</span>}</div>;
 }
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {

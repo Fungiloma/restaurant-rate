@@ -12,7 +12,7 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, selectGroup, set, startSync, sync, toast, useAction, useStore, writes } from './store.ts';
+import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, selectGroup, set, startSync, sync, syncNow, toast, useAction, useStore, viewGroup, writes } from './store.ts';
 import { Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -23,13 +23,17 @@ function Groups({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState({ id: '', name: '' }), latest = useRef(form);
   latest.current = form;
   const [busy, run] = useAction();
+  const here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const pick = (id: string) => { selectGroup(id); onClose(); };
   return (
     <Sheet title="Grupos" onClose={onClose}>
       <ul className="plain">{me?.groups.map((g) => <li key={g.id}><button className="pick" aria-current={g.id === gid} onClick={() => pick(g.id)}><span>{g.name}<small>{ROLE[g.role]}</small></span>{g.id === gid && <Icon name="check" />}</button></li>)}</ul>
       {me?.user ? <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => {
-        const g = await api<GroupSummary>('POST', '/groups', form);
+        const before = get().gid, g = await api<GroupSummary>('POST', '/groups', form);
         set(({ me }) => ({ me: me && { ...me, groups: [...me.groups.filter((x) => x.id !== g.id), g] } }));
+        // Con red lenta puede haberse elegido ya otro grupo, o haberse ido a otra cosa.
+        if (!here.current || get().gid !== before) { toast(`Grupo creado: ${g.name}`); return syncNow(); }
         // Si mientras tanto se ha escrito otro nombre, la hoja sigue abierta con él.
         if (latest.current === form) pick(g.id); else selectGroup(g.id);
       }); }}>
@@ -64,6 +68,8 @@ function App() {
     if (loaded ? missing : gid !== s.gid) loadGroup(gid).then(() => { if (live) setAsked(path); }, (e: Error) => { if (live) setFailed(e.message); });
     return () => { live = false; };
   }, [gid, path, loaded, missing, s.online]);
+  // El elegido se descarga siempre. El de lo que se está viendo, si es otro, al abrirlo y mientras se vea.
+  useEffect(() => viewGroup(gid !== s.gid ? gid : undefined), [gid, path, s.gid]);
   useEffect(() => { if (section === 'puntuar' && !s.draft) go('/', true); }, [section, s.draft]);
   // Ninguna hoja se queda tapando otra pantalla.
   useEffect(() => { setGroups(false); setSignIn(false); setOther(false); }, [path]);
@@ -98,10 +104,11 @@ function App() {
         if (own.length !== 1) return toast(group.isPublic ? `En ${group.name} solo puntúan los fundadores. ${what}` : `Solo puntúan los miembros del grupo. ${what}`);
         gid = only!.id;
         if (!now.data[gid]) {
+          const chosen = now.gid;
           setStarting(true);
           const loaded = await loadGroup(gid).then(() => true, (e: Error) => { toast(e.message); return false; });
           setStarting(false);
-          if (!loaded || location.pathname !== path || document.querySelector('dialog[open]')) return;
+          if (!loaded || get().gid !== chosen || location.pathname !== path || document.querySelector('dialog[open]')) return;
         }
         selectGroup(gid);
         toast(`Puntúas en ${only!.name}`);
@@ -174,7 +181,7 @@ addEventListener('submit', () => (document.activeElement as HTMLElement | null)?
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   const sw = navigator.serviceWorker;
   let first = !sw.controller, ready = false;
-  const swap = () => { if (ready && document.hidden && /^\/(ranking|visita\/.*)?$/.test(location.pathname) && !document.querySelector('dialog[open]') && !get().syncing && allSaved()) location.reload(); };
+  const swap = () => { if (ready && document.hidden && /^\/(ranking|visita\/.*)?$/.test(location.pathname) && !document.querySelector('dialog[open]') && !get().syncing && !get().working && allSaved()) location.reload(); };
   sw.addEventListener('controllerchange', () => { ready = !first; first = false; swap(); });
   // Una app instalada puede pasar días abierta sin que el navegador mire si hay otra versión.
   void sw.register('/sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (document.hidden) swap(); else void r.update().catch(() => {}); }), () => {});
