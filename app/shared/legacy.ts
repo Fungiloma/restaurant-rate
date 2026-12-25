@@ -7,7 +7,7 @@ export interface LegacyVisit {
   hasStarter?: boolean; hasDessert?: boolean; mainShared?: boolean; starters?: LegacyPlate[]; mains: LegacyPlate[]; desserts?: LegacyPlate[];
   adjustments?: Record<string, { service?: number; price?: number }>; pricePerPerson?: number | null; note?: string; updatedAt?: number;
 }
-export interface LegacyDb { visits: Record<string, LegacyVisit>; people: Record<string, { id: string; name: string; createdAt?: number }> }
+export interface LegacyDb { visits: Record<string, LegacyVisit>; people: Record<string, { id: string; name: string; createdAt?: number }>; deleted_visits?: Record<string, unknown> }
 
 /** Copia literal del cálculo de la v3.1 (commit 7791ef0), con sus rarezas: es la referencia de la migración. */
 export function legacyScore(v: LegacyVisit, people: { id: string; name: string }[]): number {

@@ -1,8 +1,9 @@
 // Convierte una copia de Firebase en SQL para D1 y comprueba que ninguna nota cambia.
-// Uso: node scripts/import-legacy.ts <firebase.json> <salida.import.sql> --owner=<persona> --founders=<a,b> [--base-url=https://…] [--replace] [--accept-changes] [--fix=arreglos.json]
-// --replace vuelve a copiar todo sobre un grupo que ya existe: cambia sus visitas por las de la copia y conserva cuentas, miembros y los demás grupos.
+// Uso: node scripts/import-legacy.ts <firebase.json> <salida.import.sql> --owner=<persona> --founders=<a,b> [--base-url=https://…] [--replace] [--accept-changes] [--fix=arreglos.json] [--own-ids=<id,id>]
+// --replace vuelve a copiar todo sobre un grupo que ya existe: cambia sus visitas por las de la copia y conserva cuentas, miembros y los demás grupos. Exige --base-url, que es a donde llevan las invitaciones.
 // --accept-changes sigue aunque cambie alguna nota, por ejemplo por «No probó» en un principal individual o por los ajustes de alguien que ya no está en la mesa, que aquí no cuentan. Antes las enseña.
-// Lo que se ha creado o cambiado en la app nueva se pierde: antes de aplicarlo, la consulta del README dice cuánto es. Si algún comensal o visita choca con otro grupo, el SQL se para antes de tocar nada.
+// Lo que se ha creado o cambiado en la app nueva se pierde: antes de aplicarlo, la consulta del README dice cuánto es. Si algún comensal o visita choca con otro grupo, el SQL se para antes de tocar nada y los nombra todos.
+// --own-ids es la salida: a esos comensales y visitas se les da otro identificador, siempre el mismo y el que les daría «Importar copia». Hay que repetirlo en cada copia posterior.
 // --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de recorrer y validar la visita, y de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
 // La salida contiene datos personales e invitaciones: no se sube al repositorio.
 import { createHash, randomBytes } from 'node:crypto';
@@ -12,11 +13,14 @@ import { z } from 'zod';
 import { canonical, type CityRow } from '../shared/cities.ts';
 import { convert, type LegacyDb } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
-import { plateSchema, visitSchema } from '../shared/types.ts';
+import { plateSchema, visitSchema, type Plate } from '../shared/types.ts';
 import { CATEGORIES } from '../shared/visit.ts';
 
-const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'Constitución' }, founders: { type: 'string', default: '' }, replace: { type: 'boolean', default: false }, 'accept-changes': { type: 'boolean', default: false }, fix: { type: 'string' }, 'base-url': { type: 'string', default: 'http://localhost:8787' } } });
+const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'Constitución' }, founders: { type: 'string', default: '' }, replace: { type: 'boolean', default: false }, 'accept-changes': { type: 'boolean', default: false }, fix: { type: 'string' }, 'own-ids': { type: 'string', default: '' }, 'base-url': { type: 'string' } } });
 if (!input || !output || !o.owner) throw new Error('Faltan argumentos');
+if (o.replace && !o['base-url']) throw new Error('Con --replace hace falta --base-url: sin ella, las invitaciones llevarían a localhost');
+const base = URL.canParse(o['base-url'] ?? 'http://localhost:8787') ? new URL(o['base-url'] ?? 'http://localhost:8787') : null;
+if (!base || !/^https?:$/.test(base.protocol)) throw new Error('--base-url tiene que ser una dirección completa: https://…');
 
 const db = JSON.parse(readFileSync(input, 'utf8')) as LegacyDb;
 const listed = JSON.parse(readFileSync(new URL('../public/ciudades.json', import.meta.url), 'utf8')) as { countries: string[]; cities: CityRow[] };
@@ -58,6 +62,22 @@ if (drift.length) {
   console.log(`Cambian ${drift.length} notas:\n${list}`);
 }
 
+// La v3 borra una visita de `visits` y la apunta en `deleted_visits`: si está en las dos, no se sabe cuál vale.
+const undead = rows.filter((r) => Object.hasOwn(db.deleted_visits ?? {}, r.visit.id)).map((r) => `${r.visit.id} (${r.visit.restaurant})`);
+if (undead.length) console.log(`Visitas que la v3 da por borradas y siguen en la copia: ${undead.length}. Se copian. Si alguna sobra, se quita de "visits" en la copia y se repite el script, o se borra después en la app:\n${undead.join('\n')}`);
+
+// ── Identificadores propios para lo que choca con otro grupo ──
+const G = 'fundadores', ownIds = [...new Set(o['own-ids']!.split(',').map((x) => x.trim()).filter(Boolean))];
+const unknownIds = ownIds.filter((id) => !rows.some((r) => r.visit.id === id) && !Object.values(db.people).some((p) => p.id === id));
+if (unknownIds.length) throw new Error(`En --own-ids hay identificadores que no están en la copia: ${unknownIds.join(', ')}`);
+/** El mismo que les daría «Importar copia» (worker/index.ts). */
+const own = (id: string) => (ownIds.includes(id) ? createHash('sha256').update(`${G}:${id}`).digest('base64url').slice(0, 32) : id);
+const keys = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, x]) => [own(k), x]));
+const plate = (p: Plate): Plate => ({ ...p, scores: keys(p.scores), skipped: p.skipped.map(own), ...(p.dinerId ? { dinerId: own(p.dinerId) } : {}) });
+/** Con qué identificador venía cada visita. */
+const origin = new Map(rows.map((r) => [own(r.visit.id), r.visit.id])), source = new Map(Object.entries(db.visits).map(([id, v]) => [v?.id ?? id, v]));
+for (const r of rows) { const v = r.visit; r.visit = { ...v, id: own(v.id), diners: v.diners.map(own), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) }; }
+
 /** Un valor o, con `sql`, una expresión. */
 type Value = string | number | null | { sql: string };
 const q = (v: Value) => (v === null ? 'NULL' : typeof v === 'object' ? v.sql : typeof v === 'number' ? String(v) : `'${v.replaceAll("'", "''")}'`);
@@ -66,25 +86,26 @@ const now = Date.now();
 // La versión de lo copiado parte de la hora en que se aplica y es mayor que cualquiera que haya tenido el grupo. Así no se repite en otra copia, tampoco si
 // entre medias se vuelve atrás la base, y una edición sin subir hecha sobre lo anterior choca en vez de pisar lo copiado.
 const CLOCK = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
-const G = 'fundadores';
-const people = Object.values(db.people), fold = (name: string) => name.normalize('NFC').trim().toLowerCase();
+const people = Object.values(db.people).map((p) => ({ ...p, id: own(p.id) })), fold = (name: string) => name.normalize('NFC').trim().toLowerCase();
 const repeated = people.filter((p, i) => people.findIndex((x) => fold(x.name) === fold(p.name)) !== i);
 if (repeated.length) throw new Error(`Hay comensales repetidos en la copia: ${repeated.map((p) => p.name).join(', ')}`);
 /** Si la consulta encuentra algo, SQLite falla con ese texto y no se ejecuta nada de lo que viene detrás. */
-const stopIf = (what: string, from: string) => `SELECT json_extract('{}', ${what}) FROM ${from} LIMIT 1;`;
+const stopIf = (what: string, from: string) => `SELECT json_extract('{}', ${what}) FROM ${from} HAVING count(*) > 0;`;
 const list = (xs: string[]) => `(${xs.map(q).join(', ')})`;
 // lower() de SQLite se salta las letras con tilde.
 const folded = [...'ÁÉÍÓÚÜÑÇÀÈÒÏ'].reduce((e, c) => `replace(${e}, '${c}', '${c.toLowerCase()}')`, 'lower(trim(name))');
 // Al repetir la copia los comensales no se borran: así cada cuenta sigue unida al suyo.
-const sql = o.replace ? [
-  stopIf(`'PARADO: el comensal ' || name || ' de la copia tiene el identificador de alguien de otro grupo'`, `people WHERE group_id <> ${q(G)} AND id IN ${list(people.map((p) => p.id))}`),
-  stopIf(`'PARADO: la visita a ' || restaurant || ' tiene el identificador de una de otro grupo'`, `visits WHERE group_id <> ${q(G)} AND id IN ${list(rows.map((r) => r.visit.id))}`),
-  stopIf(`'PARADO: ya hay otro comensal llamado ' || name || '. Cambiale el nombre u ocultalo en la app'`, `people WHERE group_id = ${q(G)} AND deleted_at IS NULL AND id NOT IN ${list(people.map((p) => p.id))} AND ${folded} IN ${list(people.map((p) => fold(p.name)))}`),
+const sql = [
+  stopIf(`'PARADO: ya son de otro grupo ' || group_concat(what, ', ') || '. Repite el script con --own-ids=' || group_concat(id, ',')`,
+    `(SELECT id, 'el comensal ' || name AS what FROM people WHERE group_id <> ${q(G)} AND id IN ${list(people.map((p) => p.id))} UNION ALL SELECT id, 'la visita a ' || restaurant FROM visits WHERE group_id <> ${q(G)} AND id IN ${list(rows.map((r) => r.visit.id))})`),
+  ...(o.replace ? [
+  stopIf(`'PARADO: ya hay otros comensales activos con el mismo nombre: ' || group_concat(name, ', ') || '. Cambiales el nombre u ocultalos en la app'`, `people WHERE group_id = ${q(G)} AND deleted_at IS NULL AND id NOT IN ${list(people.map((p) => p.id))} AND ${folded} IN ${list(people.map((p) => fold(p.name)))}`),
   `UPDATE groups SET name = ${q(o.name!)} WHERE id = ${q(G)};`,
   `UPDATE visits SET version = max(${CLOCK}, 1 + (SELECT max(n) FROM (SELECT version AS n FROM visits WHERE group_id = ${q(G)} UNION ALL SELECT h.version FROM visit_history h JOIN visits v ON v.id = h.visit_id WHERE v.group_id = ${q(G)}))) WHERE group_id = ${q(G)};`,
   `DELETE FROM visit_history WHERE visit_id IN (SELECT id FROM visits WHERE group_id = ${q(G)});`,
   `DELETE FROM invites WHERE group_id = ${q(G)} AND used_at IS NULL;`,
-] : [insert('groups', { id: G, name: o.name!, is_public: 1, created_at: now })];
+  ] : [insert('groups', { id: G, name: o.name!, is_public: 1, created_at: now })]),
+];
 for (const p of people) sql.push(insert('people', { id: p.id, group_id: G, name: p.name, created_at: p.createdAt ?? now }).replace(/;$/, o.replace ? ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL WHERE people.group_id = excluded.group_id;' : ';'));
 const version = { sql: `coalesce((SELECT max(version) FROM visits WHERE group_id = ${q(G)}), ${CLOCK})` };
 const KEEP = ['restaurant', 'category', 'city', 'country', 'visited_at', 'score', 'data', 'created_at', 'updated_at'];
@@ -93,16 +114,16 @@ for (const { visit: v, updatedAt } of rows) {
   const data = JSON.stringify({ diners, mainShared, starters, mains, desserts, adjustments, pricePerPerson, note });
   const score = breakdown(v).final;
   sql.push(insert('visits', { id: v.id, group_id: G, restaurant: v.restaurant, category: v.category, city: v.city, country: v.country, visited_at: v.visitedAt, score, data, created_at: v.visitedAt, updated_at: updatedAt, version }).replace(/;$/, `${o.replace ? ` ON CONFLICT (id) DO UPDATE SET ${KEEP.map((c) => `${c} = excluded.${c}`).join(', ')}, created_by = NULL, deleted_at = NULL` : ''};`));
-  sql.push(insert('visit_history', { visit_id: v.id, version, action: 'import', snapshot: JSON.stringify(db.visits[v.id]), at: now }));
+  sql.push(insert('visit_history', { visit_id: v.id, version, action: 'import', snapshot: JSON.stringify(source.get(origin.get(v.id)!)), at: now }));
 }
 // Las que no están en la copia se quitan al final: mientras tanto dicen qué versión toca.
 if (o.replace) sql.push(`DELETE FROM visits WHERE group_id = ${q(G)} AND id NOT IN ${list(rows.map((r) => r.visit.id))};`);
-const person = (name: string) => Object.values(db.people).find((p) => p.name === name) ?? (() => { throw new Error(`No existe ${name}`); })();
+const person = (name: string) => people.find((p) => p.name === name) ?? (() => { throw new Error(`No existe ${name}`); })();
 const links: string[] = [];
 for (const [name, role] of [[o.owner, 'owner'], ...o.founders!.split(',').filter(Boolean).map((n) => [n, 'member'])] as [string, string][]) {
   const token = randomBytes(32).toString('base64url');
   sql.push(insert('invites', { token_hash: createHash('sha256').update(token).digest('base64url'), group_id: G, role, person_id: person(name).id, expires_at: now + 60 * 86_400_000 }));
-  links.push(`${name}: ${o['base-url']}/unirse/${token}`);
+  links.push(`${name}: ${new URL(`/unirse/${token}`, base).href}`);
 }
 writeFileSync(output, sql.join('\n') + '\n', { mode: 0o600 });
 console.log(`${rows.length} visitas y ${Object.keys(db.people).length} personas; ${drift.length} notas cambian.\nInvitaciones de fundador (personales, un uso, 60 días):\n${links.join('\n')}`);

@@ -14,6 +14,7 @@ const legacy = (o: object = {}) => ({
     v2: { id: 'v2', date: 1_700_000_000_000, restaurantName: 'Dos', category: 'Bar', city: 'Isla Rara', country: 'España', diners: ['a'], hasStarter: false, hasDessert: false, mains: [plate('m3', { a: 7 })] },
   },
 });
+const HOME = '--base-url=https://app.example.com';
 const run = (data: object, ...args: string[]) => {
   writeFileSync(`${dir}/copia.json`, JSON.stringify(data));
   const out = execFileSync('node', ['scripts/import-legacy.ts', `${dir}/copia.json`, `${dir}/out.import.sql`, '--owner=Ana', ...args], { encoding: 'utf8', stdio: 'pipe' });
@@ -52,7 +53,7 @@ UPDATE visits SET version = version + 1 WHERE id = 'v1';`);
   expect(await lost()).toMatchObject({ visitas_nuevas: 3, visitas_cambiadas: 1 });
   const next = legacy();
   next.people.b.name = 'Beatriz';
-  await apply(run(next, '--replace').sql);
+  await apply(run(next, '--replace', HOME).sql);
   const all = async (sql: string) => (await db.prepare(sql).all()).results;
   expect(await all('SELECT id, deleted_at FROM visits ORDER BY id')).toEqual([{ id: 'p', deleted_at: null }, { id: 'v1', deleted_at: null }, { id: 'v2', deleted_at: null }]);
   expect(await all('SELECT id, name, user_id FROM people ORDER BY id')).toEqual([{ id: 'a', name: 'Ana', user_id: 'u1' }, { id: 'b', name: 'Beatriz', user_id: null }]);
@@ -115,7 +116,7 @@ test('las ciudades toman el nombre de la lista y las demás se avisan o se corri
 
 test('si un comensal, una visita o un nombre chocan se para antes de tocar nada', async () => {
   const dump = async () => JSON.stringify(await Promise.all(['groups', 'people', 'visits', 'visit_history', 'invites'].map(async (t) => (await db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all()).results)));
-  const copy = run(legacy(), '--replace').sql, before = await dump();
+  const copy = run(legacy(), '--replace', HOME).sql, before = await dump();
   const blocked = async (conflict: string, undo: string, why: RegExp) => {
     await apply(conflict);
     const now = await dump();
@@ -124,18 +125,18 @@ test('si un comensal, una visita o un nombre chocan se para antes de tocar nada'
     await apply(undo);
     expect(await dump()).toBe(before);
   };
-  await blocked(`UPDATE people SET group_id = 'otro' WHERE id = 'b'`, `UPDATE people SET group_id = 'fundadores' WHERE id = 'b'`, /PARADO: el comensal Beatriz de la copia/);
-  await blocked(`UPDATE visits SET group_id = 'otro' WHERE id = 'v1'`, `UPDATE visits SET group_id = 'fundadores' WHERE id = 'v1'`, /PARADO: la visita a Uno/);
-  await blocked(`INSERT INTO people (id, group_id, name, created_at) VALUES ('n', 'fundadores', 'ANA', 1)`, `DELETE FROM people WHERE id = 'n'`, /PARADO: ya hay otro comensal llamado ANA/);
+  await blocked(`UPDATE people SET group_id = 'otro' WHERE id = 'b'`, `UPDATE people SET group_id = 'fundadores' WHERE id = 'b'`, /PARADO: ya son de otro grupo el comensal Beatriz\. Repite el script con --own-ids=b/);
+  await blocked(`UPDATE visits SET group_id = 'otro' WHERE id = 'v1'`, `UPDATE visits SET group_id = 'fundadores' WHERE id = 'v1'`, /PARADO: ya son de otro grupo la visita a Uno\. Repite el script con --own-ids=v1/);
+  await blocked(`INSERT INTO people (id, group_id, name, created_at) VALUES ('n', 'fundadores', 'ANA', 1)`, `DELETE FROM people WHERE id = 'n'`, /PARADO: ya hay otros comensales activos con el mismo nombre: ANA/);
   // Oculto o en otro grupo no molesta.
   await apply(`INSERT INTO people (id, group_id, name, created_at, deleted_at) VALUES ('n', 'fundadores', 'Ana', 1, 1), ('m', 'otro', 'Ana', 1, NULL)`);
   await apply(copy);
   const accents = legacy();
   accents.people.b.name = 'Ángel';
   await apply(`INSERT INTO people (id, group_id, name, created_at) VALUES ('z', 'fundadores', 'ÁNGEL', 1)`);
-  await expect(apply(run(accents, '--replace').sql)).rejects.toThrow(/llamado ÁNGEL/);
+  await expect(apply(run(accents, '--replace', HOME).sql)).rejects.toThrow(/mismo nombre: ÁNGEL/);
   accents.people.a.name = 'ángel';
-  expect(() => run(accents, '--replace')).toThrow(/repetidos en la copia/);
+  expect(() => run(accents, '--replace', HOME)).toThrow(/repetidos en la copia/);
 });
 
 test('los arreglos solo cambian campos que existen, con valores que valen, y antes de comparar las notas', () => {
@@ -151,14 +152,14 @@ test('las visitas reemplazadas toman una versión mayor que cualquiera anterior,
   const versions = async () => (await db.prepare(`SELECT v.id, v.version, h.version AS h FROM visits v JOIN visit_history h ON h.visit_id = v.id WHERE group_id = 'fundadores' ORDER BY v.id`).all<{ id: string; version: number; h: number }>()).results;
   // Una editada varias veces y otra en la papelera, con historial por delante.
   await apply(`UPDATE visits SET version = 7 WHERE id = 'v1'; UPDATE visits SET version = 4, deleted_at = 1 WHERE id = 'v2'; INSERT INTO visit_history VALUES ('v2', 9, 'delete', NULL, '{}', 1);`.replaceAll('; ', ';\n'));
-  const copy = run(legacy(), '--replace').sql;
+  const copy = run(legacy(), '--replace', HOME).sql;
   await apply(copy);
   const [first] = await versions(), n = first!.version;
   expect(await versions()).toEqual([{ id: 'v1', version: n, h: n }, { id: 'v2', version: n, h: n }]);
   expect(n).toBeGreaterThan(9);
   // Falta una en la copia siguiente y vuelve en la otra: tampoco repite número.
   const { visits: { v1 }, ...rest } = legacy();
-  await apply(run({ ...rest, visits: { v1 } }, '--replace').sql);
+  await apply(run({ ...rest, visits: { v1 } }, '--replace', HOME).sql);
   const [second] = await versions();
   expect(second!.version).toBeGreaterThan(n);
   await apply(copy);
@@ -172,8 +173,53 @@ test('volver atrás la base y copiar otra vez no repite el número de versión',
   // Como si se restaurara: la base queda como estaba antes de cada copia.
   const back = () => apply(`DELETE FROM visit_history WHERE visit_id = 'v1';\nUPDATE visits SET version = 3 WHERE group_id = 'fundadores';`);
   const version = () => db.prepare(`SELECT version FROM visits WHERE id = 'v1'`).first<number>('version');
-  const seen: unknown[] = [], copy = run(legacy(), '--replace').sql;
+  const seen: unknown[] = [], copy = run(legacy(), '--replace', HOME).sql;
   for (let i = 0; i < 2; i++) { await back(); await apply(copy); seen.push(await version()); }
   expect(seen[1]).toBeGreaterThan(seen[0] as number);
   expect(Number.isSafeInteger(seen[1])).toBe(true);
+});
+
+test('si varios comensales y visitas son ya de otro grupo los nombra todos, y con --own-ids se copian sin tocar los suyos', async () => {
+  const clean = "DELETE FROM visit_history;\nDELETE FROM visits;\nDELETE FROM invites;\nDELETE FROM memberships;\nDELETE FROM people;\nDELETE FROM groups";
+  const all = async (sql: string) => (await db.prepare(sql).all<Record<string, any>>()).results;
+  const theirs = `INSERT INTO groups (id, name, created_at) VALUES ('ajeno', 'Ajeno', 1);
+INSERT INTO people (id, group_id, name, created_at) VALUES ('a', 'ajeno', 'Ana', 1), ('b', 'ajeno', 'Bea', 1);
+INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_at, data, created_at, updated_at) VALUES ('v1', 'ajeno', 'Uno', 'Bar', 'Lugo', 'España', 1, '{}', 1, 1), ('v2', 'ajeno', 'Dos', 'Bar', 'Lugo', 'España', 1, '{}', 1, 1)`;
+  const mixed = legacy({ hasStarter: true, starters: [plate('e1', { a: 9 }, { skipped: { b: true } })], adjustments: { a: { service: 0.5, price: 0 }, b: { service: 0, price: 0 } } });
+  // La primera copia y las siguientes.
+  for (const args of [[], ['--replace', HOME]]) {
+    await apply(clean); await apply(theirs);
+    if (args.length) await apply(`INSERT INTO groups (id, name, is_public, created_at) VALUES ('fundadores', 'F', 1, 1)`);
+    const why = await apply(run(mixed, ...args).sql).then(() => '', (e: Error) => e.message);
+    for (const name of ['el comensal Ana', 'el comensal Bea', 'la visita a Uno', 'la visita a Dos']) expect(why).toContain(name);
+    const [ids] = /--own-ids=[\w,-]+/.exec(why)!;
+    expect(ids.slice(10).split(',').sort()).toEqual(['a', 'b', 'v1', 'v2']);
+    // Repetirlo da los mismos identificadores.
+    for (let i = 0; i < 2; i++) await apply(run(mixed, ...(i ? ['--replace', HOME] : args), ids).sql);
+    expect(await all("SELECT id, name FROM people WHERE group_id = 'ajeno' ORDER BY id")).toEqual([{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bea' }]);
+    expect(await all("SELECT id, data FROM visits WHERE group_id = 'ajeno' ORDER BY id")).toEqual([{ id: 'v1', data: '{}' }, { id: 'v2', data: '{}' }]);
+    const people = await all("SELECT id, name FROM people WHERE group_id = 'fundadores' ORDER BY name"), [ana, bea] = people.map((p) => p.id);
+    expect(people.map((p) => [p.name, p.id.length])).toEqual([['Ana', 32], ['Bea', 32]]);
+    const visits = await all("SELECT restaurant, score, data FROM visits WHERE group_id = 'fundadores' ORDER BY restaurant DESC");
+    expect(visits).toHaveLength(2);
+    expect(JSON.parse(visits[0]!.data)).toMatchObject({ diners: [ana, bea], starters: [{ scores: { [ana]: 9 }, skipped: [bea] }], mains: [{ dinerId: ana, scores: { [ana]: 9 } }, { dinerId: bea, scores: { [bea]: 5 } }], adjustments: { [ana]: { service: 0.5 } } });
+    // En el historial queda lo que dice la v3.
+    expect(await all("SELECT json_extract(h.snapshot, '$.id') AS id FROM visit_history h JOIN visits v ON v.id = h.visit_id WHERE group_id = 'fundadores' ORDER BY 1")).toEqual([{ id: 'v1' }, { id: 'v2' }]);
+    expect(await all('PRAGMA foreign_key_check')).toEqual([]);
+  }
+  expect(() => run(mixed, '--own-ids=a,nada')).toThrow(/no están en la copia: nada/);
+});
+
+test('--replace exige una dirección para las invitaciones, y tiene que valer', () => {
+  expect(() => run(legacy(), '--replace')).toThrow(/hace falta --base-url/);
+  for (const bad of ['app.example.com', 'ftp://app.example.com']) expect(() => run(legacy(), '--replace', `--base-url=${bad}`)).toThrow(/dirección completa/);
+  expect(run(legacy(), '--replace', `${HOME}/`).out).toMatch(/Ana: https:\/\/app\.example\.com\/unirse\/[\w-]+/);
+  expect(run(legacy()).out).toContain('http://localhost:8787/unirse/');
+});
+
+test('una visita que está también entre las borradas se copia y se avisa', () => {
+  const { out, sql } = run({ ...legacy(), deleted_visits: { v2: { deletedAt: 1 }, otra: { deletedAt: 1 } } });
+  expect(out).toMatch(/Visitas que la v3 da por borradas y siguen en la copia: 1\. Se copian\..*\nv2 \(Dos\)\n/s);
+  expect(sql).toContain("'Dos'");
+  expect(run(legacy()).out).not.toContain('borradas');
 });
