@@ -370,13 +370,13 @@ app.post('/api/groups/:gid/import', async (c) => {
   const take = (ok: (h: (typeof here)[number]) => boolean) => { const i = free.findIndex(ok); return i < 0 ? undefined : free.splice(i, 1)[0]; };
   const incoming = [];
   for (const p of roster.values()) incoming.push({ p, id: own(people, p.id), match: take((h) => h.id === mine(people, p.id)?.id) });
-  // Después por nombre: antes el activo que el oculto, y quien en la copia está oculto elige el último.
+  // Después por nombre: antes el activo que el oculto, y quien en la copia está oculto elige el último y, si no está en el grupo, entra oculto.
   const hidden = new Set(file.people.filter((p) => p.active === false).map((p) => p.id));
   for (const { p, id, match } of incoming.sort((a, b) => Number(hidden.has(a.p.id)) - Number(hidden.has(b.p.id)))) {
     const person = match ?? take((h) => h.deleted_at === null && sameName(h.name, p.name)) ?? take((h) => sameName(h.name, p.name));
     ids.set(p.id, person?.id ?? id);
     if (person) continue;
-    sql.push(db.prepare('INSERT INTO people (id, group_id, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(id, a.group.id, p.name, now));
+    sql.push(db.prepare('INSERT INTO people (id, group_id, name, created_at, deleted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(id, a.group.id, p.name, now, hidden.has(p.id) ? now : null));
     newPeople++;
   }
   const to = (id: string) => ids.get(id)!;

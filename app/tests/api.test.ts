@@ -986,6 +986,19 @@ test('al importar, las notas van al comensal activo con ese nombre antes que al 
   expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.id).sort()).toEqual([me, ...ids].sort());
 });
 
+test('al importar, quien venía oculto entra oculto y quien ya estaba en el grupo no cambia', async () => {
+  const { gid, me } = await newGroup(ana), send = (gid: string, body: object) => ana('POST', `/api/groups/${gid}/import`, body), names = async () => (await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.filter((p) => p.id !== me).map((p) => [p.name, p.active]).sort();
+  const [o, a, n] = [0, 1, 2].map(() => crypto.randomUUID()) as [string, string, string];
+  const copy = { people: [{ id: o, name: 'Rosa', active: false }, { id: a, name: 'Rosa', active: true }, { id: n, name: 'Nora', active: false }], visits: [visit([o, a], crypto.randomUUID())] };
+  expect((await send(gid, copy)).body).toEqual({ people: 3, visits: 1 });
+  expect(await names()).toEqual([['Nora', false], ['Rosa', false], ['Rosa', true]]);
+  expect((await send(gid, copy)).body).toEqual({ people: 0, visits: 0 });
+  // Ni se oculta a quien aquí se ve ni al revés.
+  await ana('PUT', `/api/groups/${gid}/people/${n}/active`, { active: true });
+  await send(gid, { people: [{ id: a, name: 'Rosa', active: false }, { id: n, name: 'Nora', active: false }, { id: o, name: 'Rosa', active: true }], visits: [] });
+  expect(await names()).toEqual([['Nora', true], ['Rosa', false], ['Rosa', true]]);
+});
+
 test('en la papelera cada cual ve todo lo que puede restaurar, aunque haya cientos de otros más recientes', async () => {
   const { gid, me } = await newGroup(ana);
   await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
