@@ -14,7 +14,7 @@ type Clase = keyof typeof ALIMENTOS;
 export const CRUCES: [nucleo: string, familia: string, vale: Clase[], discutible?: Clase[]][] = [
   ['Costillas', 'Costillas', ['bestia']], ['Ribs', 'Costillas', ['bestia']], ['Chuletas', 'Chuletón y carnes a la brasa', ['bestia']], ['Chuletón', 'Chuletón y carnes a la brasa', ['bestia']], ['Entrecot', 'Chuletón y carnes a la brasa', ['bestia']],
   ['Solomillo', 'Chuletón y carnes a la brasa', ['bestia']], ['Secreto', 'Chuletón y carnes a la brasa', ['bestia']], ['Presa', 'Chuletón y carnes a la brasa', ['bestia']], ['Pluma', 'Chuletón y carnes a la brasa', ['bestia']], ['Picaña', 'Chuletón y carnes a la brasa', ['bestia']], ['Churrasco', 'Chuletón y carnes a la brasa', ['bestia']], ['Tomahawk', 'Chuletón y carnes a la brasa', ['bestia']],
-  ['Jamón', 'Jamón y cecina', [], ['bestia']], ['Cecina', 'Jamón y cecina', [], ['bestia']], ['Alitas', 'Alitas', [], ['ave']], ['Wings', 'Alitas', [], ['ave']],
+  ['Jamón', 'Jamón y embutidos', [], ['bestia']], ['Cecina', 'Jamón y embutidos', [], ['bestia']], ['Alitas', 'Alitas', [], ['ave']], ['Wings', 'Alitas', [], ['ave']],
   ['Calamares', 'Calamares y chipirones', [], ['marisco']], ['Chipirones', 'Calamares y chipirones', [], ['marisco']], ['Rabas', 'Calamares y chipirones', [], ['marisco']], ['Gambas', 'Gambas y langostinos', [], ['marisco']], ['Langostinos', 'Gambas y langostinos', [], ['marisco']],
   ['Pulpo', 'Pulpo', []], ['Vieiras', 'Vieiras y zamburiñas', []], ['Zamburiñas', 'Vieiras y zamburiñas', []], ['Mejillones', 'Mejillones', [], ['marisco']], ['Tigres', 'Mejillones', [], ['marisco']], ['Ostras', 'Ostras', []],
   ['Tacos', 'Tacos', [], ['marisco']], ['Smash', 'Hamburguesas', [], ['bestia', 'ave']],

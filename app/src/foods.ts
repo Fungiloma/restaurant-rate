@@ -1,9 +1,11 @@
 // El vocabulario con el que se entiende el nombre de un plato (src/families.ts). Sin tildes ni mayúsculas, y en singular: el plural sale solo.
+/** «Lasagna» y «lasagne» son lasaña, y «gnocchi», ñoquis: aquí, sin tilde ni eñe, «lasana» y «noqui». Vale a medio escribir desde que no puede ser otra palabra. */
+const italian = (w: string) => w.replace(/^lass?agn?(?=[aei]|$)/, 'lasan').replace(/^lasan[ae]s?$/, 'lasana').replace(/^(gno(c+h?|k|qu?)i?|nocchi?|nochi|noki)s?$/, 'noqui');
 /** «Kroketas», «crocketas», «cocretas», «hamburgesa», «guiozas», «lassaña», «wantun»: también vale para una palabra a medio escribir. */
-export const spell = (w: string) => w.replace(/^([ck]ro(qu|ck|k)|cocr)(?=e|$)/, 'croqu').replace(/^h?a[mn]b(?=u|$)/, 'hamb').replace(/^hamburge(?!r)/, 'hamburgue').replace(/^(gu?i|gy)o(?=[sz]|$)/, 'gyo').replace(/^gyos/, 'gyoz').replace(/^lass+(?=a|$)/, 'las').replace(/^w[ao]n(?=t|$)/, 'won').replace(/^wont[au]/, 'wonto');
+export const spell = (w: string) => w.replace(/^([ck]ro(qu|ck|k)|cocr)(?=e|$)/, 'croqu').replace(/^h?a[mn]b(?=u|$)/, 'hamb').replace(/^hamburge(?!r)/, 'hamburgue').replace(/^(gu?i|gy)o(?=[sz]|$)/, 'gyo').replace(/^gyos/, 'gyoz').replace(/^lass+(?=a|$)/, 'las').replace(/^w[ao]n(?=t|$)/, 'won').replace(/^wont[au]/, 'wonto').replace(/^(lass?ag|gno|noc|nok).*$/, italian);
 /** Una misma forma para singular y plural, y para las grafías más corrientes. */
 export const stem = (w: string) => {
-  const x = w.replace(/^e?spar?gh?u?ett?i/, 'espagueti').replace(/^txul/, 'chul').replace(/^nigu/, 'nig').replace(/^papas?$/, 'patata').replace(/^papp/, 'pap').replace(/^([ck]ro(qu|ck|k)|cocr)et[ae]?s?$/, 'croqueta').replace(/^burgu/, 'burg').replace(/^h?a[mn]burgu?es/, 'hamburgues').replace(/^(gu?i|gy)o[sz]a/, 'gyoza').replace(/^lass+a/, 'lasa').replace(/^w[ao]nt[aou]n/, 'wonton').replace(/^pha[dt]$/, 'pad').replace(/makis?$/, 'maki');
+  const x = italian(w).replace(/^macarr?ones$/, 'macarron').replace(/^e?spar?gh?u?ett?i/, 'espagueti').replace(/^txul/, 'chul').replace(/^nigu/, 'nig').replace(/^papas?$/, 'patata').replace(/^papp/, 'pap').replace(/^([ck]ro(qu|ck|k)|cocr)et[ae]?s?$/, 'croqueta').replace(/^burgu/, 'burg').replace(/^h?a[mn]burgu?es/, 'hamburgues').replace(/^(gu?i|gy)o[sz]a/, 'gyoza').replace(/^lass+a/, 'lasa').replace(/^w[ao]nt[aou]n/, 'wonton').replace(/^pha[dt]$/, 'pad').replace(/makis?$/, 'maki');
   return x.length > 3 ? x.replace(/s$/, '').replace(/^(...+)e$/, '$1').replace(/c$/, 'z') : x;
 };
 export const set = (text: string) => new Set(text.split(/\s+/).map(stem));

@@ -31,7 +31,7 @@ export const PLATOS: [families: string, names: string][] = [
   ['Hummus', 'Hummus|Humus de garbanzo|Hummus con pan de pita'],
   ['Empanadas', 'Empanada gallega|Empanada de atún|Empanadas argentinas|Empanada de carne|Empanadillas|Empanadillas de pisto|Mini empanadas|Empanada de pulpo|Empanada criolla|Surtido de empanadas|Empanada de zamburiñas'],
   ['Gildas', 'Gilda|Gildas|Gilda de anchoa'],
-  ['Jamón y cecina', 'Jamón ibérico|Jamón de bellota|Cecina de León|Tabla de jamón y queso|Tabla de embutidos|Tabla de ibéricos|Ración de jamón|Jamón con tomate'],
+  ['Jamón y embutidos', 'Jamón ibérico|Jamón de bellota|Cecina de León|Tabla de jamón y queso|Tabla de embutidos|Tabla de ibéricos|Ración de jamón|Jamón con tomate'],
   ['Pulpo', 'Pulpo a la gallega|Pulpo á feira|Pulpo a la brasa|Pata de pulpo|Pulpo a la brasa con patata'],
   ['Calamares y chipirones', 'Calamares|Calamares a la romana|Calamares a la andaluza|Chipirones|Chipirones en su tinta|Rabas|Rabas de Santander|Puntillas|Puntillitas fritas|Calamar a la plancha|Chipirón relleno'],
   ['Gambas y langostinos', 'Gambas al ajillo|Gambas a la plancha|Gamba roja|Langostinos cocidos|Gambas empanadas|Langostinos en tempura|Tempura de langostinos|Gambones a la plancha'],
