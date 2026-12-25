@@ -137,3 +137,14 @@ test('las localidades que se nombran como destino están, con su provincia', () 
 test('una letra también puede ser el nombre completo, pero no saca media lista', () => {
   expect(searchRows([['Y', '', 'Francia'], ['Yecla', 'Murcia', 'España']], 'y').map((c) => c.city)).toEqual(['Y']);
 });
+
+test('los nombres en castellano, las siglas y otras lenguas de los destinos frecuentes llevan a su ciudad, también sin conexión', () => {
+  const names = { 'Andorra la Vieja': ['Andorra la Vella', 'Andorra'], NYC: ['Nueva York', 'Estados Unidos'], 'New York City': ['Nueva York', 'Estados Unidos'], NY: ['Nueva York', 'Estados Unidos'], Manhattan: ['Manhattan', 'Estados Unidos'], 'Washington DC': ['Washington D. C.', 'Estados Unidos'], CDMX: ['Ciudad de México', 'México'], 'México DF': ['Ciudad de México', 'México'], 'Ciudad de Méjico': ['Ciudad de México', 'México'], Habana: ['La Habana', 'Cuba'], Panamá: ['Ciudad de Panamá', 'Panamá'], 'San Pablo': ['São Paulo', 'Brasil'],
+    Lila: ['Lille', 'Francia'], Perpinyà: ['Perpiñán', 'Francia'], Bruges: ['Brujas', 'Bélgica'], Ghent: ['Gante', 'Bélgica'], Cologne: ['Colonia', 'Alemania'], Hanover: ['Hannover', 'Alemania'], Göteborg: ['Gotemburgo', 'Suecia'], Marraquech: ['Marrakech', 'Marruecos'], HK: ['Hong Kong', 'Hong Kong'], BCN: ['Barcelona', 'España'], Barna: ['Barcelona', 'España'], VLC: ['Valencia', 'España'], Sanse: ['San Sebastián de los Reyes', 'España'], Fontarrabía: ['Hondarribia', 'España'] };
+  for (const [q, [city, country]] of Object.entries(names)) { const c = searchRows(rows, q)[0]; expect([q, c?.city, c?.country, written(q, country)]).toEqual([q, city, country, city]); }
+});
+
+test('entre dos que se llaman igual, la de Portugal va antes que la de Brasil', () => {
+  const list: CityRow[] = [['Valença', '', 'Brasil'], ['Fátima', '', 'Brasil'], ['Valença', '', 'Portugal'], ['Fátima', '', 'Portugal'], ['Fátima', '', 'España']];
+  expect(['Valença', 'Fátima'].map((q) => searchRows(list, q).map((c) => c.country))).toEqual([['Portugal', 'Brasil'], ['España', 'Portugal', 'Brasil']]);
+});

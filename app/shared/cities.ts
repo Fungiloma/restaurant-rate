@@ -18,13 +18,13 @@ interface Forms { own: string; short: string; others: string[] }
 const cache = new WeakMap<CityRow, Forms>();
 const formsOf = (r: CityRow) => { let f = cache.get(r); if (!f) { const own = cityKey(r[0]); cache.set(r, f = { own, short: bare(own), others: r.slice(3).map((k) => k!.replace('~', '')) }); } return f; };
 
-/** De mejor a peor: el nombre u otra forma exacta (primero España y, fuera, las dudosas al final), un nombre que empieza así, otra forma que empieza así, una palabra del nombre. Dentro, España y después el orden de los datos (población). */
+/** De mejor a peor: el nombre u otra forma exacta (primero España, después Portugal, que comparte nombres con Brasil, y las dudosas al final), un nombre que empieza así, otra forma que empieza así, una palabra del nombre. Dentro, España y después el orden de los datos (población). */
 export function searchRows(rows: readonly CityRow[], text: string, limit = 6): City[] {
   const q = cityKey(text), hits: [number, CityRow][] = [];
   if (!q) return [];
   for (const r of rows) {
     const { own, short, others } = formsOf(r), spain = r[2] === 'España', start = q.length >= MIN_QUERY;
-    const rank = own === q ? (spain ? 0 : 2) : short === q || others.includes(q) ? (spain ? 1 : r.includes(`~${q}`) ? 3 : 2)
+    const rank = own === q ? (spain ? 0 : r[2] === 'Portugal' ? 1.5 : 2) : short === q || others.includes(q) ? (spain ? 1 : r.includes(`~${q}`) ? 3 : 2)
       : !start ? -1 : own.startsWith(q) || short.startsWith(q) ? (spain ? 4 : 6) : others.some((a) => a.startsWith(q)) ? (spain ? 5 : 6) : own.includes(` ${q}`) ? 7 : -1;
     if (rank >= 0) hits.push([rank, r]);
   }

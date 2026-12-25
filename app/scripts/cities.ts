@@ -202,12 +202,13 @@ if (twins.length) throw new Error(`Posibles repetidas. Las que sean dos sitios v
 
 // ── Para el móvil: España entera y las ciudades grandes ──
 const core = final.filter((e) => e.country === 'España' || e.known);
-// Fuera de España sobran también las formas que empiezan casi igual que el nombre: ya salen al escribirlo.
+// Fuera de España sobran también las formas que empiezan casi igual que el nombre: ya salen al escribirlo. Las puestas a mano se quedan todas.
+const byHand = keysOf(Object.values(ALSO).flat());
 const slim = core.map((e) => {
   const [name, region, country, ...ks] = rows.get(e)!, own = cityKey(name);
   // Las dudosas que solo da GeoNames no renombran nada: basta con que las encuentre el servidor.
   if (country === 'España') { const short = heads(e); return [name, region, '', ...ks.filter((k) => { const x = k!.replace('~', ''); return x === k || x === bare(own) || e.sure.has(x) || short.includes(x); })]; }
-  return [name, region, country, ...ks.filter((k) => { const x = k!.replace('~', ''); return x === e.local || k === `~${bare(own)}` || (x === k && x.slice(0, 4) !== own.slice(0, 4)); })];
+  return [name, region, country, ...ks.filter((k) => { const x = k!.replace('~', ''); return x === e.local || k === `~${bare(own)}` || (x === k && byHand.has(x) && e.sure.has(x)) || (x === k && x.slice(0, 4) !== own.slice(0, 4)); })];
 });
 // Los nombres de src/zones.ts.
 const ZONE: Record<string, string> = { 'Principado de Asturias': 'Asturias', Cataluña: 'Catalunya', 'País Vasco': 'Euskadi', 'Comunidad de Madrid': 'Madrid', 'Región de Murcia': 'Murcia', 'Comunidad Foral de Navarra': 'Navarra' };
