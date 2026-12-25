@@ -91,7 +91,9 @@ a.row:hover, button.row:hover { background: var(--sunk); }
 .board .row-main strong { font-size: 1.0625rem; } .board .first strong { font-size: 1.25rem; } .board small { font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Lo que se corta con puntos suspensivos no cuenta para ese ancho. */
 .about, .line { width: 0; min-width: 100%; } .line { display: block; overflow: hidden; text-overflow: ellipsis; }
-.about { display: flex; flex-wrap: wrap; } .about span { flex: none; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; } .about span:nth-child(2) { flex: 1 1 3em; max-width: max-content; }
+/* El punto ocupa lo mismo que se sale por la izquierda: al empezar línea no se ve. */
+.about { display: flex; flex-wrap: wrap; margin-left: -.8em; min-width: calc(100% + .8em); } .about span:first-child { padding-left: .8em; } .about i { display: inline-block; width: .8em; text-align: center; font-style: normal; }
+.about span { flex: none; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; } .about span:nth-child(2) { flex: 1 1 3em; max-width: max-content; }
 .board .score { font-size: 1.5rem; } .board .first .score { font-size: 2.125rem; }
 .rank-top ~ .count { min-height: 32px; margin: 2px 4px 0; font-size: .8125rem; } .rank-top ~ .count .text-btn { min-height: 32px; }
 
@@ -224,7 +226,7 @@ html { background: var(--bg); overflow-x: clip; }
   .title, .rank-top, .plain li, .taster-head, .stepper, .course > header, .plate > header { flex-wrap: wrap; } .switcher { max-width: 100%; }
   .pair, .filter-row, .inline, .parts { grid-template-columns: minmax(0, 1fr); }
   .segmented { grid-auto-flow: row; } .rank-top .segmented { flex-basis: 100%; }
-  .board small, .about span { white-space: normal; } .about { display: block; } .about, .line { width: auto; min-width: 0; } .count { flex-wrap: wrap; } .row .row-main strong { font-size: min(1.1875rem, 9vw); }
+  .board small, .about span { white-space: normal; } .about, .about span { display: block; } .about i { display: none; } .about span:first-child { padding: 0; } .about, .line { width: auto; min-width: 0; margin: 0; } .count { flex-wrap: wrap; } .row .row-main strong { font-size: min(1.1875rem, 9vw); }
   .taster-head span, .plain li > span:first-child { flex: 1 1 auto; width: min-content; overflow-wrap: break-word; } :is(.row, header) > .score, output { margin-left: auto; }
   .parts div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; padding: 0 14px; } .parts dd { margin-left: auto; } .parts div + div { border: 0; }
   .plate li { grid-template-columns: minmax(0, 1fr) auto; } .plate .bar { grid-area: 2 / 1 / auto / -1; }

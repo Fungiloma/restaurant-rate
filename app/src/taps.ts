@@ -14,5 +14,7 @@ addEventListener('click', (e) => {
   if (stray(e)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
   last = { t: e.timeStamp, x: e.clientX, y: e.clientY, on: control(e.target as Element) };
 }, true);
+// Y no pone el foco en un campo de texto, que abriría el teclado.
+addEventListener('mousedown', (e) => { if (stray(e)) e.preventDefault(); }, true);
 // Si entre los dos toques se ha escrito algo, no era un doble toque.
 for (const t of ['input', 'keydown']) addEventListener(t, () => { last = undefined; }, true);

@@ -21,8 +21,8 @@ const Board = ({ items, plain }: { items: Entry[]; plain?: boolean }) => (
     })}
   </ol>
 );
-/** Si no cabe, se corta la ciudad; de cuántas visitas es la media pasa, si hace falta, a otra línea. */
-const About = ({ what, city, visits }: { what: string; city: string; visits: number }) => <span className="about"><span>{what}</span><span> · {city}</span>{visits > 1 && <span> · media de {visits} visitas</span>}</span>;
+/** Si no cabe, se corta la ciudad; de cuántas visitas es la media pasa, si hace falta, a otra línea, sin el punto delante. */
+const About = ({ what, city, visits }: { what: string; city: string; visits: number }) => <span className="about"><span>{what}</span><span><i> · </i>{city}</span>{visits > 1 && <span><i> · </i>media de {visits} visitas</span>}</span>;
 const nameOf = (v: Visit) => countryName(v.country);
 const NONE = { zone: '', city: '', category: '' };
 

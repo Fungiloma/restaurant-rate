@@ -854,6 +854,27 @@ await run(async () => {
     await page.context().close();
   });
 
+  await step('el segundo toque de un doble toque tampoco pone el foco en un campo de texto; uno aparte, sí', async () => {
+    await (await group('Fermín', 'Foco')).page.context().close();
+    const page = await device('light', { hasTouch: true, isMobile: true }), focused = () => page.evaluate(() => document.activeElement.tagName);
+    await login(page, 'Fermín'); await page.click('.switcher'); await page.click('dialog >> text="Foco"'); await page.waitForSelector('.switcher >> text=Foco'); await page.waitForTimeout(450); await page.tap('[aria-label="Puntuar un restaurante"]'); await page.waitForTimeout(450);
+    await page.fill('text=Nombre >> input', 'Casa Foco'); await page.selectOption('text=Cocina >> select', 'Bar'); await city(page, 'Lugo'); await page.waitForTimeout(450);
+    // En la pantalla siguiente, un campo justo donde estaba «Siguiente».
+    const [x, y] = await at(page, '.rate-foot .primary'); await page.evaluate((top) => { const s = document.styleSheets[0]; s.insertRule(`.inline input { position: fixed; z-index: 9; left: 0; width: 100%; top: ${top}px; height: 60px; }`, s.cssRules.length); }, y - 30);
+    await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y); await page.waitForTimeout(450);
+    assert.deepEqual([await page.textContent('h1'), await focused()], ['Mesa', 'H1']);
+    await page.touchscreen.tap(x, y); assert.equal(await focused(), 'INPUT');
+    await page.context().close();
+  });
+
+  await step('al borrar una visita de un grupo que no es el elegido, se dice de cuál es la papelera', async () => {
+    const { page, gid } = await group('Nerea', 'Lunes', [{ id: 'l1', restaurant: 'Casa Lunes' }, { id: 'l2', restaurant: 'Casa Martes' }]);
+    await page.goto(`${BASE}/visita/${gid}/Lunes-l1`); await page.click('text="Borrar"'); await page.click('text=Borrar visita'); await visibleToast(page, 'Puedes restaurarla desde Cuenta.');
+    await page.click('.switcher'); await page.click('dialog >> text="Constitución"'); await page.waitForSelector('.switcher >> text=Constitución');
+    await page.goto(`${BASE}/visita/${gid}/Lunes-l2`); await page.click('text="Borrar"'); await page.click('text=Borrar visita'); await visibleToast(page, 'Puedes restaurarla desde Cuenta, eligiendo Lunes.');
+    await page.context().close();
+  });
+
   await step('la ciudad que escribe la persona sustituye a la que rellena la app', async () => {
     const { page } = await group('Ciro', 'Rellenos', [{ id: 'a', restaurant: 'Casa Norte', city: 'Bilbao', mains: [['Uno', 7]] }]), input = 'text=Ciudad >> input';
     for (const go of [() => page.click(input), () => page.locator(input).focus()]) {
@@ -1160,7 +1181,7 @@ await run(async () => {
     await page.click('nav >> text=Cuenta');
     // La última no vale: no entra ninguna.
     await send([...many, visit(60, { city: '' })]); await visibleToast(page, '«Sitio 60»: Falta la ciudad'); assert.equal(await count(), 0);
-    sizes.length = 0; failAt = 5; await send(many); await visibleToast(page, 'Solo ha entrado una parte: 25 visitas'); assert.deepEqual([await count(), sizes], [25, [-25, -25, -10, 25, 25]]);
+    sizes.length = 0; failAt = 5; await send(many); await visibleToast(page, 'Solo ha entrado una parte: al menos 25 visitas'); assert.deepEqual([await count(), sizes], [25, [-25, -25, -10, 25, 25]]);
     failAt = 0; await send(many); await visibleToast(page, 'Añadido: 35 visitas'); assert.equal(await count(), 60);
     await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
   });
@@ -1174,6 +1195,15 @@ await run(async () => {
       const [end, box, cut, names] = await page.locator('.board small').first().evaluate((e) => { const r = document.createRange(), w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let last; while (w.nextNode()) last = w.currentNode; r.selectNodeContents(last); const line = e.querySelector('.about span:nth-child(2)'); return [r.getBoundingClientRect().right, e.getBoundingClientRect().right, !!line && line.scrollWidth > line.clientWidth, !!line && line.previousSibling.scrollWidth <= line.previousSibling.clientWidth]; });
       assert.ok(end <= box + 0.5, `${tab}: se corta`); assert.ok(cut && names, `${tab}: solo cede la ciudad`);
     }
+    // Lo que pasa a otra línea no la empieza con el punto, sea la ciudad o la media.
+    let wrapped = 0;
+    for (const width of [360, 320, 300, 280]) {
+      await page.setViewportSize({ width, height: 640 });
+      const parts = await page.locator('.board .about').first().evaluate((e) => { const left = e.closest('small').getBoundingClientRect().left; return [...e.children].slice(1).map((s) => { const r = document.createRange(), t = document.createTreeWalker(s, NodeFilter.SHOW_TEXT).nextNode(), at = t.data.indexOf('·'); r.setStart(t, at); r.setEnd(t, at + 1); const dot = r.getBoundingClientRect(); return { below: s.offsetTop > e.firstChild.offsetTop, starts: s.getBoundingClientRect().left <= left + 1, seen: dot.right > left + 0.5 }; }); });
+      for (const p of parts) { assert.equal(p.seen, !p.starts, `${width} px: ${JSON.stringify(parts)}`); wrapped += p.starts; }
+      await shot(page, `media-${width}`);
+    }
+    assert.ok(wrapped > 0, 'nada ha pasado a otra línea');
     await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
   });
 

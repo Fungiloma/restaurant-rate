@@ -40,7 +40,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     // Con mala red puede que ya se esté en otra pantalla.
     if (location.pathname.endsWith(`/${id}`)) go('/', true);
     wrote(data.group.id, without(id));
-    toast('Visita en la papelera. Puedes restaurarla desde Cuenta.');
+    toast(`Visita en la papelera. Puedes restaurarla desde Cuenta${get().gid === data.group.id ? '' : `, eligiendo ${data.group.name}`}.`);
   });
   const draft = openDraft(s);
   const start = () => { set({ draft: editDraft(data.group.id, v) }); go('/puntuar'); };
