@@ -33,7 +33,7 @@ h1:focus { outline: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-main { max-width: 680px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px calc(var(--foot) + 24px); }
+main { max-width: 680px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px calc(var(--foot) + 84px); }
 .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 20px; }
 .title h1 { font-size: min(2.125rem, 11.5vw); line-height: 1.05; font-weight: 800; letter-spacing: -.045em; }
 .switcher { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 10px 0 16px; border-radius: 22px; border: 1.5px solid var(--ink); font-weight: 600; max-width: 55%; white-space: nowrap; }
@@ -79,7 +79,7 @@ a.row:hover, button.row:hover { background: var(--sunk); }
 .tag { display: inline-block; font-style: normal; font-weight: 600; font-size: .75rem; line-height: 1.5; padding: 0 8px; border-radius: 10px; background: var(--sunk); color: var(--ink); margin-left: 8px; vertical-align: middle; }
 .tag.best { background: var(--gold); color: var(--on-gold); }
 .crumb { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; margin: 8px 0 -8px -6px; font-weight: 600; color: var(--brand); padding: 0; }
-.empty { text-align: center; padding: 56px 16px; display: grid; gap: 12px; justify-items: center; color: var(--soft); } .empty h2 { font-size: 1.25rem; color: var(--ink); }
+.empty { text-align: center; padding: 56px 16px; display: grid; gap: 12px; justify-items: center; color: var(--soft); } .empty :is(h1, h2) { font-size: 1.25rem; color: var(--ink); }
 
 /* Ranking compacto: que quepan muchos restaurantes de un vistazo. */
 .rank-top { display: flex; align-items: center; gap: 8px; } .rank-top .segmented { flex: 1; padding: 3px; } .rank-top .segmented button { min-height: 34px; font-size: .875rem; }
@@ -122,6 +122,7 @@ label { display: block; font-weight: 600; font-size: .9375rem; } label :is(input
 .chip:has(.icon) { padding: 0 8px; }
 .chip.small { min-height: 36px; padding: 0 12px; font-size: .8125rem; }
 .notice { display: block; width: 100%; padding: 12px 16px; border-radius: 16px; background: var(--sunk); margin-bottom: 14px; font-size: .9375rem; text-align: left; } .notice.bad { border: 1px solid var(--bad); } .notice .btn { background: var(--card); border: 1.5px solid var(--soft); } .notice.draft { display: flex; justify-content: space-between; gap: 12px; background: var(--gold); color: var(--on-gold); min-height: 46px; }
+.notice[hidden] { display: none; } .notice.standing { position: fixed; inset: auto 0 calc(var(--foot) + 10px); z-index: 1; width: fit-content; max-width: min(100% - 32px, 480px); margin: auto; padding: 8px 16px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 6px 18px #3a2a1033; font-size: .875rem; text-align: center; pointer-events: none; }
 
 /* Detalle */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 20px; color: var(--soft); } .hero h1 { font-size: min(2.5rem, 13vw); line-height: 1; font-weight: 800; letter-spacing: -.045em; color: var(--ink); text-wrap: balance; }

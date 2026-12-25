@@ -1,5 +1,5 @@
-import { useRef, useState, useSyncExternalStore } from 'react';
-import { finished, type Kept } from './draft.ts';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { finished, mend, mendKept, type Kept } from './draft.ts';
 import { breakdown } from '../shared/scoring.ts';
 import type { GroupData, GroupSummary, Me, Person, Plate, Visit, VisitInput } from '../shared/types.ts';
 import { cents } from '../shared/visit.ts';
@@ -81,6 +81,8 @@ const onDisk = () => {
   for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (k === KEY || k === DRAFT || k.startsWith(SAVE)) now.set(k, localStorage.getItem(k)!); }
   return now;
 };
+/** Todo lo de la app que hay en el móvil, tal cual, y lo que solo está en memoria: para poder guardarlo aunque una pantalla falle. */
+export const phoneCopy = () => ({ movil: Object.fromEntries([...onDisk()].map(([k, raw]) => [k, parse(raw) ?? raw])), memoria: { pending: state.pending, draft: state.draft } });
 /** Algo ilegible en una clave no impide leer las demás. */
 const parse = <T,>(raw: string | undefined): T | undefined => { try { return raw === undefined ? undefined : JSON.parse(raw); } catch { return undefined; } };
 /** Si cabe. Si no, lo que hubiera en esa clave sigue ahí. */
@@ -97,11 +99,26 @@ const make = (key: string, value: unknown) => write(key, value) || (write(KEY, {
 /** De cada visita vale lo último que haya guardado cada cuenta. */
 const latest = (all: Pending[]) => all.sort((a, b) => a.at - b.at).filter((p, i) => !all.some((x, j) => j > i && x.visit.id === p.visit.id && x.by?.id === p.by?.id));
 
+/** Lo leído del móvil puede ser de otra versión de la app: se arregla al leerlo. Lo que ni así se entiende sigue guardado, pero no se enseña. */
+const nameIn = (gid: string) => (id: string) => { const people = state.data?.[gid]?.people; return Array.isArray(people) ? people.find((p) => p.id === id)?.name : undefined; };
+const savedVisit = (raw: unknown, gid: string) => { const v = mend(raw, nameIn(gid)); return v && cents(v); };
+const by = (raw: unknown) => { const o = raw as Owner | undefined; return typeof o?.id === 'string' ? { id: o.id, name: String(o.name ?? '') } : undefined; };
+function readDraft(raw: Partial<Draft> | null | undefined): Draft | null {
+  const gid = raw?.gid, visit = typeof gid === 'string' ? savedVisit(raw!.visit, gid) : null;
+  if (!raw || !gid || !visit) return null;
+  const { original, kept, price, step, baseVersion } = raw, was = original && savedVisit(original, gid);
+  return { by: by(raw.by), gid, visit, baseVersion: Number(baseVersion) || 0, step: Math.min(5, Math.max(0, Math.trunc(Number(step)) || 0)), kept: mendKept(kept), ...(was && { original: was }), ...(typeof price === 'string' && { price }) };
+}
+function readPending(raw: Partial<Pending> | null | undefined, key: string): Pending | null {
+  const visit = raw && typeof raw.gid === 'string' ? mend(raw.visit, nameIn(raw.gid)) : null;
+  return !raw || !visit ? null : { ...(raw as Pending), key, at: Number(raw.at) || 0, visit, by: by(raw.by), baseVersion: Number(raw.baseVersion) || 0 };
+}
+
 /** Hasta esta versión todo iba en una sola clave. Lo pendiente y el borrador son de la cuenta que estuviera abierta. */
 function migrate(old: { me?: Me | null; pending?: Omit<Pending, 'key' | 'at'>[]; draft?: Draft | null }) {
-  const user = old.me?.user, by = user ? { id: user.id, name: user.name } : undefined;
-  const pending = (old.pending ?? []).map((p): Pending => ({ by, ...p, key: `${SAVE}${p.visit.id}`, at: 0 }));
-  const draft = !state.draft && old.draft ? { by, ...old.draft, visit: cents(old.draft.visit) } : null;
+  const by = old.me?.user ? { id: old.me.user.id, name: old.me.user.name } : undefined;
+  const pending = (Array.isArray(old.pending) ? old.pending : []).flatMap((p) => readPending({ by, ...p, at: 0 }, `${SAVE}${p?.visit?.id}`) ?? []);
+  const draft = !state.draft && old.draft ? readDraft({ by, ...old.draft }) : null;
   if (!pending.length && !draft) return;
   state = { ...state, draft: draft ?? state.draft, pending: latest([...state.pending.filter((p) => !pending.some((x) => x.key === p.key)), ...pending]) };
   const save = () => [...pending.map((p) => write(p.key, p)), !draft || write(DRAFT, draft)].every(Boolean);
@@ -123,14 +140,13 @@ function pull(first = false) {
       state = { ...state, me: null, data: {}, ...saved, gid: first ? gid : state.gid };
       old = { me: state.me, pending, draft };
     }
-    if (changed(DRAFT)) { unsaved.delete(DRAFT); const draft = parse<Draft>(now.get(DRAFT)); state = { ...state, draft: draft ? { ...draft, visit: draft.visit && cents(draft.visit) } : null }; }
+    if (changed(DRAFT)) { unsaved.delete(DRAFT); state = { ...state, draft: readDraft(parse(now.get(DRAFT))) }; }
     if ([...now.keys()].some((k) => k.startsWith(SAVE) && changed(k)) || state.pending.some((p) => changed(p.key))) {
       const kept = new Map(state.pending.map((p) => [p.key, p]));
       const read = [...now].flatMap(([k, raw]) => {
         if (!k.startsWith(SAVE)) return [];
         if (kept.has(k) && raw === before.get(k)) return [kept.get(k)!];
-        const p = parse<Pending>(raw);
-        return p ? [{ ...p, key: k }] : [];
+        return readPending(parse(raw), k) ?? [];
       });
       state = { ...state, pending: latest([...state.pending.filter((p) => unsaved.has(p.key)), ...read]) };
       for (const k of unsaved) if (k.startsWith(SAVE) && !state.pending.some((p) => p.key === k)) unsaved.delete(k);
@@ -209,6 +225,37 @@ export function useAction() {
   return [busy, run] as const;
 }
 
+/**
+ * Lo que una pantalla pide sola al abrirse. Un corte de red no es una respuesta: se repite al volver la red o la app y, por si no avisan, cada vez más espaciado.
+ * `what`: qué se pide; si cambia, se pide lo nuevo, y con `null` no hay nada que pedir. `done`: ya ha llegado. `waiting`: ha fallado y se volverá a intentar.
+ * `last`: lo último que llegó, que sigue a la vista mientras se vuelve a pedir.
+ */
+export function useAsk<T>(what: string | null, ask: () => Promise<T>) {
+  const [{ done, last, error }, setState] = useState<{ done?: boolean; last?: T; error?: Error }>({}), again = useRef(() => {});
+  useEffect(() => {
+    setState(({ last }) => ({ last }));
+    if (what === null) return;
+    let live = true, busy = false, pause = 0, timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => { live = false; clearTimeout(timer); removeEventListener('online', go); document.removeEventListener('visibilitychange', back); };
+    const go = async () => {
+      if (busy || !live) return;
+      busy = true; clearTimeout(timer);
+      try { const last = await ask(); if (live) setState({ done: true, last }); stop(); } catch (e) {
+        if (!live) return;
+        setState(({ last }) => ({ last, error: e as Error }));
+        if (!transient(e)) return stop();
+        timer = setTimeout(go, pause = Math.min(RETRY_MAX, pause * 2 || RETRY_MIN));
+      } finally { busy = false; }
+    };
+    const back = () => { if (document.visibilityState === 'visible') void go(); };
+    addEventListener('online', go); document.addEventListener('visibilitychange', back);
+    again.current = () => void go();
+    void go();
+    return stop;
+  }, [what]);
+  return { done, last, error: error?.message ?? '', waiting: !!error && transient(error), again: () => again.current() };
+}
+
 /** El servidor ya ha aceptado un cambio: se ve al momento y, aparte, se descarga lo nuevo. Si eso falla no ha fallado la acción, y se reintenta solo. */
 export function wrote(gid: string, change: (d: GroupData) => Partial<GroupData>) {
   set((s) => (s.data[gid] ? { data: { ...s.data, [gid]: { ...s.data[gid], ...change(s.data[gid]) } } } : {}));
@@ -283,9 +330,6 @@ function keepGroup(s: State, forget = false) {
 }
 export async function refreshMe() {
   const me = await api<Me>('GET', '/me');
-  // Se había pedido cerrar la sesión o borrar la cuenta y no llegó la respuesta: ya está hecho.
-  if (closing && !me.user) forgetAccount();
-  else if (closing && me.user!.id !== closing.id) closing = null;
   const known = new Set(me.groups.map((g) => g.id));
   set((s) => {
     // Los datos de un grupo al que ya no se llega se conservan mientras quede algo suyo sin subir: traen los nombres.
@@ -457,36 +501,42 @@ export function selectGroup(gid: string) {
   set({ gid });
   syncNow();
 }
-/** Al cerrar sesión se borra todo salvo lo que dejó sin subir otra cuenta y cuál era su grupo, que con `forget` también. */
-export function clearLocal(forget = false, id = state.me?.user?.id) {
+/** Lo que hay sin subir y a medias en un momento dado. */
+export type Unsent = Pick<State, 'pending' | 'draft'>;
+/** El mismo borrador, sin nada escrito después. */
+export const sameDraft = (a: Draft | null, b: Draft | null) => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * Al cerrar sesión se borra todo salvo lo que dejó sin subir otra cuenta y cuál era su grupo, que con `forget` también.
+ * De lo propio solo se va lo de `told`, que es lo que la persona sabe que pierde: lo que haya guardado o escrito después se queda a su nombre, como con una sesión caducada.
+ */
+export function clearLocal(forget = false, told: Unsent = state) {
   pull();
-  if (state.me?.user?.id === id) keepGroup(state, forget);
-  const others = (p: Pick<Pending, 'by'>) => id !== undefined && p.by?.id !== id;
-  const draft = state.draft?.by && others(state.draft) ? state.draft : null, pending = state.pending.filter(others);
-  const gone = state.pending.filter((p) => !pending.includes(p));
-  for (const k of [KEY, ...(draft ? [] : [DRAFT]), ...gone.map((p) => p.key), ...[...held].filter(([, id]) => gone.some((p) => p.visit.id === id)).map(([k]) => k)]) drop(k);
-  state = { ...empty, pending, draft };
-  listeners.forEach((f) => f());
+  const id = state.me?.user?.id, own = (p: Pick<Pending, 'by'>) => id === undefined || !p.by || p.by.id === id;
+  keepGroup(state, forget);
+  const draft = state.draft && own(state.draft) && (sameDraft(state.draft, told.draft) || !openDraft(state)) ? null : state.draft;
+  // Una edición a medias parte de lo que está sin subir: si se queda, se queda con ello.
+  const pending = state.pending.filter((p) => !own(p) || !told.pending.some((x) => sameSave(x, p)) || (draft && draftOn(state, p)));
+  const waiting = (key: string) => held.has(key) && pending.some((p) => p.visit.id === held.get(key));
+  for (const k of [KEY, DRAFT, ...state.pending.map((p) => p.key), ...held.keys()]) if (!(k === DRAFT ? draft : pending.some((p) => p.key === k)) && !waiting(k)) drop(k);
+  // Los nombres de los comensales de lo que se queda.
+  const mine = [...pending, ...(draft ? [draft] : [])].filter(own).map((p) => p.gid);
+  state = { ...empty, pending, draft, data: Object.fromEntries(Object.entries(state.data).filter(([gid]) => mine.includes(gid))) };
+  if (mine.length) set({ data: state.data }); else listeners.forEach((f) => f());
 }
-/** La sesión que se está cerrando, o la cuenta que se está borrando (`forget`), hasta saber que el servidor lo ha hecho. */
-let closing: { id: string; forget: boolean } | null = null;
-function forgetAccount() {
-  const { id, forget } = closing!;
-  closing = null;
-  clearLocal(forget, id);
-}
-export async function closeAccount(forget: boolean) {
+/**
+ * Cierra la sesión o, con `forget`, borra la cuenta. `told`: lo que se ha avisado de que se pierde.
+ * Solo se borra algo del móvil si llega la respuesta. Si se pierde, o si mientras tanto se ha visto que ya no hay sesión, es como si hubiera caducado: todo se queda.
+ */
+export async function closeAccount(forget: boolean, told: Unsent = state) {
   const id = state.me?.user?.id;
   if (!id) return;
-  const again = closing?.id === id && closing.forget === forget, done = () => !closing;
-  closing = { id, forget };
   try { await api(forget ? 'DELETE' : 'POST', forget ? '/me' : '/logout'); } catch (e) {
-    // Mientras se esperaba, `refreshMe` ha visto que ya no hay sesión y lo ha quitado todo.
-    if (done()) return;
-    // Al repetir, sin sesión: la primera vez había llegado.
-    if (!(again && e instanceof ApiError && e.status === 401)) { if (!transient(e)) closing = null; throw e; }
+    if (state.me?.user?.id !== id) return;
+    // Sin sesión no se puede saber si es que la primera vez llegó.
+    if (e instanceof ApiError && e.status === 401) throw new ApiError(401, 'Ya no hay sesión. Si acabas de borrar la cuenta, está borrada; si no, entra y repítelo.');
+    throw e;
   }
-  if (!done()) forgetAccount();
+  clearLocal(forget, told);
 }
 
 export function startSync() {

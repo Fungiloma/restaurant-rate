@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { GroupData, InviteInfo } from '../../shared/types.ts';
 import { norm, plural } from '../lib.ts';
 import { go } from '../router.ts';
-import { api, closeAccount, foreign, openDraft, refreshMe, selectGroup, set, sync, syncNow, toast, useAction, useStore, writes } from '../store.ts';
+import { api, closeAccount, foreign, OFFLINE, openDraft, refreshMe, selectGroup, set, sync, syncNow, toast, useAction, useAsk, useStore, writes } from '../store.ts';
 import { Empty, Sheet } from '../ui.tsx';
 import { Data } from './Data.tsx';
 
@@ -29,7 +29,7 @@ export function Account({ data }: { data: GroupData | null }) {
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
   if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p>{data && <Data data={data} key={data.group.id} />}<Install /></>;
-  const leave = (forget: boolean) => run(async () => { await closeAccount(forget); if (location.pathname === '/cuenta') go('/', true); await sync(); });
+  const leave = (forget: boolean) => run(async () => { await closeAccount(forget, { pending, draft }); if (location.pathname === '/cuenta') go('/', true); await sync(); });
   // Quién más hay en cada grupo se mira en el momento.
   const askDelete = () => run(async () => { await refreshMe(); setAsk('delete'); });
   const alone = me.groups.filter((g) => g.alone).map((g) => g.name);
@@ -54,15 +54,15 @@ export function Account({ data }: { data: GroupData | null }) {
 
 export function Join({ token }: { token: string }) {
   const { me } = useStore();
-  const [info, setInfo] = useState<InviteInfo | null>(null);
-  const [error, setError] = useState('');
   const [picked, setWho] = useState<string | null>();
   const [typed, setName] = useState<string>();
   const [taken, setTaken] = useState(false);
   const [busy, run] = useAction();
   const user = me?.user, here = `/unirse/${token}`;
-  useEffect(() => { api<InviteInfo>('GET', `/invites/${token}`).then((i) => { setInfo(i); setError(''); }, (e: Error) => setError(e.message)); }, [token, user?.id]);
-  if (error) return <Empty title="No se puede usar esta invitación"><p>{error}</p>{!user && <><p>Si ya la usaste tú, entra con la misma cuenta de Google.</p><SignIn /></>}<button className="btn" onClick={() => go('/', true)}>Ver el ranking</button></Empty>;
+  const { last: info, error, waiting, again } = useAsk(`${token} ${user?.id ?? ''}`, () => api<InviteInfo>('GET', `/invites/${token}`));
+  // Con la invitación ya a la vista, un corte al volver a mirarla no la quita.
+  if (waiting && !info) return <Empty title={error === OFFLINE ? 'Sin conexión' : 'El servidor no responde'}><p>La invitación se abrirá sola en cuanto se pueda. No hace falta pedir otra.</p><div className="actions"><button className="btn primary" onClick={again}>Reintentar</button><button className="btn" onClick={() => go('/', true)}>Ver el ranking</button></div></Empty>;
+  if (error && !waiting) return <Empty title="No se puede usar esta invitación"><p>{error}</p>{!user && <><p>Si ya la usaste tú, entra con la misma cuenta de Google.</p><SignIn /></>}<button className="btn" onClick={() => go('/', true)}>Ver el ranking</button></Empty>;
   if (!info) return <p className="hint" role="status">Abriendo la invitación…</p>;
   // Si la respuesta llega cuando ya se está en otra pantalla, no se cambia ni esa ni el grupo.
   const enter = () => { if (location.pathname !== here) { toast(`Ya estás en ${info.groupName}`); return syncNow(); } selectGroup(info.groupId); go('/', true); };

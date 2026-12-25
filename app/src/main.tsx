@@ -1,7 +1,7 @@
 import '@fontsource-variable/bricolage-grotesque/index.css';
 import './styles.css';
 import './taps.ts';
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { Component, StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { GroupSummary } from '../shared/types.ts';
 import { go, link, segments, usePath } from './router.ts';
@@ -12,8 +12,8 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, selectGroup, set, startSync, sync, syncNow, toast, useAction, useStore, viewGroup, writes } from './store.ts';
-import { Empty, Icon, Sheet, Toast } from './ui.tsx';
+import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, phoneCopy, sameDraft, selectGroup, set, startSync, sync, syncNow, toast, useAction, useAsk, useStore, viewGroup, writes } from './store.ts';
+import { download, Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
 
@@ -58,16 +58,9 @@ function App() {
   const data = groupView(s, gid) ?? (visit || section === 'puntuar' ? orphanView(s, gid) : null);
   const loaded = !!s.data[gid];
   const missing = visit && !!data && !data.visits.some((v) => v.id === b);
-  const [failed, setFailed] = useState('');
-  const [asked, setAsked] = useState('');
-
-  // Un enlace compartido puede apuntar a un grupo, o a una visita, que aún no está en este móvil.
-  useEffect(() => {
-    let live = true;
-    setFailed(''); setAsked('');
-    if (loaded ? missing : gid !== s.gid) loadGroup(gid).then(() => { if (live) setAsked(path); }, (e: Error) => { if (live) setFailed(e.message); });
-    return () => { live = false; };
-  }, [gid, path, loaded, missing, s.online]);
+  // Un enlace compartido puede apuntar a un grupo, o a una visita, que aún no está en este móvil. Con otra cuenta se vuelve a pedir.
+  const wanted = (loaded ? missing : gid !== s.gid) ? `${gid} ${path} ${s.me?.user?.id ?? ''}` : null;
+  const { done: asked, error: failed, waiting: retrying, again } = useAsk(wanted, () => loadGroup(gid));
   // El elegido se descarga siempre. El de lo que se está viendo, si es otro, al abrirlo y mientras se vea.
   useEffect(() => viewGroup(gid !== s.gid ? gid : undefined), [gid, path, s.gid]);
   useEffect(() => { if (section === 'puntuar' && !s.draft) go('/', true); }, [section, s.draft]);
@@ -81,7 +74,8 @@ function App() {
     // Con mala cobertura se puede pulsar antes de saber quién eres o qué grupo es: primero se carga.
     // Se puntúa en el grupo que se está viendo, que en una visita puede no ser el elegido.
     const target = () => (visit ? a : get().gid);
-    const kept = () => (discard ? null : openDraft(get()));
+    // Se ha dicho que se descarta el que había, no otro que haya empezado después otra pestaña.
+    const told = discard ? get().draft : null, kept = () => { const d = openDraft(get()); return told && sameDraft(d, told) ? null : d; };
     let error = OFFLINE;
     if (!kept() && (!get().me || !get().data[target()])) {
       setStarting(true); toast('Cargando…');
@@ -117,14 +111,15 @@ function App() {
     }
     go('/puntuar');
   };
-  const waiting = failed ? <Empty title="No se puede abrir"><p>{failed}</p>{s.online && s.me && !s.me.user && <><p>Si es de un grupo privado, entra con tu cuenta.</p><SignIn /></>}<a className="btn" {...link('/')}>Ver restaurantes</a></Empty>
+  const waiting = retrying ? <Empty title={failed === OFFLINE ? 'Sin conexión' : 'El servidor no responde'}><p>Esto no está guardado en el móvil. Se abrirá solo en cuanto se pueda.</p><div className="actions"><button className="btn primary" onClick={again}>Reintentar</button><a className="btn" {...link('/')}>Ver restaurantes</a></div></Empty>
+    : failed ? <Empty title="No se puede abrir"><p>{failed}</p>{s.online && s.me && !s.me.user && <><p>Si es de un grupo privado, entra con tu cuenta.</p><SignIn /></>}<a className="btn" {...link('/')}>Ver restaurantes</a></Empty>
     : !s.online ? <Empty title="Sin conexión"><p>Esto no está guardado en el móvil. Vuelve a intentarlo con red.</p></Empty> : <p className="hint" role="status">Cargando…</p>;
 
   const full = section === 'puntuar' || section === 'unirse';
   let view;
-  if (section === 'unirse') view = <Join token={a} />;
+  if (section === 'unirse') view = <Join token={a} key={a} />;
   else if (section === 'cuenta') view = <Account data={data} key={s.me?.user?.id} />;
-  else if (!data || (missing && asked !== path)) view = waiting;
+  else if (!data || (missing && !asked)) view = waiting;
   else if (section === 'puntuar') view = <Rate data={data} />;
   else if (section === 'visita') view = <VisitDetail data={data} id={b} key={b} />;
   else if (section === 'ranking') view = <Ranking data={data} key={gid} />;
@@ -145,6 +140,8 @@ function App() {
   }, [path, revealing, !title]);
   const alien = s.pending.filter((p) => foreign(s, p)), own = s.pending.filter((p) => !foreign(s, p)), stuck = own.filter((p) => p.error);
   const open = (ps: typeof own) => <div className="actions">{ps.map((p) => <a className="btn" key={p.key} {...link(`/visita/${p.gid}/${p.visit.id}`)}>{p.visit.restaurant}</a>)}</div>;
+  const sending = own.length > 0 && !stuck.length && !!s.me?.user;
+  const standing = !s.online ? `Sin conexión. Ves los últimos datos guardados.${sending ? ' Las visitas sin subir se subirán cuando haya conexión.' : ''}` : sending && 'Subiendo visitas guardadas en este móvil…';
   return (
     <div className="app" data-full={full}>
       <main>
@@ -152,9 +149,10 @@ function App() {
           <h1>{path === '/' ? 'Restaurantes' : tab[1]}</h1>
           {path !== '/cuenta' && <button className="switcher" onClick={() => setGroups(true)} aria-label={`Cambiar de grupo. Actual: ${data?.group.name ?? ''}`}><span>{data?.group.name ?? 'Grupos'}</span><Icon name="down" /></button>}
         </header>}
-        {tab && !s.online && <p className="notice" role="status">Sin conexión. Ves los últimos datos guardados.</p>}
+        {/* Va y viene solo: por encima, sin empujar la lista que se está tocando. */}
+        {tab && standing && <p className="notice standing" role="status" hidden={!!s.toast || !!s.working}>{standing}</p>}
         {tab && alien.length > 0 && <div className="notice bad" role="status">En este móvil hay visitas sin subir que no se guardaron con tu cuenta. Ábrelas para decidir qué hacer.{open(alien)}</div>}
-        {tab && own.length > 0 && <div className={`notice ${stuck.length ? 'bad' : ''}`} role="status">{stuck.length ? <>Hay visitas que no se han podido subir. Ábrelas para resolverlo.{open(stuck)}</> : s.me?.user ? (s.online ? 'Subiendo visitas guardadas en este móvil…' : 'Hay visitas guardadas en este móvil. Se subirán cuando haya conexión.') : 'Inicia sesión para subir las visitas guardadas en este móvil.'}</div>}
+        {tab && (stuck.length > 0 || (own.length > 0 && !s.me?.user)) && <div className={`notice ${stuck.length ? 'bad' : ''}`} role="status">{stuck.length ? <>Hay visitas que no se han podido subir. Ábrelas para resolverlo.{open(stuck)}</> : 'Inicia sesión para subir las visitas guardadas en este móvil.'}</div>}
         {path === '/' && draft && <button className="notice draft" onClick={() => go('/puntuar')}><span><strong>{isEdit(s, draft) ? `Edición de ${draftName}` : draftName} a medias{foreign(s, draft) && `, ${draft.by ? `de ${draft.by.name}` : 'de otra cuenta'}`}</strong></span>Continuar</button>}
         {view}
       </main>
@@ -171,10 +169,25 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+/** Si una pantalla falla, en vez de quedarse en blanco: se puede volver a abrir por la portada y guardar fuera lo que hay en el móvil. No borra nada. */
+class Rescue extends Component<{ children: ReactNode }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError = () => ({ broken: true });
+  render() {
+    if (!this.state.broken) return this.props.children;
+    return (
+      <main><div className="empty" role="alert"><h1>Algo ha fallado</h1><p>Lo que tienes en este móvil sigue guardado. Vuelve a cargar la app y, si se repite, descarga una copia y envíasela a quien la lleva.</p>
+        <button className="btn primary" onClick={() => location.assign('/')}>Volver a cargar</button>
+        <button className="btn" onClick={() => download(phoneCopy(), 'Restaurant Rater, copia del móvil')}>Descargar lo que hay en el móvil</button></div></main>
+    );
+  }
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><Rescue><App /></Rescue></StrictMode>);
 startSync();
 // Con la lista cargada, el color de cada ciudad española es el de su comunidad.
-void loadCities().then(() => set({}));
+const colors = () => void loadCities().then(() => set({}));
+colors(); addEventListener('online', colors);
 // Cierra el teclado antes de enviar: si el botón se desactiva con el foco dentro, algunos móviles dejan la página encogida.
 addEventListener('submit', () => (document.activeElement as HTMLElement | null)?.blur(), true);
 // La versión nueva se abre cuando el service worker la tiene entera. A quien ya tiene la app abierta se le cambia al dejarla en segundo plano, y nunca con algo a medias.

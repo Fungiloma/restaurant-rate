@@ -73,3 +73,36 @@ export function switchMains({ visit, kept = {} }: Work, shared: boolean, name: N
 /** Lo que se guarda de verdad: sin platos ni notas de quien no está en la mesa. */
 export const finished = (v: VisitInput, name: Name): VisitInput =>
   tidy({ ...v, mains: v.mainShared ? v.mains : individual(v, name).filter((m) => v.diners.includes(m.dinerId!)) });
+
+const isMap = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
+const string = (x: unknown) => (typeof x === 'string' ? x : '');
+const strings = (x: unknown) => (Array.isArray(x) ? [...new Set(x.filter((s) => typeof s === 'string'))] : []);
+const plates = (x: unknown): Plate[] => (Array.isArray(x) ? x.filter(isMap).map((p) => ({ ...p, id: string(p.id) || crypto.randomUUID(), name: string(p.name), scores: isMap(p.scores) ? p.scores : {}, skipped: strings(p.skipped) })) : []);
+/**
+ * Una visita leída del móvil, que puede haber dejado así otra versión de la app: con lo que esperan las pantallas y un principal por comensal. No quita nada de lo escrito.
+ * Si ya estaba bien es la misma, sin tocar. Sin identificador no es una visita.
+ */
+export function mend(raw: unknown, name: (dinerId: string) => string | undefined): VisitInput | null {
+  if (!isMap(raw) || !string(raw.id)) return null;
+  const v = {
+    ...raw, id: raw.id, restaurant: string(raw.restaurant), category: string(raw.category), city: string(raw.city), country: string(raw.country), visitedAt: Number.isFinite(raw.visitedAt) ? raw.visitedAt : Date.now(),
+    diners: strings(raw.diners), mainShared: raw.mainShared === true, starters: plates(raw.starters), mains: plates(raw.mains), desserts: plates(raw.desserts),
+    adjustments: isMap(raw.adjustments) ? raw.adjustments : {}, pricePerPerson: Number.isFinite(raw.pricePerPerson) ? raw.pricePerPerson : null, note: string(raw.note),
+  } as VisitInput;
+  if (v.mainShared) v.mains = v.mains.length ? v.mains.map(({ dinerId: _, ...p }) => p) : [newPlate('Principal 1')];
+  else {
+    const seated = (d: string) => v.mains.some((m) => m.dinerId === d), give = (d: string, own?: Plate) => { if (own) v.mains = v.mains.map((m) => (m === own ? { ...m, dinerId: d } : m)); };
+    // Un principal sin dueño es de quien lo puntuó o, si no se sabe, del primero que no tenga.
+    for (const d of v.diners) if (!seated(d)) give(d, v.mains.find((m) => !m.dinerId && d in m.scores));
+    for (const d of v.diners) if (!seated(d)) give(d, v.mains.find((m) => !m.dinerId));
+    v.mains = [...v.mains, ...v.diners.filter((d) => !seated(d)).map((d) => { const who = name(d); return newPlate(who === undefined ? `Principal ${v.diners.indexOf(d) + 1}` : `Principal de ${who}`, d); })];
+  }
+  return JSON.stringify(v) === JSON.stringify(raw) ? (raw as VisitInput) : v;
+}
+/** Lo mismo con lo que se guarda aparte por si se vuelve atrás. */
+export function mendKept(raw: unknown): Kept | undefined {
+  if (!isMap(raw)) return undefined;
+  const lists = (x: unknown) => (isMap(x) ? Object.fromEntries(Object.entries(x).filter(([, l]) => Array.isArray(l)).map(([k, l]) => [k, plates(l)])) : undefined);
+  const { spare, mains, count, seed } = raw;
+  return { ...(isMap(spare) && { spare: lists(spare) }), ...(isMap(count) && { count }), ...(isMap(mains) && { mains: lists(mains) }), ...(isMap(seed) && { seed }) } as Kept;
+}

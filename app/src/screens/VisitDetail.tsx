@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { breakdown, plateScore } from '../../shared/scoring.ts';
+import { countryName } from '../../shared/countries.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
 import { bestAndWorst, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
-import { api, ApiError, canUpload, claimPending, discardPending, draftOn, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, set, toast, useAction, useStore, without, wrote } from '../store.ts';
+import { api, ApiError, canUpload, claimPending, discardPending, draftOn, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, sameDraft, set, toast, useAction, useStore, without, wrote } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
@@ -31,9 +32,11 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const others = data.visits.filter((x) => x.id !== id && placeKey(x) === placeKey(v)).sort((a, z) => z.visitedAt - a.visitedAt);
 
   const remove = () => run(async () => {
+    const told = get().draft;
     await api('DELETE', `/groups/${data.group.id}/visits/${id}`);
     setConfirm(null);
-    set((s) => (s.draft?.visit.id === id ? { draft: null } : {}));
+    // Lo que se haya escrito mientras respondía no se avisó de que se perdía: se queda, y al abrirlo dice que la visita está en la papelera.
+    set((s) => (s.draft?.visit.id === id && sameDraft(s.draft, told) ? { draft: null } : {}));
     // Con mala red puede que ya se esté en otra pantalla.
     if (location.pathname.endsWith(`/${id}`)) go('/', true);
     wrote(data.group.id, without(id));
@@ -76,7 +79,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
         <button className="icon-btn" onClick={() => run(() => share(location.href, `${v.restaurant}: ${fmt(v.score)}`))} aria-label="Compartir"><Icon name="share" /></button>
       </header>
       <div className="hero">
-        <p>{v.category} · {v.city}{zone.name && !v.city.includes(zone.name) && zone.name !== v.country ? `, ${zone.name}` : ''}, {v.country}</p>
+        <p>{v.category} · {v.city}{zone.name && !v.city.includes(zone.name) && zone.name !== countryName(v.country) ? `, ${zone.name}` : ''}, {countryName(v.country)}</p>
         <h1>{v.restaurant}</h1>
         <div className="hero-score"><Score value={b.final} size="xl" />
           <dl><div><dt>Comida</dt><dd>{fmt(b.base)}</dd></div><div><dt>Servicio</dt><dd>{fmtDelta(b.service)}</dd></div><div><dt>Precio</dt><dd>{fmtDelta(b.price)}</dd></div></dl></div>

@@ -105,7 +105,8 @@ export function Rate({ data }: { data: GroupData }) {
   const { draft } = s;
   const [leave, setLeave] = useState(false);
   const [untouched, setUntouched] = useState(0);
-  const [adding, setAdding] = useState({ id: '', name: '' });
+  const [adding, setAdding] = useState({ id: '', name: '' }), typed = useRef(adding);
+  typed.current = adding;
   const [busy, run] = useAction();
   const heading = useRef<HTMLHeadingElement>(null), form = useRef<HTMLFormElement>(null);
   const step = draft?.step ?? 0;
@@ -191,7 +192,8 @@ export function Rate({ data }: { data: GroupData }) {
   const review = () => { setUntouched(0); focusOn('.rate-foot .primary'); };
   const add = () => run(async () => {
     await addPerson(draft.gid, adding);
-    patch((d) => ({ diners: [...d.diners.filter((x) => x !== adding.id), adding.id] }));
+    // Con red lenta puede haberse borrado el nombre: queda en el grupo, pero no se sienta a quien ya no se quería. Quien sí, llega con su principal: puede que ya se esté en otro paso.
+    if (typed.current.name.trim()) patch((d) => { const v = { ...d, diners: [...d.diners.filter((x) => x !== adding.id), adding.id] }; return { diners: v.diners, ...(!v.mainShared && { mains: individual(v, (id) => (id === adding.id ? adding.name.trim() : name(id))) }) }; });
     // Puede que ya se esté escribiendo el siguiente.
     setAdding((now) => (now.id === adding.id ? { id: '', name: '' } : now));
   });
@@ -238,7 +240,7 @@ export function Rate({ data }: { data: GroupData }) {
       {step === 3 && <>
         <Segmented label="Tipo de principales" value={v.mainShared} options={[[false, 'Uno cada uno'], [true, 'Para compartir']]} onChange={(shared) => rework((w) => switchMains(w, shared, name))} />
         {v.mainShared && <Stepper label="Platos" value={v.mains.length} onChange={(n) => rework((w) => resize(w, 'mains', n, 'Principal'))} />}
-        {(v.mainShared ? v.mains : table.map((p) => v.mains.find((m) => m.dinerId === p.id)!)).map((p) => <PlateEditor key={p.id} plate={p} people={p.dinerId ? table.filter((x) => x.id === p.dinerId) : table} onChange={setMain} />)}
+        {(v.mainShared ? v.mains : table.flatMap((p) => v.mains.find((m) => m.dinerId === p.id) ?? [])).map((p) => <PlateEditor key={p.id} plate={p} people={p.dinerId ? table.filter((x) => x.id === p.dinerId) : table} onChange={setMain} />)}
       </>}
       {step === 4 && course('desserts', 'Postre', 'Con postre', 'Sin postre')}
       {step === 5 && <>

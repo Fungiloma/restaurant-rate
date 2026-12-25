@@ -15,9 +15,13 @@ let down: boolean, user: object | null, puts: string[], groups: string[], saved:
 let busy: boolean, clash: boolean;
 /** Las próximas subidas llegan al servidor, pero su respuesta se pierde. */
 let lost: number;
+/** Las pestañas de una prueba no siguen reintentando en la siguiente, por lenta que vaya la máquina. */
+const timers = new Set<ReturnType<typeof setTimeout>>();
 let calls: string[], disk: Map<string, string>, full: boolean, quota: number, on: Record<string, ((e: object) => void)[]>;
 beforeEach(() => {
   down = false; busy = false; clash = false; lost = 0; user = { id: 'u', name: 'U', email: 'u@example.com' }; puts = []; calls = []; groups = ['g1', 'g2']; saved = new Map(); hold = null; disk = new Map(); full = false; quota = Infinity; on = {};
+  const wait = setTimeout;
+  vi.stubGlobal('setTimeout', (f: () => void, ms?: number) => { const t = wait(f, ms); timers.add(t); return t; });
   const listen = (t: string, f: (e: object) => void) => (on[t] ??= []).push(f);
   vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => { if (full || size() - (disk.get(k)?.length ?? 0) + v.length > quota) throw new Error('lleno'); disk.set(k, v); check(); }, removeItem: (k: string) => { disk.delete(k); check(); } });
   vi.stubGlobal('addEventListener', listen);
@@ -46,7 +50,7 @@ beforeEach(() => {
     return reply(200, { group: { id: gid, name: gid, isPublic: false, role: 'member' }, people: [person('a')], visits: [...saved.values()].map((s) => ({ ...s.visit, score: 7, version: s.version, createdBy: 'u', canEdit: true })) } satisfies GroupData);
   });
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); timers.forEach(clearTimeout); timers.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 /** Lo que ocupa localStorage, y algo que se mira tras cada escritura. */
 const size = () => [...disk].reduce((n, [k, v]) => n + k.length + v.length, 0);
@@ -106,7 +110,7 @@ test('sin espacio en el móvil lo pendiente sigue en memoria', async () => {
 });
 
 /** Las notas de lo que se recuperaría al volver a abrir la app en este momento. */
-const kept = () => [...stored().pending.map((p: { visit: VisitInput }) => p.visit.note), ...(stored().draft ? [stored().draft.visit.note] : [])];
+const kept = () => [...stored().pending.flatMap((p: { visit?: VisitInput }) => p.visit?.note ?? []), ...(stored().draft?.visit ? [stored().draft.visit.note] : [])];
 
 test('con el móvil lleno, volver a guardar una visita pendiente no deja nunca las dos versiones sin guardar', async () => {
   const a = await tab();
@@ -800,49 +804,167 @@ test('si una acción falla se vuelve a mirar cómo está todo, aunque ya se estu
   free(); expect((await loading).visits).toEqual([]);
 });
 
-test('cerrar la sesión o borrar la cuenta sin que llegue la respuesta quita lo suyo en cuanto se sabe, y nunca antes', async () => {
-  for (const forget of [false, true]) for (const how of ['sincronizando', 'repitiendo', 'a la vez'] as const) {
-    disk.clear(); user = { id: 'u', name: 'U', email: 'u@example.com' }; down = false; saved.clear();
-    const a = await tab(), real = fetch, said = `${forget} ${how}`; await a.sync();
-    down = true; a.saveVisit('g1', visit('v1', 'mía'), 0); await a.sync();
-    a.set((s) => ({ pending: [...s.pending, { ...s.pending[0]!, key: `${KEY}:visita:z`, by: { id: 'z', name: 'Zoe' }, visit: visit('v9', 'de Zoe') }] }));
-    down = false; busy = true;
-    // `gone`: la petición llega. Después, la respuesta se pierde o tarda.
-    let gone = false, slow: Promise<void> | null = null;
-    const stub = () => vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-      if (!['/api/me', '/api/logout'].includes(path) || init.method === 'GET') return real(path, init);
-      if (!user) return forget ? reply(401, { error: 'Inicia sesión para continuar' }) : new Response(null, { status: 204 });
-      if (gone) user = null;
-      if (slow) { await slow; return new Response(null, { status: 204 }); }
-      throw new TypeError('respuesta perdida');
-    });
-    stub();
-    const notes = () => a.get().pending.map((p) => p.visit.note).sort();
-    // No había llegado: nada se toca.
-    await expect(a.closeAccount(forget)).rejects.toThrow('Sin conexión'); await a.sync();
-    expect([said, notes(), !!a.get().me?.user]).toEqual([said, ['de Zoe', 'mía'], true]);
-    gone = true;
-    if (how === 'a la vez') {
-      // `/me` dice que ya no hay sesión antes de que llegue la respuesta: tampoco es un error.
-      let free!: () => void; slow = new Promise((ok) => { free = ok; });
-      const closing = a.closeAccount(forget); await until(() => !user); await a.sync();
-      expect([said, notes()]).toEqual([said, ['de Zoe']]);
-      free(); await closing;
-    } else {
-      await expect(a.closeAccount(forget)).rejects.toThrow('Sin conexión');
-      expect(notes()).toHaveLength(2);
-      if (how === 'repitiendo') await a.closeAccount(forget); else await a.sync();
-    }
-    expect([said, notes(), stored().pending.length, a.get().me?.user ?? null]).toEqual([said, ['de Zoe'], 1, null]);
-    vi.stubGlobal('fetch', real); busy = false;
+/** Al cerrar sesión o borrar la cuenta: `gone`, si la petición llega; `answer`, qué pasa con la respuesta. */
+type Answer = 'llega' | 'se pierde' | 'tarda';
+const closingServer = (gone: boolean, answer: Answer) => {
+  const real = fetch; let free = () => {};
+  const slow = answer === 'tarda' ? new Promise<void>((ok) => { free = ok; }) : null;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (!['/api/me', '/api/logout'].includes(path) || init.method === 'GET') return real(path, init);
+    if (!user && init.method === 'DELETE') return reply(401, { error: 'Inicia sesión para continuar' });
+    if (gone) user = null;
+    if (slow) await slow;
+    if (answer === 'se pierde' || !gone) throw new TypeError('respuesta perdida');
+    return new Response(null, { status: 204 });
+  });
+  return { free, restore: () => vi.stubGlobal('fetch', real) };
+};
+const ZOE = { id: 'z', name: 'Zoe' }, ME = { id: 'u', name: 'U' };
+const half = (id: string, note: string) => ({ by: ME, gid: 'g2', visit: visit(id, note), baseVersion: 0, step: 2 }) as never;
+
+test('lo guardado o empezado después de pedir el cierre no se borra: solo lo que se avisó, y solo si llega la respuesta', async () => {
+  for (const forget of [false, true]) for (const gone of [true, false]) for (const answer of ['llega', 'se pierde', 'tarda'] as const) for (const meanwhile of ['nada', 'esta', 'otra', 'recarga'] as const) {
+    if (!gone && answer === 'llega') continue;
+    const said = [forget ? 'borrar' : 'cerrar', gone, answer, meanwhile].join(' ');
+    disk.clear(); user = { ...ME, email: 'u@example.com' }; saved.clear(); busy = true;
+    const a = await tab(), b = await tab(); await a.sync(); await b.sync(); await a.loadGroup('g2');
+    a.saveVisit('g1', visit('v1', 'antes'), 0); a.set({ draft: half('d1', 'borrador de antes') });
+    a.set((s) => ({ pending: [...s.pending, { ...s.pending[0]!, key: `${KEY}:visita:z`, by: ZOE, visit: visit('v9', 'de Zoe') }] }));
+    await a.sync();
+    const server = closingServer(gone, answer), told = a.get();
+    const done = a.closeAccount(forget, told).then(() => true, () => false);
+    // La persona sigue: termina el borrador que tenía, con otro nombre, guarda otra visita y empieza una más.
+    const on = meanwhile === 'otra' ? b : a;
+    if (meanwhile !== 'nada') { on.saveVisit('g1', visit('v2', 'después'), 0); on.set({ draft: half('d1', 'borrador de después') }); }
+    if (answer === 'tarda') { if (meanwhile === 'esta') await a.sync(); server.free(); }
+    const c = meanwhile === 'recarga' ? await tab() : a;
+    const closed = await done; await c.sync(); await b.sync();
+    const wiped = closed && gone && !(answer === 'tarda' && meanwhile === 'esta');
+    const after = meanwhile === 'nada' ? [] : ['después'], left = [...(wiped ? [] : ['antes']), 'de Zoe', ...after].sort();
+    const draft = meanwhile !== 'nada' ? 'borrador de después' : wiped ? null : 'borrador de antes';
+    expect([said, stored().pending.map((p: { visit: VisitInput }) => p.visit.note).sort(), stored().draft?.visit.note ?? null, c.get().me?.user?.id ?? null]).toEqual([said, left, draft, gone ? null : 'u']);
+    expect(stored().pending.every((p: { by: object; visit: VisitInput }) => JSON.stringify(p.by) === JSON.stringify(p.visit.note === 'de Zoe' ? ZOE : ME))).toBe(true);
+    // Con los nombres de su grupo, como con una sesión caducada.
+    if (draft && c === a) expect([said, a.get().data.g2?.people[0]?.name]).toEqual([said, 'a']);
+    // Al volver a entrar, lo que quedó suyo se sube y lo de Zoe, no.
+    server.restore(); busy = false; user = { ...ME, email: 'u@example.com' };
+    const d = await tab(); await d.sync();
+    expect([said, d.get().pending.map((p) => p.visit.note), [...saved.keys()].sort()]).toEqual([said, ['de Zoe'], left.filter((n) => n !== 'de Zoe').map((n) => (n === 'antes' ? 'v1' : 'v2')).sort()]);
+  }
+});
+
+test('tras un cierre que no llegó, una sesión que caduca mucho después tampoco se lleva nada', async () => {
+  for (const forget of [false, true]) {
+    disk.clear(); user = { ...ME, email: 'u@example.com' }; busy = false; saved.clear();
+    const a = await tab(); await a.sync();
+    const server = closingServer(false, 'se pierde');
+    await expect(a.closeAccount(forget)).rejects.toThrow('Sin conexión'); await a.sync(); server.restore();
+    expect(a.get().me?.user?.id).toBe('u');
+    down = true; a.saveVisit('g1', visit('v1', 'mucho después'), 0); await a.sync();
+    down = false; user = null; await a.sync();
+    expect([a.get().me?.user, a.get().pending.map((p) => p.visit.note)]).toEqual([null, ['mucho después']]);
   }
   // Una sesión caducada no es una cuenta borrada.
-  disk.clear(); user = { id: 'u', name: 'U', email: 'u@example.com' };
-  const a = await tab(); await a.sync(); down = true; a.saveVisit('g1', visit('v1', 'mía'), 0); await a.sync(); down = false;
-  const real = fetch; user = null;
-  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => (init.method === 'DELETE' && path === '/api/me' ? reply(401, { error: 'Inicia sesión para continuar' }) : real(path, init)));
-  await expect(a.closeAccount(true)).rejects.toThrow('Inicia sesión'); await a.sync();
-  expect(a.get().pending).toHaveLength(1);
+  user = { ...ME, email: 'u@example.com' }; const a = await tab(); await a.sync(); down = true; a.saveVisit('g1', visit('v2', 'mía'), 0); await a.sync(); down = false; user = null;
+  closingServer(true, 'llega');
+  await expect(a.closeAccount(true)).rejects.toThrow('Ya no hay sesión'); await a.sync();
+  expect(a.get().pending.map((p) => p.visit.note)).toContain('mía');
+});
+
+test('una edición a medias empezada tras pedir el cierre conserva la visita sin subir de la que parte', async () => {
+  const a = await tab(); await a.sync(); down = true; a.saveVisit('g1', visit('v1', 'sin subir'), 0); await a.sync(); down = false;
+  const server = closingServer(true, 'tarda'), told = a.get(), done = a.closeAccount(false, told);
+  a.set({ draft: { ...(half('v1', 'corregida') as object), gid: 'g1' } as never }); server.free(); await done;
+  expect(kept()).toEqual(['sin subir', 'corregida']);
+});
+
+/** Números al azar repetibles. */
+const dice = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const SEEDS = Number(process.env.SEEDS ?? 300);
+test('guardar, cerrar sesión, borrar la cuenta, entrar, recargar y perder o retrasar respuestas, al azar: nada guardado desaparece sin aviso', async () => {
+  let closes = 0, late = 0, wiped = 0;
+  // Sin reloj: solo pasa lo que dice la prueba.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const r = dice(seed), pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)]!;
+    disk.clear(); saved.clear(); down = false; busy = false; user = { ...ME, email: 'u@example.com' };
+    const real = fetch, waiting: (() => void)[] = [], log: string[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      const fate = pick(['bien', 'bien', 'bien', 'no llega', 'se pierde', 'tarda']);
+      if (fate === 'no llega' || down) throw new TypeError('sin red');
+      let res: Response;
+      if (path === '/api/logout') { user = null; res = new Response(null, { status: 204 }); }
+      else if (path === '/api/me' && init.method === 'DELETE') { res = user ? new Response(null, { status: 204 }) : reply(401, { error: 'Inicia sesión para continuar' }); user = null; }
+      else res = await real(path, init);
+      if (fate === 'se pierde') throw new TypeError('respuesta perdida');
+      if (fate === 'tarda') { late++; await new Promise<void>((ok) => waiting.push(ok)); }
+      return res;
+    });
+    /** Lo guardado o escrito, y lo que se ha avisado de que se perdía. */
+    const written = new Set<string>(), told = new Set<string>();
+    let tabs = [await tab(), await tab()], n = 0, half: string | null = null;
+    const here = () => new Set([...[...saved.values()].map((x) => x.visit.note), ...kept(), ...tabs.flatMap((t) => [...t.get().pending.map((p) => p.visit.note), ...(t.get().draft ? [t.get().draft!.visit.note] : [])])]);
+    for (let i = 0; i < 40; i++) {
+      const t = pick(tabs), op = pick(['guardar', 'guardar', 'escribir', 'escribir', 'cerrar', 'borrar', 'entrar', 'recargar', 'red', 'llegan', 'llegan', 'sincronizar']), id = `v${++n}`, note = `${id} ${op}`;
+      // El aviso de lo que ha guardado la otra pestaña.
+      t.set({});
+      const by = t.get().me?.user && ME;
+      if (op === 'guardar' && (by || t.get().draft)) {
+        const d = t.get().draft, v = d ? { ...d.visit } : visit(id, note);
+        written.add(v.note); half = null; t.saveVisit('g1', v, 0); log.push(`guardar ${v.note}`);
+      } else if (op === 'escribir' && (by || t.get().draft)) {
+        // El mismo borrador con otra letra más: lo anterior queda dentro de lo nuevo.
+        const d = t.get().draft; if (d && half) written.delete(half);
+        half = note; written.add(note); t.set({ draft: d ? { ...d, visit: { ...d.visit, note } } : { by: ME, gid: 'g1', visit: visit(id, note), baseVersion: 0, step: 1 } }); log.push(note);
+      } else if (op === 'cerrar' || op === 'borrar') {
+        if (!t.get().me?.user) continue;
+        closes++;
+        // Lo que enseña el diálogo en ese momento.
+        const { pending, draft } = t.get(); for (const p of pending) told.add(p.visit.note); if (draft) told.add(draft.visit.note);
+        log.push(op); void t.closeAccount(op === 'borrar', { pending, draft }).then(() => { wiped++; }, () => {});
+      } else if (op === 'entrar' && !user) { user = { ...ME, email: 'u@example.com' }; tabs = tabs.map((x) => x); tabs[0] = await tab(); void tabs[0].sync(); log.push(op); }
+      else if (op === 'recargar') { tabs[tabs.indexOf(t)] = await tab(); log.push(op); }
+      else if (op === 'red') { down = !down; log.push(`red ${!down}`); }
+      else if (op === 'llegan') { waiting.splice(0, 1 + Math.floor(r() * 3)).forEach((f) => f()); log.push(op); }
+      else if (op === 'sincronizar') { t.syncNow(); log.push(op); }
+      for (let k = 0; k < 4; k++) await new Promise((ok) => setImmediate(ok));
+      const now = here(), lostNow = [...written].filter((x) => !now.has(x) && !told.has(x));
+      expect([seed, log.join(', '), lostNow]).toEqual([seed, log.join(', '), []]);
+    }
+    waiting.splice(0).forEach((f) => f());
+    vi.stubGlobal('fetch', real);
+    // Con red y la sesión abierta, sube todo lo que no se avisó de que se perdía.
+    down = false; user = { ...ME, email: 'u@example.com' };
+    const last = await tab(); await last.sync();
+    const up = new Set([...[...saved.values()].map((x) => x.visit.note), ...(last.get().draft ? [last.get().draft!.visit.note] : [])]);
+    expect([seed, [...written].filter((x) => !up.has(x) && !told.has(x)), last.get().pending]).toEqual([seed, [], []]);
+  }
+  // Que de verdad ha pasado por lo que tenía que pasar.
+  expect(closes).toBeGreaterThan(100); expect(late).toBeGreaterThan(100); expect(wiped).toBeGreaterThan(20);
+}, 60_000);
+
+test('lo que dejó otra versión de la app se abre arreglado, sin quitar nada, y lo que está bien no se toca', async () => {
+  const good = { by: ME, gid: 'g1', visit: visit('v1', 'bien'), baseVersion: 0, step: 3 };
+  disk.set(KEY, JSON.stringify({ me: null, gid: 'g1', data: { g1: { group: { id: 'g1', name: 'g1', isPublic: false, role: 'member' }, people: [person('a'), { ...person('b'), name: 'Bea' }], visits: [] } } }));
+  const open = async (draft: unknown) => { disk.set(`${KEY}:borrador`, JSON.stringify(draft)); return (await tab()).get().draft; };
+  expect(await open(good)).toEqual(good);
+  // Quien llegó tarde a la mesa, sin principal.
+  const late = await open({ ...good, visit: { ...good.visit, diners: ['a', 'b'] } });
+  expect(late!.visit.mains.map((m) => [m.name, m.dinerId, m.scores])).toEqual([['Uno', 'a', { a: 7 }], ['Principal de Bea', 'b', {}]]);
+  // Platos sin dueño: del que los puntuó.
+  const loose = await open({ ...good, visit: { ...good.visit, diners: ['a', 'b'], mains: [{ id: 'x', name: 'De Bea', scores: { b: 9 }, skipped: [] }, { id: 'y', name: 'De A', scores: {}, skipped: [] }] } });
+  expect(loose!.visit.mains.map((m) => [m.name, m.dinerId])).toEqual([['De Bea', 'b'], ['De A', 'a']]);
+  // Un compartido no tiene dueño ni se queda sin platos.
+  expect((await open({ ...good, visit: { ...good.visit, mainShared: true } }))!.visit.mains).toEqual([{ id: 'm', name: 'Uno', scores: { a: 7 }, skipped: [] }]);
+  expect((await open({ ...good, visit: { ...good.visit, mainShared: true, mains: [] } }))!.visit.mains).toHaveLength(1);
+  // Faltan campos, o son otra cosa.
+  const poor = await open({ gid: 'g1', step: 9, kept: 3, price: 4, original: 'x', visit: { id: 'v1', restaurant: 'Casa', diners: ['a', null, 'a'], mains: [null, { name: 'Uno', dinerId: 'a' }], starters: 'no', adjustments: [], visitedAt: null } });
+  expect(poor).toMatchObject({ step: 5, baseVersion: 0, visit: { restaurant: 'Casa', category: '', diners: ['a'], starters: [], desserts: [], adjustments: {}, pricePerPerson: null, note: '', mains: [{ name: 'Uno', dinerId: 'a', scores: {}, skipped: [] }] } });
+  // Lo que no es una visita no se enseña, pero tampoco se borra ni impide leer lo demás.
+  disk.set(`${KEY}:visita:x`, JSON.stringify({ gid: 'g1', at: 1, by: ME, baseVersion: 0, visit: visit('v2', 'pendiente') })); disk.set(`${KEY}:visita:y`, '{"gid":"g1"}');
+  for (const bad of [{ gid: 'g1' }, { gid: 'g1', visit: [] }, [], 5, { visit: good.visit }]) { const raw = JSON.stringify(bad); expect(await open(bad)).toBeNull(); expect([disk.get(`${KEY}:borrador`), kept().includes('pendiente')]).toEqual([raw, true]); }
+  const a = await tab(); expect(a.get().pending.map((p) => p.visit.note)).toEqual(['pendiente']); expect(disk.has(`${KEY}:visita:y`)).toBe(true);
+  expect(Object.keys(a.phoneCopy().movil).sort()).toEqual([...disk.keys()].sort());
 });
 
 test('descartar lo que está sin subir quita también la edición a medias de esa visita, si es de la misma cuenta', async () => {
