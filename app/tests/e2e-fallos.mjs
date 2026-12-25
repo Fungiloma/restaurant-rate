@@ -360,6 +360,8 @@ await run(async () => {
       assert.equal((await call(ana, 'PUT', `/groups/fundadores/visits/${v.id}`, { visit: v, baseVersion: 0 })).status, 201);
     await ana.reload(); await ana.click('nav >> text=Ranking'); await ana.click('text=Platos'); await ana.waitForSelector('.families');
     const titles = () => ana.locator('.board strong').allTextContents();
+    // Primero sale lo guardado y después lo que se descarga.
+    await ana.waitForSelector('.board >> text=Croquetas de jamón');
     assert.equal((await titles())[0], 'Croquetas de jamón'); assert.ok(!(await titles()).includes('Principal 1'));
     await ana.click('.families >> text=Croquetas'); await a11y(ana, 'platos');
     assert.deepEqual(await titles(), ['Croquetas de jamón', 'Croqueton']);
