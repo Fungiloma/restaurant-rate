@@ -125,8 +125,8 @@ test('si un comensal, una visita o un nombre chocan se para antes de tocar nada'
     await apply(undo);
     expect(await dump()).toBe(before);
   };
-  await blocked(`UPDATE people SET group_id = 'otro' WHERE id = 'b'`, `UPDATE people SET group_id = 'fundadores' WHERE id = 'b'`, /PARADO: ya son de otro grupo el comensal Beatriz\. Repite el script con --own-ids=b/);
-  await blocked(`UPDATE visits SET group_id = 'otro' WHERE id = 'v1'`, `UPDATE visits SET group_id = 'fundadores' WHERE id = 'v1'`, /PARADO: ya son de otro grupo la visita a Uno\. Repite el script con --own-ids=v1/);
+  await blocked(`UPDATE people SET group_id = 'otro' WHERE id = 'b'`, `UPDATE people SET group_id = 'fundadores' WHERE id = 'b'`, /PARADO: ya son de otro grupo el comensal Beatriz\. Repite el script con esta opción:\n--own-ids=b\n/);
+  await blocked(`UPDATE visits SET group_id = 'otro' WHERE id = 'v1'`, `UPDATE visits SET group_id = 'fundadores' WHERE id = 'v1'`, /PARADO: ya son de otro grupo la visita a Uno\. Repite el script con esta opción:\n--own-ids=v1\n/);
   await blocked(`INSERT INTO people (id, group_id, name, created_at) VALUES ('n', 'fundadores', 'ANA', 1)`, `DELETE FROM people WHERE id = 'n'`, /PARADO: ya hay otros comensales activos con el mismo nombre: ANA/);
   // Oculto o en otro grupo no molesta.
   await apply(`INSERT INTO people (id, group_id, name, created_at, deleted_at) VALUES ('n', 'fundadores', 'Ana', 1, 1), ('m', 'otro', 'Ana', 1, NULL)`);
@@ -192,7 +192,7 @@ INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_a
     if (args.length) await apply(`INSERT INTO groups (id, name, is_public, created_at) VALUES ('fundadores', 'F', 1, 1)`);
     const why = await apply(run(mixed, ...args).sql).then(() => '', (e: Error) => e.message);
     for (const name of ['el comensal Ana', 'el comensal Bea', 'la visita a Uno', 'la visita a Dos']) expect(why).toContain(name);
-    const [ids] = /--own-ids=[\w,-]+/.exec(why)!;
+    const [ids] = /^--own-ids=[\w,-]+$/m.exec(why)!;
     expect(ids.slice(10).split(',').sort()).toEqual(['a', 'b', 'v1', 'v2']);
     // Repetirlo da los mismos identificadores.
     for (let i = 0; i < 2; i++) await apply(run(mixed, ...(i ? ['--replace', HOME] : args), ids).sql);

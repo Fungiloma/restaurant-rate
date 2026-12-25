@@ -95,8 +95,9 @@ const list = (xs: string[]) => `(${xs.map(q).join(', ')})`;
 // lower() de SQLite se salta las letras con tilde.
 const folded = [...'ÁÉÍÓÚÜÑÇÀÈÒÏ'].reduce((e, c) => `replace(${e}, '${c}', '${c.toLowerCase()}')`, 'lower(trim(name))');
 // Al repetir la copia los comensales no se borran: así cada cuenta sigue unida al suyo.
+// Lo que hay que copiar va solo en su línea: wrangler cierra el mensaje con una comilla.
 const sql = [
-  stopIf(`'PARADO: ya son de otro grupo ' || group_concat(what, ', ') || '. Repite el script con --own-ids=' || group_concat(id, ',')`,
+  stopIf(`'PARADO: ya son de otro grupo ' || group_concat(what, ', ') || '. Repite el script con esta opción:' || char(10) || '--own-ids=' || group_concat(id, ',') || char(10)`,
     `(SELECT id, 'el comensal ' || name AS what FROM people WHERE group_id <> ${q(G)} AND id IN ${list(people.map((p) => p.id))} UNION ALL SELECT id, 'la visita a ' || restaurant FROM visits WHERE group_id <> ${q(G)} AND id IN ${list(rows.map((r) => r.visit.id))})`),
   ...(o.replace ? [
   stopIf(`'PARADO: ya hay otros comensales activos con el mismo nombre: ' || group_concat(name, ', ') || '. Cambiales el nombre u ocultalos en la app'`, `people WHERE group_id = ${q(G)} AND deleted_at IS NULL AND id NOT IN ${list(people.map((p) => p.id))} AND ${folded} IN ${list(people.map((p) => fold(p.name)))}`),
