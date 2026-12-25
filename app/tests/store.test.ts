@@ -100,6 +100,48 @@ test('dos pestañas guardan a la vez visitas distintas y no se pierde ninguna', 
   expect(stored().pending.map((p: { visit: VisitInput }) => p.visit.note)).toEqual(['una', 'otra']);
 });
 
+test('lo que se pidió antes de una escritura de otra pestaña se vuelve a pedir, una sola vez, y no quita la visita de la vista', async () => {
+  const a = await tab(), b = await tab();
+  await a.sync(); await b.sync();
+  // La respuesta sale del servidor antes de que llegue la visita, y tarda.
+  const real = fetch; let release!: () => void, slow = true;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { const r = await real(path, init); if (slow && path === '/api/groups/g1' && init.method === 'GET') { slow = false; await new Promise<void>((ok) => { release = ok; }); } return r; });
+  const late = a.loadGroup('g1');
+  await until(() => release);
+  b.saveVisit('g1', visit('v1', 'de la otra'), 0); await b.sync();
+  calls = [];
+  const seen: number[] = []; check = () => seen.push(stored().data.g1.visits.length);
+  release(); await late;
+  expect(seen.filter((n) => n !== 1)).toEqual([]);
+  a.set({}); b.set({});
+  for (const t of [a, b]) expect(t.groupView(t.get(), 'g1')!.visits.map((v) => v.id)).toEqual(['v1']);
+  expect(calls).toEqual(['GET /api/groups/g1']);
+  // Sin escrituras no se repite nada.
+  calls = []; await Promise.all([a.loadGroup('g1'), b.loadGroup('g1')]);
+  expect(calls).toHaveLength(2);
+});
+
+test('el aviso de que no hay espacio se quita cuando todo queda guardado', async () => {
+  const a = await tab();
+  await a.sync();
+  down = true; full = true;
+  a.saveVisit('g1', visit('v1'), 0);
+  expect(a.get().toast?.text).toContain('no tiene espacio');
+  full = false; a.set((s) => ({ pending: s.pending }));
+  expect([a.allSaved(), a.get().toast]).toEqual([true, null]);
+});
+
+test('quitar y volver a poner a un comensal no es un cambio', async () => {
+  const { editDraft, unchanged } = await tab();
+  const main = (d: string) => ({ id: `m${d}`, name: d, dinerId: d, scores: { [d]: 7 }, skipped: [] }), starter = { id: 'e', name: 'Pan', scores: { a: 7, b: 8, c: 6 }, skipped: ['a', 'b'] };
+  const v = { ...visit('v1'), diners: ['a', 'b', 'c'], mains: ['a', 'b', 'c'].map(main), starters: [starter], adjustments: { a: { service: 0.1, price: 0 }, b: { service: 0, price: 0 } }, score: 7, version: 1, createdBy: 'u', canEdit: true } as Visit;
+  const d = editDraft('g1', v), with_ = (change: Partial<VisitInput>) => unchanged({ ...d, visit: { ...d.visit, ...change } });
+  expect(with_({ diners: ['b', 'c', 'a'] })).toBe(true);
+  expect(with_({ diners: ['b', 'c', 'a'], starters: [{ ...starter, scores: { c: 6, b: 8, a: 7 }, skipped: ['b', 'a'] }], adjustments: { b: { service: 0, price: 0 }, a: { price: 0, service: 0.1 } } })).toBe(true);
+  // Lo demás, sí.
+  for (const change of [{ diners: ['b', 'c'] }, { starters: [{ ...starter, skipped: ['a'] }] }, { starters: [{ ...starter, scores: { a: 8, b: 7, c: 6 } }] }, { mains: ['b', 'a', 'c'].map((x, i) => ({ ...main(x), dinerId: ['a', 'b', 'c'][i] })) }]) expect(with_(change as never)).toBe(false);
+});
+
 test('sin espacio en el móvil lo pendiente sigue en memoria', async () => {
   const a = await tab();
   await a.sync();

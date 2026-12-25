@@ -26,17 +26,22 @@ export interface Draft {
 interface State { uploading: string | null; working: string | null; me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
 
 export const OFFLINE = 'Sin conexión. Inténtalo cuando vuelvas a tener red.';
+const FULL = 'El móvil no tiene espacio: no cierres la app sin conexión.';
 const STALE = -1;
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 /** Cuántas escrituras ha aceptado el servidor, o puede haber aceptado: si no llega la respuesta no se sabe. */
 let written = 0;
+/** Cambia con cada escritura de cualquier pestaña. Sin sitio para guardarlo, cada una sabe solo de las suyas. */
+const WRITES = 'restaurant-rater:escrituras';
+const lastWrite = () => { try { return `${written} ${localStorage.getItem(WRITES)}`; } catch { return `${written}`; } };
+const countWrite = () => { written++; try { localStorage.setItem(WRITES, crypto.randomUUID()); } catch { /* Lleno o sin acceso. */ } };
 /** AbortSignal.timeout no existe en iOS 15. */
 const timeout = (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response, json: any;
-  const before = written;
+  const before = lastWrite();
   pull();
   const user = state.me?.user?.id;
   try {
@@ -44,16 +49,16 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     r = await fetch('/api' + path, { method, signal: timeout(path.endsWith('/import') ? 90_000 : 20_000), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
     json = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   } catch {
-    if (method !== 'GET') written++;
+    if (method !== 'GET') countWrite();
     throw new ApiError(0, OFFLINE);
   }
   // Si mientras tanto se ha cerrado la sesión, aquí o en otra pestaña, la respuesta es de quien ya no está.
   pull();
   if (user && user !== state.me?.user?.id) throw new ApiError(STALE, 'La sesión ha cambiado. Inténtalo otra vez.');
-  if (method !== 'GET' && (r.ok || r.status >= 500)) written++;
+  if (method !== 'GET' && (r.ok || r.status >= 500)) countWrite();
   if (!r.ok) throw new ApiError(r.status, json?.error ?? 'El servidor no responde. Inténtalo más tarde.');
-  // Lo que se pidió antes de una escritura puede venir sin ella, y taparía lo que ya se ve: se pide otra vez.
-  else if (method === 'GET' && written !== before) return api<T>(method, path);
+  // Lo que se pidió antes de una escritura, de esta pestaña o de otra, puede venir sin ella, y taparía lo que ya se ve: se pide otra vez.
+  else if (method === 'GET' && lastWrite() !== before) return api<T>(method, path);
   return json as T;
 }
 
@@ -191,8 +196,10 @@ export function set(change: Partial<State> | ((s: State) => Partial<State>)) {
       if (state.draft && todo.has(DRAFT)) { if (held.has(DRAFT)) unsaved.add(DRAFT); else make(DRAFT, state.draft); }
       if (todo.has(KEY) || seen.get(KEY) !== whole) write(KEY, shared());
     } catch { /* Sin acceso a localStorage: solo hay memoria. */ }
-    if (('pending' in patch || 'draft' in patch) && !allSaved()) state = { ...state, toast: { text: 'El móvil no tiene espacio: no cierres la app sin conexión.', id: Date.now() } };
+    if (('pending' in patch || 'draft' in patch) && !allSaved()) state = { ...state, toast: { text: FULL, id: Date.now() } };
   }
+  // Este aviso no se quita con el tiempo, sino cuando todo está guardado.
+  if (state.toast?.text === FULL && allSaved()) state = { ...state, toast: null };
   listeners.forEach((f) => f());
 }
 export function toast(text: string) {
@@ -213,14 +220,14 @@ export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
   }
 }
 
-/** Como `attempt`, pero de una en una: un segundo toque mientras responde el servidor no repite la acción. */
+/** Como `attempt`, pero de una en una: un segundo toque mientras responde el servidor no repite la acción. Si al repetirla funciona, se quita el aviso de que había fallado. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
-  const running = useRef(false);
+  const running = useRef(false), failed = useRef(0);
   const run = async (f: () => Promise<unknown>) => {
     if (running.current) return;
     running.current = true; setBusy(true);
-    try { await attempt(f); } finally { running.current = false; setBusy(false); }
+    try { if (!await attempt(f)) failed.current = state.toast?.id ?? 0; else if (state.toast?.id === failed.current) set({ toast: null }); } finally { running.current = false; setBusy(false); }
   };
   return [busy, run] as const;
 }
@@ -275,7 +282,8 @@ const putVisit = (data: State['data'], gid: string, v: Visit) => {
 
 export const owner = (s: State): Owner | undefined => (s.me?.user ? { id: s.me.user.id, name: s.me.user.name } : undefined);
 export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...v }: Visit, step = 0): Draft => { const visit = cents(v); return { by: owner(state), gid, visit, baseVersion: version, step, original: visit }; };
-const content = (v: VisitInput) => JSON.stringify(finished(v, String));
+/** Lo que dice una visita: ni el orden de la mesa ni en el que se ha tocado cada cosa son un cambio. */
+const content = (v: VisitInput) => JSON.stringify(finished({ ...v, diners: [...v.diners].sort() }, String), (k, x) => (k === 'skipped' ? [...x].sort() : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 export const unchanged = (d: Draft) => !!d.original && !d.price && content(d.visit) === content(d.original);
 /** La visita tiene ya otra versión, pero dice lo mismo que al empezar a editarla: ha pasado por la papelera. */
 export const sameAsBefore = (d: Draft, now: Visit) => !!d.original && content(editDraft(d.gid, now).visit) === content(d.original);
@@ -517,7 +525,7 @@ export function clearLocal(forget = false, told: Unsent = state) {
   // Una edición a medias parte de lo que está sin subir: si se queda, se queda con ello.
   const pending = state.pending.filter((p) => !own(p) || !told.pending.some((x) => sameSave(x, p)) || (draft && draftOn(state, p)));
   const waiting = (key: string) => held.has(key) && pending.some((p) => p.visit.id === held.get(key));
-  for (const k of [KEY, DRAFT, ...state.pending.map((p) => p.key), ...held.keys()]) if (!(k === DRAFT ? draft : pending.some((p) => p.key === k)) && !waiting(k)) drop(k);
+  for (const k of [KEY, DRAFT, WRITES, ...state.pending.map((p) => p.key), ...held.keys()]) if (!(k === DRAFT ? draft : pending.some((p) => p.key === k)) && !waiting(k)) drop(k);
   // Los nombres de los comensales de lo que se queda.
   const mine = [...pending, ...(draft ? [draft] : [])].filter(own).map((p) => p.gid);
   state = { ...empty, pending, draft, data: Object.fromEntries(Object.entries(state.data).filter(([gid]) => mine.includes(gid))) };
