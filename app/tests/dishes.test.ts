@@ -196,6 +196,7 @@ test('en una hamburguesería, un principal con nombre propio es una hamburguesa'
   expect(one('La Torre', 'Hamburguesería')).toEqual(['Hamburguesas']);
   expect(one('Alitas', 'Hamburguesería')).toEqual(['Alitas']);
   expect(one('Maialona', 'Pizzería')).toEqual(['Pizzas']);
+  for (const other of ['Piadina de jamón', 'Panzerotti', 'Bistecca alla fiorentina', 'Medallones de rabo de toro', 'Pinchos morunos', 'Medio pollo', '1/2 pollo', 'Pollo al ast', 'Salchipapas', 'Perro caliente', 'Reuben', 'Lobster roll', 'Bolitas de queso']) for (const kind of ['Hamburguesería', 'Pizzería']) expect([other, one(other, kind)]).toEqual([other, []]);
   for (const other of ['Tarta salada', 'Sándwich club', 'Patatas con queso', 'Aros de cebolla', 'Brocheta de pollo', 'Pollo asado', 'Salmón a la plancha', 'Salsa carbonara', 'Perrito caliente', 'Provolone', 'Pan de pizza con ajo']) for (const kind of ['Hamburguesería', 'Pizzería']) expect([other, one(other, kind)]).toEqual([other, []]);
   expect(one('Nachos', 'Pizzería')).toEqual(['Nachos']);
   for (const own of ['Cuatro quesos', 'Margarita', 'Trufada']) expect([own, one(own, 'Pizzería')]).toEqual([own, ['Pizzas']]);
