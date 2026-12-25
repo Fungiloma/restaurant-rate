@@ -52,7 +52,7 @@ const alone = (text: string) => !text.includes(' ');
 export const RICE = 'Arroces y fideuás', DUMPLINGS = 'Gyozas y dumplings';
 /** Lo que viene antes de «con» es el plato; lo de detrás acompaña. */
 const dish = (text: string) => text.split(/ (?:con|sobre|en salsa) /)[0]!;
-const EAST = /\b(chin[oa]s?|thai|tailandes(a|as|es)?|japones(a|as|es)?|corean[oa]s?|vietnamitas?|oriental(es)?|asiatic[oa]s?|pekin|pekines(a|as|es)?|cantones(a|as|es)?|shanghai|si?chuan|szechuan|hong kong|udon|soba|g[yi]ozas?|dumplings?|wontons?|jiaozi|mandu)\b/;
+const EAST = /\b(chin[oa]s?|thai|tailandes(a|as|es)?|japones(a|as|es)?|corean[oa]s?|vietnamitas?|oriental(es)?|asiatic[oa]s?|pekin|pekines(a|as|es)?|cantones(a|as|es)?|shanghai|si?chuan|szechuan|hong kong|udon|soba|(gu?i|gy)o[sz]as?|dumplings?|wontons?|jiaozi|mandu)\b/;
 /** Una salsa o un adjetivo que solo lleva la pasta. */
 const SAUCED = 'carbonara|chabonara|bolo(n|gn)es[ae]|pesto|amatriciana|puttanesca|arr?abb?iat[ae]|pomodoro|napolitan[ao]|sorrentina|cacio|vongole|frutti|scoglio|aglio|italian[oa]s?|(de|di) pasta|pasta fresca';
 const ITALIAN_SAUCE = new RegExp(`\\b(${SAUCED}|alfredo|parmesan[oa]|pecorino|ricotta|mozzarella|burrata|gorgonzola|guanciale|pancetta|nduja|trufa(d[oa]s?)?|tartufo|funghi|alla|(cuatro|4) quesos|quattro formaggi)\\b`), BAVETTE_SAUCE = new RegExp(`\\b(${SAUCED})\\b`);
@@ -69,7 +69,7 @@ const GRILL = 'Chuletón y carnes a la brasa';
 const STUFFING = 'espinaca acelga grelo hongo boletus champinon alcachofa esparrago triguero verdura puerro cebolla pisto pesto trufa cocido huevo rustido ragu bolonesa';
 export const FAMILIES: Family[] = [
   // En inglés el núcleo va detrás: «Bacon cheeseburger».
-  { label: 'Hamburguesas', core: /^(hamburgues|(?!(de|del|con|y|al?|en|para|salsa|pan)\b)(\w+ ){0,3}\w*burgu?ers?\b)|🍔/u, of: SAVOURY, not: /^(\S+ )*(salsa|sauce|pan|buns?|patatas?|fries|menu|ensalada|salad|pizza|calzone|nachos|tacos?|croquetas?|empanad\w+|gyozas?|dumplings?|quesadillas?|tequenos|rollitos?|huevos|arroz|pasta|tostada|tarta|sandwich|bocad\w+|bocata|bowl|wrap|burrito|perrito|sushi|ramen|de|con|y) (\S+ )*\w*burgu?ers?\b|burgu?ers? (salsa|sauce|bowl|buns?|fries)\b/ },
+  { label: 'Hamburguesas', core: /^(h?a[mn]burgu?es|(?!(de|del|con|y|al?|en|para|salsa|pan)\b)(\w+ ){0,3}\w*burgu?ers?\b)|🍔/u, of: SAVOURY, not: /^(\S+ )*(salsa|sauce|pan|buns?|patatas?|fries|menu|ensalada|salad|pizza|calzone|nachos|tacos?|croquetas?|empanad\w+|gyozas?|dumplings?|quesadillas?|tequenos|rollitos?|huevos|arroz|pasta|tostada|tarta|sandwich|bocad\w+|bocata|bowl|wrap|burrito|perrito|sushi|ramen|de|con|y) (\S+ )*\w*burgu?ers?\b|burgu?ers? (salsa|sauce|bowl|buns?|fries)\b/ },
   { label: 'Hamburguesas', core: /^smash\b/, of: [...MEAT, 'cheese'], strict: true, not: /^smash (de |the |sweet )?(fries|peas|potato|patata|tomat|avocado|aguacate|pepino|cucumber|pumpkin|berr|banana|cookie|dessert|(corn|mango|fruit|passion|ginger|and)\b)|\bbowl\b/ },
   { label: 'Pizzas', core: /^(pizz(a|eta|etta|ita)s?|calzones?)\b/, not: /^\S+ (burger|fries|rolls?|balls|dog|sauce|de frutas?)\b|\bpostre\b|\b(nutella|nocilla|oreo|kinder|dulces?|chuches|golosinas|gominolas?)\b|^\S+ (de|con) (chocolate|helado)\b/ },
   { label: 'Croquetas', core: /^([ck]ro(qu|k|ck)et|cocret)/, of: SAVOURY },
@@ -79,7 +79,7 @@ export const FAMILIES: Family[] = [
   { label: 'Brownie y coulant', core: /^((chocolate )?(brownies?|coulants?)|volcan de chocolate|(chocolate )?fondant(?= de (chocolate|pistacho|avellana|turron)| con|$))/, of: ['sweet', 'dessert', 'fruit'], sweet: true },
   { label: 'Helados', core: /^((copas? de )?helados?|gelatos?|sorbetes?|ice cream)\b/, of: PUDDING, sweet: true }, { label: 'Mochis', core: /^mochis?\b/, of: PUDDING, sweet: true }, { label: 'Flan', core: /^flan(es)?\b/, of: PUDDING, sweet: true },
   // Antes que las empanadas y la pasta.
-  { label: DUMPLINGS, core: /^(((pork|crispy|fried) )?(g[yi]oza|dumpling|w[oa]nt[oau]n)|dim ?sum|xiao ?long ?bao|s(iu|hu|hao) ?mai|har? ?(kao|gao|gow)|jiaozi|pot ?stickers?)/, of: SAVOURY, not: /^\S+ ((en )?sopa|soup|noodles|mein)\b/ },
+  { label: DUMPLINGS, core: /^(((pork|crispy|fried) )?((gu?i|gy)o[sz]a|dumpling|w[oa]nt[oau]n)|dim ?sum|xiao ?long ?bao|s(iu|hu|hao) ?mai|har? ?(kao|gao|gow)|jiaozi|pot ?stickers?)/, of: SAVOURY, not: /^\S+ ((en )?sopa|soup|noodles|mein)\b/ },
   { label: DUMPLINGS, core: /^(empanadill|raviol)\w*/, of: SAVOURY, not: (text, category) => !eastern(text, category) },
   { label: 'Pad thai', core: /^((fideos|tallarines|noodles) )?ph?a[dt] ?thai/, of: SAVOURY },
   // Unos «tallarines de sepia» son sepia cortada; unos «raviolis de calabaza», pasta rellena, y unos «de pepino», pepino.
@@ -95,7 +95,7 @@ export const FAMILIES: Family[] = [
   { label: 'Pasta', core: /^saquitos?\b/, of: ['cheese'], fine: set('pasta pera trufa hongo boletus foie'), strict: true, not: (text, category) => ASIAN.includes(category) || (alone(text) && PASTRY.includes(category)) || /\b(filo|phyllo|brick|wonton|crujientes?|frit[oa]s?)\b/.test(text) },
   { label: 'Pasta', core: /^nidos?\b/, of: [], fine: set('pasta tagliatelle tallarin tallarines espagueti espaguetis fettuccine'), strict: true, not: (text, category) => ASIAN.includes(category) || (alone(text) && PASTRY.includes(category)) || EAST.test(text) || /\b(crujientes?|frit[oa]s?|filo|brick)\b/.test(text) || (/\btallarin/.test(text) && !noodles(text, category)) },
   { label: 'Pasta', core: /^medallon(es)? de pasta\b/, not: /pasta (de|filo|brick)\b/ },
-  { label: 'Pasta', core: /^(lasa[gn]\w*( de berenjenas?)?|crespell\w*|can+el+on\w*)/, of: [...MEAT, ...SEA, 'cheese', 'fake'], fine: set(STUFFING), not: /^can\S+ de salmon\b|\bsinpasta\b|\bcrud[oa]\b|\b(sandia|mango|melon|membrillo|miel|mermelada|fresas?|frambuesas?|frutas?|cebolla (\w+ )?y manzana)\b/ },
+  { label: 'Pasta', core: /^(lass?a[gn]\w*( de berenjenas?)?|crespell\w*|can+el+on\w*)/, of: [...MEAT, ...SEA, 'cheese', 'fake'], fine: set(STUFFING), not: /^can\S+ de salmon\b|\bsinpasta\b|\bcrud[oa]\b|\b(sandia|mango|melon|membrillo|miel|mermelada|fresas?|frambuesas?|frutas?|cebolla (\w+ )?y manzana)\b/ },
   { label: 'Pasta', core: /^pasta\b/, of: ['beast', 'fake'], fine: set('huevo espelta trufa hongo marisco gamba'), strict: true, not: (text, category) => (alone(text) && SWEET_SHOP.includes(category)) || /^pastas? (de )?(te|sal|almendras?|pistacho|filo|phyllo|brick|hojaldre|kataifi|curry|miso|sesamo|aceitunas?|olivas|azucar|choux|brisa|quebrada|anchoas?|ajo|tomate|aguacate|soja|datiles|gambas?|chile)\b/.test(text) },
   { label: RICE, core: /^(rossejat|paell(a|ita)s?\b|fideua|riss?ott?o)/, of: [...SAVOURY, 'fruit'], not: /^\S+ de (quinoa|trigo|cebada|espelta|apio|coliflor|konjac)\b/ },
   { label: RICE, core: /^arro(z|s|ces)\b/, of: SAVOURY, not: /\b(leche|llet|crema(?! agria)|nata|mango|canela|azucar|miel|fresas?|frutas?|caramelo|galletas?|sirope|toffee|merengue|almibar|mermelada|compota|dulces?|dudua)\b|^arroz (de (coliflor|brocoli|konjac|nabo|repollo|calabacin|palmito|quinoa|lentejas)|inflado|soplado)\b/ },
@@ -124,6 +124,8 @@ export const FAMILIES: Family[] = [
 const CURRY = /^(((pollo|chicken|pechuga|pavo|pato|cordero|ternera|cerdo|carne|albondigas|gambas?|langostinos?|mejillones|calamares|pescado|merluza|rape|salmon|bacalao|verduras?|garbanzos|lentejas|tofu|berenjenas?|arroz|ramen|pad ?thai|udon|fideos|noodles|tallarines)( (?!con |y |salsa |mayonesa |pasta )\w+){0,3}? )?((al|con|de|en|en salsa|en salsa de) )?(curry\b(?! wurst)|tikka masala|korma\b|vindaloo|rogan josh)|((red|green|yellow|thai|katsu) )curry\b|butter chicken)/;
 /** En una hamburguesería o una pizzería, todo principal es una hamburguesa o una pizza («La Torre»), también si no se conoce, salvo que su nombre diga que es otra cosa. */
 const HOUSE: Record<string, string> = { Hamburguesería: 'Hamburguesas', Pizzería: 'Pizzas' };
+/** Nombres que solo tiene una pizza: en una italiana, como principal, también lo son. «Carbonara», «Amatriciana», «Marinara» o «Cuatro quesos» pueden ser pasta. Lo que llega de «Cuatro estaciones» es «estaciones»: `core` quita las cantidades. */
+const PIZZA = /^(margh?[ae]rita|diavola|(quattro )?stagioni|estaciones|capri(c|cc|ch)i?osa|bufalina|hawaiana|pepp?eroni|tonno e cipolla|prosciutto e funghi)s?\b(?! (di|de)\b)/;
 /** Ahí, lo que también es un ingrediente o una salsa les da nombre («Gambas y ajo», «Carbonara»), salvo que diga cómo está hecho o de dónde es. */
 const TOPPING = /^((la |autentica )?(carbonara|chabonara|amatriciana|puttanesca|cacio e pepe)|jamon|cecina|gamb|langostin|pulp|calamar(?!at|\w* del? campo)|chipiron|vieira|zamb|mejillon|gildas?\b|pollo (crispy|crujiente|al curry|curry)|curry\b)/;
 const ORIGIN = /\b(iberic[oa]s?|serrano|cocido|york|vegan[oa]s?|de)\b/;
@@ -170,14 +172,14 @@ function ofHouse(name: string, titled: boolean) {
 /** Cantidades, artículos y presentaciones que van delante sin cambiar lo que es: «Media ración de…», «Brocheta de…». */
 const LEAD = /^(((el|las?|los|un|una?s?|1 2|x?\d+|dos|tres|cuatro|mini|gran|mis?|nuestr[oa]s?|autentic[oa]s?|famos[oa]s?|doble|triple)|(medi[oa]|racion(es)?|porcion|trozo|tapas?|platos?|trio|duo|surtido|seleccion|degustacion|variado|combinado|bandeja|barco|cazuel(it)?a|wok(?= (de )?(tallarin|pasta|noodles|fideos|arroz))|pin(ch|tx)os?|bol(it)?as?|tarrinas?|cucuruchos?|vasitos?|patas?|tentaculos?|colas?|anillas|aros|virutas)( de)?|(crujientes?|tempura|brochetas?)( de)?(?! (arroz|jamon|queso|pasta)\b)|tabla de(?! (\w+ ){0,2}(jamon|cecina|embutido|iberico|queso|pate|ahumado|carne))) )+(?=\S)/;
 /** Sin tildes, mayúsculas ni signos. Cada emoji es una palabra. */
-export const clean = (s: string) => norm(s).replace(/\p{So}/gu, ' $& ').replace(/[^\p{L}\p{N}\p{So}]+/gu, ' ').trim();
+export const clean = (s: string) => norm(s).replace(/\p{So}/gu, ' $& ').replace(/[^\p{L}\p{N}\p{So}]+/gu, ' ').trim().replace(/\b(w[ao]n) (?=t([aou](ns?)?)?$|t[aou]ns?\b)/g, '$1');
 export const core = (text: string) => text.replace(/(?!🍔)\p{So}/gu, ' ').replace(/\bpapa(?=s?\b)/g, 'patata').replace(/ +/g, ' ').trim().replace(LEAD, '');
 
 /** Con chocolate o con helado, ni siquiera una croqueta deja de ser un postre. */
 const DESSERT = /\b(nutella|nocilla|oreo|kinder|lotus|chuches|golosinas|gominolas?|vainilla|turron|chocolate|cacao|ganache|natillas)\b|\b(con|y) helado\b|\by mermelada\b/;
 const SWEET = /\b(tarta|postre|flan|helado|brownie|coulant|tiramisu|mochi|sorbete|gelato)s?\b/;
 export function familiesOf(name: string, category = '', main = false) {
-  const whole = clean(name), text = core(whole), house = main ? HOUSE[category] : undefined, titled = TITLE.test(whole);
+  const whole = clean(name), text = core(whole), house = !main ? undefined : category === 'Italiana' && PIZZA.test(text) ? 'Pizzas' : HOUSE[category], titled = TITLE.test(whole);
   if (house && (ALIEN.test(whole) || CUT.test(whole)) && !DESSERT.test(whole) && !SWEET.test(whole)) return [house];
   if (house && TOPPING.test(text) && ofHouse(text, titled) && (!ORIGIN.test(text) || / y /.test(text))) return [house];
   const plain = SAID.reduce((t, [is, to]) => t.replace(is, to), text);

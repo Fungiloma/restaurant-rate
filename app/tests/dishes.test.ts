@@ -159,7 +159,7 @@ test('lo que sigue al núcleo, y la cocina del sitio, pueden convertirlo en otra
 test('una palabra abre la familia solo si la nombra; si es más concreta, busca lo escrito', () => {
   const all = menu(...PLATOS.flatMap(([, names]) => names.split('|')));
   for (const [q, is, not] of [
-    ['carbonara', /carbonara/i, 'Lasaña de carne'], ['paella', /paella/i, 'Arroz negro'], ['solomillo', /solomillo/i, 'Chuletón'], ['calamares', /calamar/i, 'Chipirones'], ['alcachofas', /alcachofa/i, 'Setas ostra'],
+    ['carbonara', /carbonara/i, 'Lasaña de carne'], ['paella', /paella/i, 'Arroz negro'], ['solomillo', /solomillo/i, 'Chuletón'], ['calamares', /calamar|chipir|rabas|puntill/i, 'Gambas al ajillo'], ['alcachofas', /alcachofa/i, 'Setas ostra'],
     ['hamburguesa', /burger|smash|hamburguesa/i, 'La Torre'], ['tarta de queso', /(tarta|pastel).* quesos?|cheesecake|tarta queso/i, 'Tarta de zanahoria con crema de queso'],
   ] as const) {
     const hits = find(all, q);
@@ -328,4 +328,59 @@ test('el mejor y el peor son todos los empatados, y el peor nunca iguala al mejo
   expect(of(8.004, 8.001, 6)).toEqual(['mejor', 'mejor', 'peor']);
   expect(of(8, 6)).toEqual(['mejor', '']);
   expect(of(8)).toEqual(['']);
+});
+
+test('cualquiera de los nombres del botón de una familia la abre, y lo que solo lo lleva escrito va debajo y sin puesto', () => {
+  const all = menu('Croquetas de jamón', 'Arroz con gambas', 'Pizza de cecina', 'Pasta con langostinos', 'Bocadillo de calamares', 'Jamón ibérico', 'Cecina de León', 'Gambas al ajillo', 'Langostinos cocidos', 'Calamares a la romana', 'Chipirones', 'Vieiras', 'Zamburiñas', 'Brownie', 'Coulant', 'Chuletón', 'Solomillo', 'Gyozas', 'Dim sum', 'Paella', 'Fideuá', 'Arroz negro');
+  const search = (q: string) => { const { hits, also } = searchDishes(all, q); return [hits, also].map((l) => l.map((d) => d.name)); };
+  // Sale de los propios botones: cada nombre de cada uno, en singular y en plural.
+  const labels = [...new Set(menu(...PLATOS.flatMap(([, n]) => n.split('|'))).flatMap((d) => d.families))].filter((l) => l.includes(' y '));
+  expect(labels.length).toBeGreaterThan(6);
+  for (const label of labels) for (const name of label.split(' y ')) {
+    const one = name.split(' ').map((w) => w.replace(/([nrlz])es$/, '$1').replace(/arroc$/i, 'arroz').replace(/([aeiougt])s$/, '$1')).join(' '), many = name.split(' ').map((w) => (/[aeiouáéíóú]$/.test(w) && w.length > 2 ? `${w}s` : w)).join(' ');
+    const own = all.filter((d) => d.families.includes(label)).map((d) => d.name);
+    expect(own.length, label).toBeGreaterThan(1);
+    for (const q of [name, one, many, norm(one)]) expect([q, search(q)[0]]).toEqual([q, own]);
+  }
+  expect(search('jamón')).toEqual([['Jamón ibérico', 'Cecina de León'], ['Croquetas de jamón']]);
+  expect(search('gambas')).toEqual([['Gambas al ajillo', 'Langostinos cocidos'], ['Arroz con gambas']]);
+  expect(search('calamares')).toEqual([['Calamares a la romana', 'Chipirones'], ['Bocadillo de calamares']]);
+  expect(search('cecina')).toEqual([['Jamón ibérico', 'Cecina de León'], ['Pizza de cecina']]);
+  // Lo más concreto se busca tal cual.
+  for (const [q, name] of [['solomillo', 'Solomillo'], ['paella', 'Paella'], ['dim sum', 'Dim sum'], ['jamón ibérico', 'Jamón ibérico'], ['gambas al ajillo', 'Gambas al ajillo']] as const) expect([q, search(q)[0]]).toEqual([q, [name]]);
+  // Si no hay ninguno de la familia, lo demás tampoco compite.
+  expect(searchDishes(menu('Croquetas de jamón', 'Paella'), 'jamón')).toMatchObject({ hits: [], also: [{ name: 'Croquetas de jamón' }] });
+});
+
+test('lo escrito puede repartirse entre el plato y el restaurante, sin cambiar lo que ya sale por el plato', () => {
+  const at = (restaurant: string, ...names: string[]) => visit(restaurant, { starters: names.map((n, i) => plate(n, { a: 9 - i, b: 9 - i })) });
+  const all = dishes(data(at('Casa Pepe', 'Croquetas de jamón', 'Cheeseburger', 'Tarta de queso'), at('Museo del Jamón', 'Croquetas de pollo', 'Croquetas de jamón', 'Jamón ibérico'), at('La Buena', 'Croquetas de setas', 'Pan')));
+  const search = (q: string) => { const { hits, also } = searchDishes(all, q), show = (l: typeof hits) => l.map((d) => `${d.name}, ${d.visit.restaurant}`).sort(); return [show(hits), show(also)]; };
+  const pepe = 'Croquetas de jamón, Casa Pepe', museum = 'Croquetas de jamón, Museo del Jamón';
+  for (const q of ['croquetas pepe', 'pepe croquetas', 'croquetas de casa pepe', 'Croketas en Casa Pépe', 'croquetas jamon pepe', 'croquetas pep', 'ración de croquetas pepe']) expect([q, search(q)]).toEqual([q, [[pepe], []]]);
+  expect(search('hamburguesa casa pepe')).toEqual([['Cheeseburger, Casa Pepe'], []]);
+  // Se quita lo menos posible: «jamón» es del plato si puede serlo.
+  expect(search('croquetas de jamón museo')).toEqual([[museum], []]);
+  // Una búsqueda que ya encuentra platos da el mismo ranking que sin restaurantes.
+  expect(search('croquetas de jamón')).toEqual([[pepe, museum], ['Croquetas de pollo, Museo del Jamón']]);
+  for (const q of ['croquetas', 'jamón', 'pan', 'tarta de queso']) expect([q, search(q)[1]!.filter((n) => !/jam/i.test(n))]).toEqual([q, []]);
+  // Solo el restaurante no es un plato.
+  for (const q of ['pepe', 'casa pepe', 'ramen pepe', 'croquetas luis']) expect([q, search(q)]).toEqual([q, [[], []]]);
+});
+
+test('las erratas corrientes de lo más buscado encuentran y agrupan igual', () => {
+  for (const [bad, good] of [['hamburgesa', 'Hamburguesa'], ['Amburguesas', 'Hamburguesa'], ['amburgesa', 'Hamburguesa'], ['hanburguesa', 'Hamburguesa'], ['lassaña', 'Lasaña'], ['gyosas', 'Gyozas'], ['guiozas', 'Gyozas'], ['guiosa', 'Gyozas'], ['wan tun', 'Wonton'], ['wantún', 'Wonton'], ['wan tan', 'Wonton'], ['won tons', 'Wonton']] as const) {
+    expect([bad, one(bad), one(`${bad} de pollo`)]).toEqual([bad, one(good), one(`${good} de pollo`)]);
+    for (const [dish, q] of [[good, bad], [bad, good]] as const) expect([q, searchDishes(menu(`${dish} de pollo`, 'Mango lassi', 'Won Kee', 'Pan'), q).hits.map((d) => d.name)]).toEqual([q, [`${dish} de pollo`]]);
+    // Tampoco se pierde mientras se escribe.
+    for (let i = 4; i <= bad.length; i++) expect([bad.slice(0, i), searchDishes(menu(good, bad), bad.slice(0, i)).hits.map((d) => d.name)]).toEqual([bad.slice(0, i), [good, bad]]);
+  }
+});
+
+test('los nombres que solo tiene una pizza lo son también como principal en una italiana', () => {
+  for (const n of 'Margherita|Margarita|La Margherita|Margherita con burrata|Diavola|Quattro stagioni|Cuatro estaciones|4 estaciones|Capricciosa|Caprichosa|Hawaiana|Bufalina|Pepperoni|Prosciutto e funghi|Tonno e cipolla'.split('|')) expect([n, one(n, 'Italiana'), one(n, 'Pizzería')]).toEqual([n, ['Pizzas'], ['Pizzas']]);
+  for (const n of 'Amatriciana|Carbonara|Marinara|Napolitana|Cuatro quesos|Quattro formaggi|Pollo alla diavola|Margherita de pollo|La Torre|Bolognese'.split('|')) expect([n, one(n, 'Italiana')!.includes('Pizzas')]).toEqual([n, false]);
+  // En otra cocina, o de entrante, no se sabe.
+  expect(one('Margarita', 'Mexicana')).toEqual([]);
+  expect(dishes(data(visit('X', { category: 'Italiana', starters: [plate('Capricciosa', { a: 7, b: 7 })] })))[0]!.families).toEqual([]);
 });
