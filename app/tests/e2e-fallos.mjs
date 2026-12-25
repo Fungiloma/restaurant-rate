@@ -40,13 +40,13 @@ const cut = (page) => page.evaluate(() => [...document.querySelectorAll('main *,
   return !!box && r.right > box.getBoundingClientRect().right + 1;
 }).map((e) => `${e.tagName}.${e.className} ${e.textContent.slice(0, 30)}`).slice(0, 6));
 
-/** Palabras partidas entre dos líneas. */
+/** Palabras partidas entre dos líneas. Las de más de 25 letras, que solo salen en estas pruebas, no caben en ninguna. */
 const split = (page) => page.evaluate(() => {
   const out = new Set(), walk = document.createTreeWalker(document.querySelector('dialog[open]') ?? document.body, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const n = walk.currentNode, e = n.parentElement;
     if (e.closest('.sr, option, script, .toast, datalist, [aria-hidden=true]')) continue;
-    for (const m of n.data.matchAll(/[\p{L}\p{N},]+/gu)) { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); if (new Set([...r.getClientRects()].filter((x) => x.width).map((x) => Math.round(x.top))).size > 1) out.add(`parte «${m[0]}»`); }
+    for (const m of n.data.matchAll(/[\p{L}\p{N},]+/gu)) if (m[0].length <= 25) { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); if (new Set([...r.getClientRects()].filter((x) => x.width).map((x) => Math.round(x.top))).size > 1) out.add(`parte «${m[0]}»`); }
   }
   return [...out];
 });
