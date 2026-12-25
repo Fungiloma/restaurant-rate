@@ -30,3 +30,6 @@ export function tidy(v: VisitInput): VisitInput {
   };
   return { ...cents(v), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: pick(v.adjustments, (k) => table.has(k)) };
 }
+
+/** Cuántas visitas de la papelera llegan de una vez. */
+export const TRASH_PAGE = 100;

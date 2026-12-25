@@ -3,10 +3,11 @@ import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { canonical, cityKey, MAX_PREFIX, searchRows, type CityRow } from '../shared/cities.ts';
+import { countryName } from '../shared/countries.ts';
 import { convert, type LegacyVisit } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 import { visitSchema, type GroupSummary, type InviteInfo, type Me, type Person, type Role, type Visit, type VisitInput } from '../shared/types.ts';
-import { norm, tidy } from '../shared/visit.ts';
+import { norm, tidy, TRASH_PAGE } from '../shared/visit.ts';
 import { currentUser, devLogin, devLoginEnabled, finishGoogle, randomToken, sha256, signOut, startGoogle, type User } from './auth.ts';
 
 export interface App {
@@ -126,7 +127,7 @@ async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: st
 }
 type City = Pick<VisitRow, 'city' | 'country'>;
 /**
- * Con qué nombre se enseña cada ciudad: el de la lista o, si no está o hay duda, el que se escribió.
+ * Con qué nombre se enseña cada ciudad: el de la lista o, si no está o hay duda, el que se escribió. El país, siempre el de la lista si se reconoce («Inglaterra», «EEUU»).
  * En la base queda siempre lo que escribió cada cual. Se decide al leer, y cada visita por separado: así un restaurante no se parte aunque sus visitas
  * lleven la ciudad escrita de varias formas, y guardar una visita no toca las demás.
  */
@@ -134,7 +135,7 @@ async function cityNames(db: D1Database, places: City[]) {
   const rowsOf = await manyCityRows(db, places.map((p) => p.city));
   return ({ city, country }: City): City => {
     const rows = rowsOf(city), hit = rows.some((r) => r[0] === city && r[2] === country) ? undefined : canonical(rows, city, country);
-    return hit ? { city: hit.city, country: hit.country } : { city, country };
+    return hit ? { city: hit.city, country: hit.country } : { city, country: countryName(country) };
   };
 }
 const sameCity = (a: City, b: City) => (['city', 'country'] as const).every((k) => (cityKey(a[k]) || norm(a[k])) === (cityKey(b[k]) || norm(b[k])));
@@ -343,7 +344,7 @@ app.post('/api/groups/:gid/import', async (c) => {
   // Si el identificador ya es de otro grupo, se deriva uno propio y estable: repetir la importación no duplica.
   const derived = new Map(await Promise.all([...file.people, ...file.visits].map(async ({ id }) => [id, (await sha256(`${a.group.id}:${id}`)).slice(0, 32)] as const)));
   const both = (xs: { id: string }[]) => JSON.stringify(xs.flatMap((x) => [x.id, derived.get(x.id)]));
-  const { results: people } = await db.prepare('SELECT id, group_id, name FROM people WHERE group_id = ? OR id IN (SELECT value FROM json_each(?))').bind(a.group.id, both(file.people)).all<{ id: string; group_id: string; name: string }>();
+  const { results: people } = await db.prepare('SELECT id, group_id, name, deleted_at FROM people WHERE group_id = ? OR id IN (SELECT value FROM json_each(?))').bind(a.group.id, both(file.people)).all<{ id: string; group_id: string; name: string; deleted_at: number | null }>();
   const { results: rows } = await db.prepare('SELECT id, group_id, deleted_at FROM visits WHERE id IN (SELECT value FROM json_each(?))').bind(both(file.visits)).all<{ id: string; group_id: string; deleted_at: number | null }>();
   const own = (table: { id: string; group_id: string }[], id: string) => (table.some((r) => r.id === id && r.group_id !== a.group.id) ? derived.get(id)! : id);
   /** Lo que ya hay en este grupo con ese identificador o con el derivado. */
@@ -369,8 +370,10 @@ app.post('/api/groups/:gid/import', async (c) => {
   const take = (ok: (h: (typeof here)[number]) => boolean) => { const i = free.findIndex(ok); return i < 0 ? undefined : free.splice(i, 1)[0]; };
   const incoming = [];
   for (const p of roster.values()) incoming.push({ p, id: own(people, p.id), match: take((h) => h.id === mine(people, p.id)?.id) });
-  for (const { p, id, match } of incoming) {
-    const person = match ?? take((h) => sameName(h.name, p.name));
+  // Después por nombre: antes el activo que el oculto, y quien en la copia está oculto elige el último.
+  const hidden = new Set(file.people.filter((p) => p.active === false).map((p) => p.id));
+  for (const { p, id, match } of incoming.sort((a, b) => Number(hidden.has(a.p.id)) - Number(hidden.has(b.p.id)))) {
+    const person = match ?? take((h) => h.deleted_at === null && sameName(h.name, p.name)) ?? take((h) => sameName(h.name, p.name));
     ids.set(p.id, person?.id ?? id);
     if (person) continue;
     sql.push(db.prepare('INSERT INTO people (id, group_id, name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').bind(id, a.group.id, p.name, now));
@@ -587,8 +590,11 @@ for (const [action, from, method] of [['delete', 'IS NULL', 'delete'], ['restore
 
 app.get('/api/groups/:gid/trash', async (c) => {
   const a = await requireMember(c.env.DB, c.var.user, c.req.param('gid'));
-  const { results } = await c.env.DB.prepare('SELECT * FROM visits WHERE group_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 100').bind(a.group.id).all<VisitRow>();
-  return c.json(await present(c.env.DB, results.filter((v) => canEdit(v, a.user, a)), a.user, a));
+  const from = Math.max(0, Math.trunc(Number(c.req.query('from'))) || 0);
+  // Solo lo que esta cuenta puede restaurar: lo mismo que `canEdit`. De cien en cien; `from` son las que ya se están viendo.
+  const { results } = await c.env.DB.prepare('SELECT * FROM visits WHERE group_id = ?1 AND deleted_at IS NOT NULL AND (?2 OR created_by = ?3) ORDER BY deleted_at DESC, id LIMIT ?4 OFFSET ?5')
+    .bind(a.group.id, Number(a.owner), a.user.id, TRASH_PAGE, from).all<VisitRow>();
+  return c.json(await present(c.env.DB, results, a.user, a));
 });
 
 app.all('/api/*', (c) => c.json({ error: 'No encontrado' }, 404));

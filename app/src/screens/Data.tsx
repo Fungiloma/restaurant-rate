@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
+import { TRASH_PAGE } from '../../shared/visit.ts';
 import { fmtDate, plural } from '../lib.ts';
 import { api, OFFLINE, set, sync, syncNow, toast, useAction, wrote } from '../store.ts';
 import { download, Score, Sheet } from '../ui.tsx';
@@ -12,8 +13,14 @@ export function Data({ data }: { data: GroupData }) {
   const { group } = data;
   const member = group.role === 'owner' || group.role === 'member';
   const base = `/groups/${group.id}`;
-  const [trash, setTrash] = useState<Visit[] | null>(null);
+  const [trash, setTrash] = useState<Visit[] | null>(null), [older, setOlder] = useState(false);
   const [busy, run] = useAction();
+  const openTrash = (seen: Visit[] = []) => run(async () => {
+    const page = await api<Visit[]>('GET', `${base}/trash?from=${seen.length}`);
+    // Con red lenta puede haberse cerrado la papelera mientras tanto.
+    setTrash((now) => (seen.length ? now && [...now, ...page.filter((v) => !now.some((x) => x.id === v.id))] : page));
+    setOlder(page.length === TRASH_PAGE);
+  });
   const upload = (file?: File) => file && run(async () => {
     let copy: { people?: unknown; visits?: unknown } | null = null;
     try { copy = JSON.parse(await file.text()); } catch { /* No es un JSON. */ }
@@ -39,9 +46,10 @@ export function Data({ data }: { data: GroupData }) {
       <button className="btn" disabled={busy} onClick={() => run(async () => toast(await sync() ? 'Actualizado' : OFFLINE))}>Actualizar</button>
       <button className="btn" onClick={() => download(data, group.name)}>Descargar copia</button>
       {member && <label className="btn file">Importar copia<input type="file" disabled={busy} accept=".json,application/json" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} /></label>}
-      {member && <button className="btn" disabled={busy} onClick={() => run(async () => setTrash(await api('GET', `${base}/trash`)))}>Papelera</button>}
+      {member && <button className="btn" disabled={busy} onClick={() => openTrash()}>Papelera</button>}
     </div>
-      {trash && <Sheet title="Papelera" onClose={() => setTrash(null)}>{trash.length ? <ul className="plain">{trash.map((v) => <li key={v.id}><span>{v.restaurant}<small>{fmtDate(v.visitedAt)}</small></span><Score value={v.score} size="s" /><button className="text-btn" disabled={busy} onClick={() => run(async () => { await api('POST', `${base}/visits/${v.id}/restore`); setTrash((now) => now && now.filter((x) => x.id !== v.id)); wrote(group.id, ({ visits }) => ({ visits: [...visits.filter((x) => x.id !== v.id), v] })); toast('Visita restaurada'); })}>Restaurar</button></li>)}</ul> : <p>No hay nada que puedas restaurar.</p>}</Sheet>}
+      {trash && <Sheet title="Papelera" onClose={() => setTrash(null)}>{trash.length ? <ul className="plain">{trash.map((v) => <li key={v.id}><span>{v.restaurant}<small>{fmtDate(v.visitedAt)}</small></span><Score value={v.score} size="s" /><button className="text-btn" disabled={busy} onClick={() => run(async () => { await api('POST', `${base}/visits/${v.id}/restore`); setTrash((now) => now && now.filter((x) => x.id !== v.id)); wrote(group.id, ({ visits }) => ({ visits: [...visits.filter((x) => x.id !== v.id), v] })); toast('Visita restaurada'); })}>Restaurar</button></li>)}</ul> : <p>No hay nada {older ? 'más a la vista' : 'que puedas restaurar'}.</p>}
+        {older && <button className="btn wide" disabled={busy} onClick={() => openTrash(trash)}>Ver más antiguas</button>}</Sheet>}
     </section>
   );
 }

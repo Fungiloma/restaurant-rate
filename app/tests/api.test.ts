@@ -955,3 +955,48 @@ test('un conflicto no dice que ha sido otra persona: puede ser la misma', async 
   await save(owner, 'fundadores', v); await save(owner, 'fundadores', { ...v, note: 'Entró y se descartó' }, 1);
   expect(await save(owner, 'fundadores', { ...v, note: 'Otra vez' }, 1)).toMatchObject({ status: 409, body: { error: 'Esta visita ha cambiado desde que la abriste' } });
 });
+
+test('un país escrito de otra forma no parte un restaurante ni sale aparte, y en la base queda lo que se escribió', async () => {
+  await cityTable(['lon', [['Londres', '', 'Reino Unido', 'london']]], ['nue', [['Nueva York', '', 'Estados Unidos', 'new york']]]);
+  const written: [string, string][] = [['Londres', 'Reino Unido'], ['Londres', 'Inglaterra'], ['London', 'UK'], ['Nueva York', 'EEUU'], ['Nueva York', 'EE.UU.'], ['nueva york', 'Estados Unidos de América'], ['Aldea Rara', 'Holanda'], ['aldea rara', 'Países Bajos'], ['Otra Aldea', 'Narnia']];
+  await db.batch(written.map(([city, country], i) => copied(`c${i}`, 'Casa', city, country)));
+  const shown = await all();
+  expect(places(shown)).toHaveLength(4);
+  expect([...new Set(shown.map((v) => `${v.city}, ${v.country}`))].sort()).toEqual(['Aldea Rara, Países Bajos', 'Londres, Reino Unido', 'Nueva York, Estados Unidos', 'Otra Aldea, Narnia', 'aldea rara, Países Bajos']);
+  // Guardarla con el nombre con el que ya se ve no es un cambio, y una edición de verdad no choca.
+  const old = shown.find((v) => v.id === 'c1')!, { score: _s, version, createdBy: _c, canEdit: _e, ...v } = old;
+  const full = { ...v, mains: [{ id: 'm', name: 'Pastel', dinerId: 'p1', scores: { p1: 8 }, skipped: [] }] };
+  expect((await owner('PUT', '/api/groups/fundadores/visits/c1', { visit: full, baseVersion: version })).body).toMatchObject({ version: version + 1, city: 'Londres', country: 'Reino Unido' });
+  expect((await owner('PUT', '/api/groups/fundadores/visits/c1', { visit: { ...full, country: 'Inglaterra' }, baseVersion: version + 1 })).body.version).toBe(version + 1);
+  const { results } = await db.prepare("SELECT country FROM visits WHERE id <> 'c1' ORDER BY id").all();
+  expect(results.map((r) => r.country)).toEqual(written.filter((_, i) => i !== 1).map(([, c]) => c));
+});
+
+test('al importar, las notas van al comensal activo con ese nombre antes que al oculto, y primero manda el identificador', async () => {
+  const { gid, me } = await newGroup(ana), ids = ['oculta', 'activa', 'sola'].map(() => crypto.randomUUID()) as [string, string, string];
+  // La oculta es anterior: salía la primera.
+  await db.batch([[ids[0], 'Rosa', 5], [ids[1], 'rosa', null], [ids[2], 'Nora', 5]].map(([id, name, gone], i) => db.prepare('INSERT INTO people (id, group_id, name, created_at, deleted_at) VALUES (?, ?, ?, ?, ?)').bind(id, gid, name, i, gone)));
+  const copy = (people: object[], v: string, diner: string) => ana('POST', `/api/groups/${gid}/import`, { people, visits: [visit([diner], v)] });
+  const diners = async (id: string) => (await ana<GroupData>('GET', `/api/groups/${gid}`)).body.visits.find((v) => v.id === id)!.diners;
+  await copy([{ id: 'x', name: 'Rosa' }], 'i1', 'x'); expect(await diners('i1')).toEqual([ids[1]]);
+  await copy([{ id: 'y', name: 'Nora' }], 'i2', 'y'); expect(await diners('i2')).toEqual([ids[2]]);
+  await copy([{ id: ids[0], name: 'Rosa' }], 'i3', ids[0]); expect(await diners('i3')).toEqual([ids[0]]);
+  // Dos que se llaman igual en la copia: la oculta de la copia es la oculta de aquí, venga en el orden que venga.
+  await copy([{ id: 'o', name: 'Rosa', active: false }, { id: 'a', name: 'Rosa', active: true }], 'i4', 'a'); expect(await diners('i4')).toEqual([ids[1]]);
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people.map((p) => p.id).sort()).toEqual([me, ...ids].sort());
+});
+
+test('en la papelera cada cual ve todo lo que puede restaurar, aunque haya cientos de otros más recientes', async () => {
+  const { gid, me } = await newGroup(ana);
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  const mine = visit([me], 'de-bea'); await save(bea, gid, mine); await bea('DELETE', `/api/groups/${gid}/visits/de-bea`);
+  const row = await db.prepare("SELECT * FROM visits WHERE id = 'de-bea'").first<Record<string, unknown>>(), who = (await ana<Me>('GET', '/api/me')).body.user!.id, cols = Object.keys(row!);
+  await db.batch(Array.from({ length: 230 }, (_, i) => db.prepare(`INSERT INTO visits (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((c) => (c === 'id' ? `a${i}` : c === 'created_by' ? who : c === 'deleted_at' ? Date.now() + 1000 + (i >> 2) : row![c])))));
+  const trash = async (c: Client, from = '') => (await c<Visit[]>('GET', `/api/groups/${gid}/trash${from}`)).body.map((v) => v.id);
+  expect(await trash(bea)).toEqual(['de-bea']);
+  // Quien administra las ve todas, de cien en cien y sin repetir.
+  const pages = [await trash(ana), await trash(ana, '?from=100'), await trash(ana, '?from=200'), await trash(ana, '?from=231')];
+  expect(pages.map((p) => p.length)).toEqual([100, 100, 31, 0]);
+  expect(new Set(pages.flat()).size).toBe(231);
+  for (const bad of ['?from=-5', '?from=x', '?from=']) expect(await trash(ana, bad)).toEqual(pages[0]);
+});
