@@ -1067,4 +1067,7 @@ test('la respuesta de una subida se ve si no hay nada posterior, también si la 
   expect(seen()[0]).toEqual([['primera', 5]]);
   a.wrote('g1', a.withVisit(at('nueva', 6)));
   expect(seen()[0]).toEqual([['nueva', 6]]);
+  // «Está en la papelera» puede llegar cuando otra pestaña ya la ha restaurado: se ve con la versión que tenía allí. Si no, se quita.
+  const gone = (version: number) => vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { if (init.method === 'GET' && path !== '/api/me') throw new TypeError('sin red'); return reply(200, init.method === 'PUT' ? { ...at('primera', version), landed: true, deleted: true } : { user, groups: [{ id: 'g1', name: 'g1', isPublic: true, role: 'member' }], devLogin: false }); });
+  for (const [version, left] of [[6, [['nueva', 6]]], [7, []]] as const) { gone(version); await a.sync(); a.saveVisit('g1', visit('v1', 'primera'), 4); await a.sync(); expect([version, seen()[0]]).toEqual([version, left]); }
 });

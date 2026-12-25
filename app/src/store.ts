@@ -411,8 +411,8 @@ function accept(tried: Pending, { v: { mine: _m, still: _s, landed, deleted, ...
   // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
   set((s) => {
     const d = s.data[tried.gid], there = d?.visits.find((x) => x.id === v.id);
-    // La respuesta llega tarde: hay otra versión posterior o, si no está a la vista ni en la cola, otra pestaña ya la subió y después se ha borrado.
-    const late = there ? there.version > v.version : !s.pending.some((p) => p.visit.id === v.id);
+    // La respuesta llega tarde: hay otra versión posterior o, si no está a la vista ni en la cola, otra pestaña ya la subió y después se ha borrado. Lo que se restaura se ve con la versión que tenía en la papelera.
+    const late = there ? there.version > v.version || (!!deleted && there.version === v.version) : !s.pending.some((p) => p.visit.id === v.id);
     return {
       ...(d && !late && { data: { ...s.data, [tried.gid]: { ...d, ...(deleted ? without(v.id) : withVisit(v))(d) } } }),
       pending: s.pending.flatMap((x) => (all && sameSave(x, tried) ? [] : same(x) ? [{ ...x, baseVersion: base }] : [x])),
