@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { extname } from 'node:path';
-const { chromium } = createRequire(import.meta.url)('playwright');
+const require = createRequire(import.meta.url), { chromium } = require('playwright'), axe = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 
 const root = mkdtempSync(`${tmpdir()}/versiones-`), here = (f) => new URL(f, import.meta.url).pathname;
 function publish(n, template) {
@@ -140,6 +140,52 @@ try {
     await page.goto(BASE); await page.waitForSelector('text=Aún no hay restaurantes'); assert.equal(await page.locator('text=Sin conexión').count(), 0);
     await page.click('[aria-label="Puntuar un restaurante"]'); await page.waitForSelector('.rate');
     await page.context().close();
+  });
+
+  // El ensayo usa la v3 de verdad, la de la raíz. El día en que se sustituya ya no estará ahí, y no habrá nada que ensayar.
+  const v3 = (f) => readFileSync(here(`../../${f}`)), swapped = (f) => readFileSync(here(`../old-address/${f}`));
+  if (/rater-v\d+'/.test(v3('sw.js'))) await step('día del cambio: quien ya usa la v3 llega a la página nueva, conserva lo guardado y puede descargarlo', async () => {
+    let changed = [];
+    const pages = createServer((req, res) => {
+      const f = new URL(req.url, 'http://x').pathname.replace(/^\/restaurant-rate\//, '') || 'index.html';
+      try { const body = changed.includes(f) ? swapped(f) : v3(f); res.writeHead(200, { 'content-type': TYPES[extname(f)], 'cache-control': 'max-age=600' }).end(body); } catch { res.writeHead(404).end(); }
+    });
+    await new Promise((ok) => pages.listen(0, ok));
+    const old = `http://localhost:${pages.address().port}/restaurant-rate/`, ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), left = [];
+    // Todo lo de fuera, cortado: ni Firebase ni la app nueva.
+    await ctx.route((u) => u.hostname !== 'localhost', (r) => { if (r.request().isNavigationRequest()) left.push(r.request().url()); return r.abort(); });
+    const page = await ctx.newPage(), isOld = (p) => p.evaluate(() => typeof buildDetail === 'function'), title = 'h1 >> text=Restaurant Rater ha cambiado de dirección';
+    page.setDefaultTimeout(10_000);
+    await page.goto(`${old}index.html`); await page.waitForFunction(() => navigator.serviceWorker.controller);
+    await page.evaluate(async () => {
+      await caches.open('otra-app'); localStorage.setItem('rater-ever-synced', '1'); localStorage.setItem('rater-auth', '1');
+      const ids = ['c-zoe', 'c-ana']; await DB.put('people', { id: ids[0], name: 'Zoe', createdAt: 1 }); await DB.put('people', { id: ids[1], name: 'Ana', createdAt: 1 });
+      await DB.put('visits', { id: 'v3-1', date: 1_700_000_000_000, restaurantName: 'Casa Vieja', category: 'Bar', city: 'Lugo', country: 'España', diners: ids, hasStarter: false, hasDessert: false, mainShared: false, starters: [], mains: [{ id: 'm1', name: 'Uno', scores: { 'c-ana': 9 } }, { id: 'm2', name: 'Dos', scores: { 'c-zoe': 7 } }], desserts: [], adjustments: {}, pricePerPerson: 12.5, note: 'á €' });
+    });
+    const stored = (p) => p.evaluate(async () => { const db = await new Promise((ok) => { const r = indexedDB.open('restaurant-rater'); r.onsuccess = () => ok(r.result); }), all = (s) => new Promise((ok) => { const r = db.transaction(s).objectStore(s).getAll(); r.onsuccess = () => ok(r.result); }); const out = [{ ...localStorage }, db.version, await all('visits'), await all('people')]; db.close(); return out; });
+    const before = await stored(page), two = await ctx.newPage();
+    await two.goto(old); assert.ok(await isOld(two));
+    // Cambiar solo index.html no llega: el service worker de la v3 sirve siempre lo guardado.
+    changed = ['index.html']; await page.goto(`${old}index.html`); await page.waitForTimeout(500); assert.ok(await isOld(page));
+    // Con los dos, basta abrirla: también cambian las demás pestañas.
+    changed = ['index.html', 'sw.js']; await page.goto(`${old}index.html`).catch(() => {});
+    for (const p of [page, two]) { await p.waitForSelector(title); await p.waitForSelector('text=queda 1 visita guardada'); }
+    assert.equal(await page.getAttribute('a', 'href'), 'https://restaurant-rater.josbla-97.workers.dev');
+    const [file] = await Promise.all([page.waitForEvent('download'), page.click('text=Descargar copia')]), copy = JSON.parse(readFileSync(await file.path(), 'utf8'));
+    const { convert } = await import('../shared/legacy.ts'), [{ visit }] = convert({ people: Object.fromEntries(copy.people.map((p) => [p.id, p])), visits: Object.fromEntries(copy.visits.map((v) => [v.id, v])) });
+    assert.deepEqual([visit.restaurant, visit.pricePerPerson, visit.mains.map((m) => [m.name, m.dinerId])], ['Casa Vieja', 12.5, [['Uno', 'c-ana'], ['Dos', 'c-zoe']]]);
+    // Ni se ha ido sola ni ha tocado nada más que las cachés de la v3. Al volver a abrirla ya no hay nada en medio.
+    assert.deepEqual([left, await stored(page), await page.evaluate(() => caches.keys()), await page.evaluate(() => navigator.serviceWorker.getRegistrations().then((r) => r.length))], [[], before, ['otra-app'], 0]);
+    await two.close(); // La dirección con la que se instaló aún puede salir de la caché del navegador: también acaba en la nueva.
+    for (const f of ['index.html', '?otra']) { await page.goto(old + f).catch(() => {}); await page.waitForSelector(title); }
+    await page.waitForSelector('text=Descargar copia');
+    await page.evaluate(axe); assert.deepEqual((await page.evaluate(() => globalThis.axe.run(document))).violations.map((v) => v.id), []);
+    // Quien no tiene nada guardado pasa directo, y sin crearle la base de la v3.
+    const fresh = await (await browser.newContext()).newPage(), gone = [];
+    await fresh.context().route((u) => u.hostname !== 'localhost', (r) => { gone.push(r.request().url()); return r.fulfill({ body: 'nueva' }); });
+    await fresh.goto(old); await fresh.waitForURL('https://restaurant-rater.josbla-97.workers.dev/'); assert.equal(gone.length, 1);
+    await fresh.goto(`${old}sw.js`); assert.deepEqual(await fresh.evaluate(() => indexedDB.databases()), []);
+    await fresh.context().close(); await ctx.close(); pages.closeAllConnections(); pages.close();
   });
   assert.deepEqual([...new Set(problems)], []);
 } finally { await browser.close(); server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); }
