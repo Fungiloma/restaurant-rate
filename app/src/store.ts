@@ -271,19 +271,13 @@ export function wrote(gid: string, change: (d: GroupData) => Partial<GroupData>)
 /** En el orden en que los da el servidor. */
 export const byName = (people: Person[]) => people.sort((a, b) => a.name.localeCompare(b.name, 'es'));
 export const without = (id: string) => ({ visits }: GroupData) => ({ visits: visits.filter((x) => x.id !== id) });
-const dropVisit = (data: State['data'], gid: string, id: string) => {
-  const d = data[gid];
-  return d ? { ...data, [gid]: { ...d, ...without(id)(d) } } : data;
-};
-const putVisit = (data: State['data'], gid: string, v: Visit) => {
-  const d = data[gid];
-  return d ? { ...data, [gid]: { ...d, visits: [...d.visits.filter((x) => x.id !== v.id), v] } } : data;
-};
+/** Una respuesta que llega tarde no tapa otra versión posterior, que pudo subir o descargar otra pestaña. */
+export const withVisit = (v: Visit) => ({ visits }: GroupData) => ({ visits: visits.some((x) => x.id === v.id && x.version > v.version) ? visits : [...visits.filter((x) => x.id !== v.id), v] });
 
 export const owner = (s: State): Owner | undefined => (s.me?.user ? { id: s.me.user.id, name: s.me.user.name } : undefined);
 export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...v }: Visit, step = 0): Draft => { const visit = cents(v); return { by: owner(state), gid, visit, baseVersion: version, step, original: visit }; };
-/** Lo que dice una visita: ni el orden de la mesa ni en el que se ha tocado cada cosa son un cambio. */
-const content = (v: VisitInput) => JSON.stringify(finished({ ...v, diners: [...v.diners].sort() }, String), (k, x) => (k === 'skipped' ? [...x].sort() : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+/** Lo que dice una visita: ni el orden de la mesa, ni en el que se ha tocado cada cosa, ni un ajuste a cero son un cambio. */
+const content = (v: VisitInput) => JSON.stringify(finished({ ...v, diners: [...v.diners].sort() }, String), (k, x) => (k === 'skipped' ? [...x].sort() : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).filter(([, y]) => k !== 'adjustments' || Object.values(y as object).some(Boolean)).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 export const unchanged = (d: Draft) => !!d.original && !d.price && content(d.visit) === content(d.original);
 /** La visita tiene ya otra versión, pero dice lo mismo que al empezar a editarla: ha pasado por la papelera. */
 export const sameAsBefore = (d: Draft, now: Visit) => !!d.original && content(editDraft(d.gid, now).visit) === content(d.original);
@@ -415,12 +409,17 @@ function accept(tried: Pending, { v: { mine: _m, still: _s, landed, deleted, ...
   // Si otra persona la ha cambiado después de entrar la mía, lo que falte por subir parte de la mía: así salta el conflicto.
   const base = landed ? tried.baseVersion + 1 : v.version, same = (x: { visit: VisitInput; baseVersion: number; by?: Owner }) => x.visit.id === v.id && x.baseVersion === tried.baseVersion && x.by?.id === tried.by?.id;
   // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
-  set((s) => ({
-    data: deleted ? dropVisit(s.data, tried.gid, v.id) : putVisit(s.data, tried.gid, v),
-    pending: s.pending.flatMap((x) => (all && sameSave(x, tried) ? [] : same(x) ? [{ ...x, baseVersion: base }] : [x])),
-    // Lo mismo si se está editando: de lo contrario, al guardar chocaría con esta misma subida.
-    ...(s.draft && same({ by: tried.by, ...s.draft }) && { draft: { ...s.draft, baseVersion: base } }),
-  }));
+  set((s) => {
+    const d = s.data[tried.gid], there = d?.visits.find((x) => x.id === v.id);
+    // La respuesta llega tarde: hay otra versión posterior o, si no está a la vista ni en la cola, otra pestaña ya la subió y después se ha borrado.
+    const late = there ? there.version > v.version : !s.pending.some((p) => p.visit.id === v.id);
+    return {
+      ...(d && !late && { data: { ...s.data, [tried.gid]: { ...d, ...(deleted ? without(v.id) : withVisit(v))(d) } } }),
+      pending: s.pending.flatMap((x) => (all && sameSave(x, tried) ? [] : same(x) ? [{ ...x, baseVersion: base }] : [x])),
+      // Lo mismo si se está editando: de lo contrario, al guardar chocaría con esta misma subida.
+      ...(s.draft && same({ by: tried.by, ...s.draft }) && { draft: { ...s.draft, baseVersion: base } }),
+    };
+  });
 }
 
 async function run(): Promise<'done' | 'more' | 'failed'> {

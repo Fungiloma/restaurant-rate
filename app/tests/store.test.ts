@@ -427,6 +427,11 @@ test('una edición sin cambios no cuenta como borrador; una de una versión ante
   const extra = { id: 'm2', name: 'x', dinerId: 'b', scores: {}, skipped: [] };
   a.set({ draft: { ...draft, visit: { ...draft.visit, mains: [...draft.visit.mains, extra] } } });
   expect(a.openDraft(a.get())).toBeNull();
+  // Mover el servicio o el precio y devolverlo a cero, tampoco. Al revés, quitarlo sí.
+  const tuned = (adjustments: VisitInput['adjustments']) => ({ ...draft, visit: { ...draft.visit, adjustments } });
+  for (const [adjustments, kept] of [[{ a: { service: 0, price: 0 } }, false], [{ a: { service: 0.5, price: 0 } }, true], [{ a: { service: 0, price: -1 } }, true]] as const) { a.set({ draft: tuned(adjustments) }); expect([adjustments, !!a.openDraft(a.get())]).toEqual([adjustments, kept]); }
+  a.set({ draft: { ...draft, original: tuned({ a: { service: 0.5, price: 0 } }).visit } });
+  expect(a.openDraft(a.get())).not.toBeNull();
   const { original: _, ...old } = draft;
   a.set({ draft: old });
   expect(a.openDraft(a.get())).not.toBeNull();
@@ -1020,4 +1025,46 @@ test('descartar lo que está sin subir quita también la edición a medias de es
     a.discardPending(a.get().pending[0]!);
     expect([a.get().pending, !!a.get().draft, !!stored().draft]).toEqual([[], stays, stays]);
   }
+});
+
+/** La pestaña `a` sube «primera» y su respuesta se queda por el camino hasta que se suelta. Desde entonces `a` no tiene red para descargar nada. */
+async function slowReply(base = 0) {
+  const a = await tab(), b = await tab();
+  if (base) saved.set('v1', { visit: visit('v1', 'original'), version: base });
+  await a.sync(); await b.sync();
+  const real = fetch; let free: (() => void) | undefined, cut = false;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (cut && init.method === 'GET') throw new TypeError('sin red');
+    const r = await real(path, init);
+    if (init.method === 'PUT' && !free) await new Promise<void>((ok) => { free = ok; });
+    return r;
+  });
+  a.saveVisit('g1', visit('v1', 'primera'), base);
+  await until(() => free);
+  const seen = () => { a.set({}); b.set({}); return [a, b].map((t) => t.groupView(t.get(), 'g1')!.visits.map((v) => [v.note, v.version])); };
+  return { a, b, seen, late: async () => { cut = true; free!(); await a.sync(); } };
+}
+
+test.each([[0, false], [4, false], [0, true], [4, true]])('la respuesta tardía de una subida (sobre la versión %i) no tapa lo que hizo después otra pestaña; borrada: %s', async (base, gone) => {
+  const { b, seen, late } = await slowReply(base);
+  b.saveVisit('g1', visit('v1', 'segunda'), base); await b.sync();
+  if (gone) { await b.api('DELETE', '/groups/g1/visits/v1'); b.wrote('g1', b.without('v1')); await b.sync(); }
+  const is = gone ? [] : [['segunda', base + 2]];
+  expect(seen()).toEqual([is, is]);
+  await late();
+  expect(seen()).toEqual([is, is]);
+  expect(stored().pending).toEqual([]);
+});
+
+test('la respuesta de una subida se ve si no hay nada posterior, también si la visita no estaba a la vista porque se acaba de restaurar', async () => {
+  const { a, seen, late } = await slowReply(4);
+  a.set((s) => ({ data: { ...s.data, g1: { ...s.data.g1!, visits: [] } } }));
+  await late();
+  expect(seen()).toEqual([[['primera', 5]], [['primera', 5]]]);
+  // Lo restaurado desde la papelera tampoco tapa una versión posterior.
+  const at = (note: string, version: number): Visit => ({ ...visit('v1', note), score: 7, version, createdBy: 'u', canEdit: true });
+  a.wrote('g1', a.withVisit(at('de la papelera', 3)));
+  expect(seen()[0]).toEqual([['primera', 5]]);
+  a.wrote('g1', a.withVisit(at('nueva', 6)));
+  expect(seen()[0]).toEqual([['nueva', 6]]);
 });
