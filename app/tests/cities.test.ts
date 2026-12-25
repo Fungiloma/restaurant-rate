@@ -155,7 +155,7 @@ test('los países escritos de otra forma se reconocen, y los que no lo son se qu
   const same: Record<string, string> = {
     'Reino Unido': 'Inglaterra|Escocia|Gales|Irlanda del Norte|UK|U.K.|the UK|Gran Bretaña|England|United Kingdom|INGLATERRA|Escocia, Reino Unido|Reino Unido (Gales)|Regne Unit', 'Estados Unidos': 'EEUU|EE.UU.|EE. UU.|E.E.U.U.|USA|U.S.A.|US|Estados Unidos de América|United States|los Estados Unidos|Estats Units',
     'Países Bajos': 'Holanda|Netherlands|The Netherlands|paises bajos', Chequia: 'República Checa|Czech Republic', 'Corea del Sur': 'Corea|South Korea', México: 'Méjico|Mexico', Tailandia: 'Thailandia|Thailand', 'Emiratos Árabes Unidos': 'Emiratos Árabes|Emiratos|EAU|UAE', Alemania: 'Germany|Alemanya', España: 'Spain|Espanya|espana',
-    Italia: 'Italy|Itàlia', Francia: 'France|França', Japón: 'Japan|Japó', Marruecos: 'Morocco|Marroc', Turquía: 'Türkiye|Turkey', 'República Dominicana': 'Rep. Dominicana', Myanmar: 'Birmania', 'República Democrática del Congo': 'Congo (Kinshasa)',
+    Italia: 'Italy|Itàlia', Francia: 'France|França', Japón: 'Japan|Japó', Marruecos: 'Morocco|Marroc', Turquía: 'Türkiye|Turkey', 'República Dominicana': 'Rep. Dominicana|R. Dominicana|R.Dominicana', Myanmar: 'Birmania', 'República Democrática del Congo': 'Congo (Kinshasa)',
   };
   for (const [name, forms] of Object.entries(same)) for (const f of [name, ...forms.split('|')]) expect([f, knownCountry(f)]).toEqual([f, name]);
   // Todos los de la lista se reconocen a sí mismos: ninguna otra forma los tapa.
