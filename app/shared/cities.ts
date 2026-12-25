@@ -13,6 +13,9 @@ export type CityRow = [city: string, region: string, country: string, ...aliases
 /** Una lista sin cortar tiene todo lo que empieza por ese prefijo. Si está cortada, hay otra para cada prefijo más largo. */
 export const MAX_ROWS = 80;
 export const MIN_QUERY = 2, MAX_PREFIX = 30;
+/** Las de la lista del móvil que se dicen con dos letras: la tabla del servidor empieza en tres. */
+const SHORT: CityRow[] = [['Nueva York', '', 'Estados Unidos', 'ny'], ['Ciudad de México', '', 'México', 'df'], ['Hong Kong', '', 'Hong Kong', 'hk'], ['Ea', 'Bizkaia', 'España', 'ea']];
+export const shortRows = (text: string) => SHORT.filter((r) => r[3] === cityKey(text));
 
 // Se busca con cada letra: normalizar miles de nombres cada vez se notaría en un móvil.
 interface Forms { own: string; short: string; others: string[] }

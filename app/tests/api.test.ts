@@ -5,6 +5,7 @@ import app from '../worker/index.ts';
 import { placeKey, places } from '../src/lib.ts';
 import { sha256 } from '../worker/auth.ts';
 import type { GroupData, InviteInfo, Me, Person, Visit } from '../shared/types.ts';
+import { cityKey } from '../shared/cities.ts';
 import { norm } from '../shared/visit.ts';
 
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
@@ -717,9 +718,19 @@ test('una ciudad que no está en la lista: corregirla vale, y una edición atras
   expect(places(await all())).toHaveLength(1);
   // Solo cambiar cómo está escrita también se guarda.
   expect((await edit('l1', 'Vila-Lejos', {}, 8)).body).toMatchObject({ city: 'Vila-Lejos', version: 9 });
-  // La versión anterior del servidor guardaba la forma de las demás visitas: repetir una subida suya no es un conflicto.
-  await db.batch(["UPDATE visits SET city = 'VILA LEJOS' WHERE id = 'l1'", "UPDATE visit_history SET snapshot = json_set(snapshot, '$.city', 'VILA LEJOS') WHERE visit_id = 'l1' AND version = 9"].map((q) => db.prepare(q)));
-  expect(await edit('l1', 'Vila-Lejos', {}, 8)).toMatchObject({ status: 200, body: { version: 9, mine: true } });
+  // Aunque se perdiera la respuesta de la edición anterior: choca y, al repetir aquella, el móvil sabe que era suya y sube esta encima.
+  for (const country of ['España', 'Narnía']) {
+    const id = `t-${country}`;
+    await copied(id, 'Casa Dos', 'Aldea', country).run();
+    const send = (city: string, base: number, land = country) => edit(id, city, { restaurant: 'Casa Dos', country: land }, base);
+    expect((await send('Aldea Fría', 7)).body.version).toBe(8);
+    for (const [city, land] of [['aldea fria', country], ['Aldea-Fría', country], ...(country === 'España' ? [] : [['Aldea Fría', 'Narnia']])] as const) expect([city, (await send(city, 7, land)).status]).toEqual([city, 409]);
+    expect(await send('Aldea Fría', 7)).toMatchObject({ status: 200, body: { version: 8, mine: true } });
+    expect((await send('Aldea Fria', 8)).body).toMatchObject({ city: 'Aldea Fria', version: 9 });
+    // Tampoco se da por subida si después ha habido otra versión.
+    expect((await send('ALDEA FRIA', 7)).status).toBe(409);
+    expect(await send('Aldea Fría', 7)).toMatchObject({ status: 200, body: { version: 9, landed: true } });
+  }
 });
 
 test('con operaciones al azar y a la vez, cada restaurante queda en un sitio por ciudad, dos distintos nunca se juntan y nadie toca lo ajeno', async () => {
@@ -1012,4 +1023,67 @@ test('en la papelera cada cual ve todo lo que puede restaurar, aunque haya cient
   expect(pages.map((p) => p.length)).toEqual([100, 100, 31, 0]);
   expect(new Set(pages.flat()).size).toBe(231);
   for (const bad of ['?from=-5', '?from=x', '?from=']) expect(await trash(ana, bad)).toEqual(pages[0]);
+});
+
+test('eliminar a un comensal a la vez que se guarda, se cambia o se importa una visita suya no deja a nadie que no existe', async () => {
+  const add = async (name: string) => { const id = crypto.randomUUID(); await owner('POST', '/api/groups/fundadores/people', { id, name }); return id; };
+  const remove = (id: string) => owner('DELETE', `/api/groups/fundadores/people/${id}`), exists = async (id: string) => !!(await db.prepare('SELECT 1 FROM people WHERE id = ?').bind(id).first());
+  const ghosts = () => db.prepare("SELECT count(*) AS n FROM visits v, json_each(v.data, '$.diners') d WHERE NOT EXISTS (SELECT 1 FROM people WHERE id = d.value AND group_id = v.group_id)").first<number>('n');
+  // La visita entra después de pedir que se elimine: gana la visita, y sus invitaciones siguen.
+  let zoe = await add('Zoe');
+  await owner('POST', '/api/groups/fundadores/invites', { personId: zoe });
+  expect(await amid(() => save(owner, 'fundadores', visit(['p1', zoe])), () => remove(zoe))).toMatchObject({ status: 409, body: { error: expect.stringContaining('Tiene visitas') } });
+  expect([await exists(zoe), await db.prepare('SELECT count(*) AS n FROM invites WHERE person_id = ?').bind(zoe).first('n')]).toEqual([true, 1]);
+  // Al revés: se elimina mientras se guarda una visita nueva o se le añade a una que ya estaba.
+  const v = visit(['p1']);
+  await save(owner, 'fundadores', v);
+  for (const [id, base] of [[crypto.randomUUID(), 0], [v.id, 1]] as const) {
+    zoe = await add(`Zoe ${base}`);
+    expect(await amid(() => remove(zoe), () => save(owner, 'fundadores', visit(['p1', zoe], id), base))).toMatchObject({ status: 400, body: { error: 'Hay comensales que no son del grupo' } });
+    expect(await exists(zoe)).toBe(false);
+  }
+  expect((await db.prepare('SELECT version FROM visits WHERE id = ?').bind(v.id).first<number>('version'))).toBe(1);
+  // Al importar se dice, y al repetirlo entra con quien falta.
+  zoe = await add('Zoe 2');
+  const copy = { people: [{ id: 'p1', name: 'p1' }, { id: zoe, name: 'Zoe 2' }], visits: [visit(['p1'], 'imp1'), visit(['p1', zoe], 'imp2')] };
+  expect(await amid(() => remove(zoe), () => owner('POST', '/api/groups/fundadores/import', copy))).toMatchObject({ status: 409, body: { error: expect.stringContaining('Importa otra vez') } });
+  expect(await ghosts()).toBe(0);
+  expect((await owner('POST', '/api/groups/fundadores/import', copy)).body).toEqual({ people: 1, visits: 1 });
+  expect([await ghosts(), (await db.prepare('PRAGMA foreign_key_check').all()).results]).toEqual([0, []]);
+});
+
+test('a la vez que entra alguien con el mismo nombre, ni volver a mostrar ni importar dejan dos iguales', async () => {
+  const add = (name: string) => owner('POST', '/api/groups/fundadores/people', { id: crypto.randomUUID(), name }), active = async (name: string) => (await guest<GroupData>('GET', '/api/groups/fundadores')).body.people.filter((p) => p.active && p.name === name).length;
+  await owner('PUT', '/api/groups/fundadores/people/p3/active', { active: false });
+  const real = db;
+  /** Hace `other` justo antes de escribir en `people`. */
+  const before = async <T,>(other: () => Promise<unknown>, f: () => Promise<T>) => {
+    db = new Proxy(real, { get: (t, k) => (k === 'prepare' ? (q: string) => { const s = t.prepare(q); return !/^UPDATE people SET deleted_at/.test(q) ? s : { bind: (...a: unknown[]) => ({ run: async () => { db = real; await other(); return s.bind(...a).run(); } }) }; } : (t as any)[k].bind(t)) });
+    try { return await f(); } finally { db = real; }
+  };
+  const show = () => owner('PUT', '/api/groups/fundadores/people/p3/active', { active: true });
+  expect((await before(() => add('p3'), show)).status).toBe(409);
+  expect(await active('p3')).toBe(1);
+  // Que entre otra persona no lo impide.
+  await owner('PATCH', '/api/groups/fundadores/people/p3', { name: 'Leo' });
+  expect((await before(() => add('Mar'), show)).status).toBe(204);
+  expect([await active('Leo'), (await show()).status, (await owner('PUT', '/api/groups/fundadores/people/nadie/active', { active: true })).status]).toEqual([1, 204, 404]);
+  const copy = { people: [{ id: 'z1', name: 'Zoe' }, { id: 'y1', name: 'Yago' }], visits: [visit(['z1', 'y1'], 'zv')] };
+  expect((await amid(() => add('Zoe'), () => owner('POST', '/api/groups/fundadores/import', copy))).status).toBe(409);
+  expect((await owner('POST', '/api/groups/fundadores/import', copy)).status).toBe(200);
+  expect([await active('Zoe'), await active('Yago'), (await all()).filter((v) => v.id === 'zv').length]).toEqual([1, 1, 1]);
+});
+
+test('las siglas de dos letras se reconocen igual que en la lista del móvil', async () => {
+  const list = (JSON.parse(readFileSync(new URL('../public/ciudades.json', import.meta.url), 'utf8')) as { cities: string[][] }).cities;
+  const short = list.flatMap(([city, , country, ...forms]) => [city!, ...forms].filter((f) => cityKey(f!).length < 3).map((f) => ({ said: f!, city: city!, country: country || 'España' })));
+  expect(short.map((s) => s.said).sort()).toEqual(['Ea', 'df', 'hk', 'ny']);
+  // La tabla empieza en tres letras y en cada fila solo lleva las formas que empiezan así.
+  await cityTable(['nue', [['Nueva York', '', 'Estados Unidos', 'nueva york city']]]);
+  for (const { said, city, country } of short) {
+    expect((await guest('GET', `/api/cities?q=${said.toUpperCase()}`)).body).toMatchObject([{ city, country }]);
+    for (const form of [said.toUpperCase(), city]) expect((await save(owner, 'fundadores', visit(['p1'], undefined, { restaurant: `En ${city}`, city: form, country }))).body.city).toBe(city);
+    expect((await save(owner, 'fundadores', visit(['p1'], undefined, { city: said, country: 'Francia' }))).body.city).toBe(said);
+  }
+  expect(places((await all()).filter((v) => v.restaurant.startsWith('En ')))).toHaveLength(short.length);
 });
