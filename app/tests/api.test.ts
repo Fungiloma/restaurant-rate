@@ -490,7 +490,7 @@ test('expulsar quita el acceso, conserva las notas y no deja volver con un enlac
   const { body } = await ana<GroupData>('GET', `/api/groups/${gid}`);
   expect(body.visits[0]).toMatchObject({ id: v.id, score: 8, diners: [me, pid] });
   expect(body.people.find((p) => p.id === pid)).toMatchObject({ linked: false, active: true });
-  expect((await expel(ana, pid)).status).toBe(404);
+  expect((await expel(ana, pid)).status).toBe(204);
 
   // Con una invitación nueva recupera su sitio.
   expect((await bea('POST', `/api/invites/${await link(ana, gid)}`, { personId: pid })).status).toBe(200);
@@ -874,4 +874,84 @@ test('volver a mostrar a alguien no deja dos comensales con el mismo nombre', as
   expect((await active('p3', true)).status).toBe(409);
   await owner('PATCH', '/api/groups/fundadores/people/p3', { name: 'Otro' });
   expect((await active('p3', true)).status).toBe(204);
+});
+
+test('repetir lo que ya está hecho se da por hecho, y a quien no tiene permiso se le responde como siempre', async () => {
+  const { gid } = await newGroup(ana), stranger = await login('Zoe');
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  await founder('POST', `/api/invites/${await link(ana, gid)}`, {});
+  const people = async () => (await ana<GroupData>('GET', `/api/groups/${gid}`)).body.people;
+  const pid = (await people()).find((p) => p.name === 'Bea')!.id, id = crypto.randomUUID(), none = crypto.randomUUID();
+  await ana('POST', `/api/groups/${gid}/people`, { id, name: 'Nadie' });
+  const twice = async (who: Client, method: string, path: string, body?: object) => [(await who(method, path, body)).status, (await who(method, path, body)).status];
+  // Eliminar a un comensal. Con cuenta, sigue sin poderse.
+  expect(await twice(ana, 'DELETE', `/api/groups/${gid}/people/${id}`)).toEqual([204, 204]);
+  expect((await ana('DELETE', `/api/groups/${gid}/people/${pid}`)).status).toBe(409);
+  // Expulsar. La repetición también anula las invitaciones, como dice el aviso, y quien administra sigue a salvo.
+  expect((await ana('POST', `/api/groups/${gid}/people/${pid}/expel`)).status).toBe(204);
+  const token = await link(ana, gid);
+  expect((await ana('POST', `/api/groups/${gid}/people/${pid}/expel`)).status).toBe(204);
+  expect((await guest('GET', `/api/invites/${token}`)).status).toBe(410);
+  expect((await ana('POST', `/api/groups/${gid}/people/${none}/expel`)).status).toBe(404);
+  // Salir, también quien después sigue viendo el grupo por ser fundador. A quien nunca ha estado se le responde igual que si no existe.
+  expect(await twice(founder, 'POST', `/api/groups/${gid}/leave`)).toEqual([204, 204]);
+  for (const g of [gid, 'no-existe']) for (const who of [bea, stranger]) expect(await twice(who, 'POST', `/api/groups/${g}/leave`)).toEqual([204, 204]);
+  expect((await guest('POST', `/api/groups/${gid}/leave`)).status).toBe(401);
+  expect((await ana('POST', `/api/groups/${gid}/leave`)).status).toBe(400);
+  expect((await people()).map((p) => [p.name, p.linked])).toEqual([['Ana', true], ['Bea', false], ['Founder', false]]);
+  // Borrar el grupo: solo a quien lo administraba se le dice que ya está. Los demás no distinguen borrado, ajeno e inexistente.
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, { personId: pid });
+  expect((await bea('DELETE', `/api/groups/${gid}`)).status).toBe(403);
+  expect(await twice(ana, 'DELETE', `/api/groups/${gid}`)).toEqual([204, 204]);
+  for (const who of [bea, stranger, founder]) for (const g of [gid, 'no-existe']) expect(await who('DELETE', `/api/groups/${g}`)).toMatchObject({ status: 404, body: { error: 'Ese grupo no existe o ya no estás en él' } });
+  expect((await guest('DELETE', `/api/groups/${gid}`)).status).toBe(401);
+  expect((await ana<Me>('GET', '/api/me')).body.groups.map((g) => g.id)).toEqual(['fundadores']);
+});
+
+test('se dice en qué grupos solo está esa persona, que son los que se borran con su cuenta', async () => {
+  const { gid } = await newGroup(ana), { gid: shared } = await newGroup(ana);
+  await bea('POST', `/api/invites/${await link(ana, shared)}`, {});
+  const alone = async (who: Client) => (await who<Me>('GET', '/api/me')).body.groups.filter((g) => g.alone).map((g) => g.id);
+  expect(await alone(ana)).toEqual([gid]);
+  for (const who of [bea, founder, owner, guest]) expect(await alone(who)).toEqual([]);
+  // El de los fundadores no se borra nunca, aunque solo quede una persona.
+  await founder('DELETE', '/api/me');
+  expect(await alone(owner)).toEqual([]);
+  await ana('DELETE', '/api/me');
+  expect((await owner('GET', `/api/groups/${gid}`)).status).toBe(404);
+  expect((await bea('GET', `/api/groups/${shared}`)).status).toBe(200);
+});
+
+test('al importar, lo que ya está en el grupo se salta aunque venga estropeado; una visita nueva que no vale, no', async () => {
+  const people = [{ id: 'x1', name: 'Uno' }, { id: 'x2', name: 'Dos' }], copy = ['i1', 'i2', 'i3'].map((id) => visit(['x1', 'x2'], id));
+  const send = (who: Client, gid: string, visits: object[], more: object = {}) => who('POST', `/api/groups/${gid}/import`, { people, visits, ...more });
+  // El mismo fichero en dos grupos: en el segundo, todo lleva el identificador derivado.
+  await send(owner, 'fundadores', copy);
+  const { gid } = await newGroup(ana);
+  await send(ana, gid, copy);
+  const broken = [{ ...copy[0], city: '' }, { id: 'i2', date: 'x', restaurantName: 'De la v3', diners: ['nadie'] }, { id: 'i3' }], fine = visit(['x1'], 'i4');
+  for (const [who, g] of [[owner, 'fundadores'], [ana, gid]] as const) {
+    const [first] = (await who<GroupData>('GET', `/api/groups/${g}`)).body.visits.filter((v) => v.id === 'i1' || g === gid);
+    await who('DELETE', `/api/groups/${g}/visits/${first!.id}`);
+    const before = await db.prepare('SELECT id, data, version FROM visits WHERE group_id = ? ORDER BY id').bind(g).all();
+    expect((await send(who, g, [...broken, fine], { check: true })).body).toEqual({ people: 0, visits: 1, trashed: [first!.id] });
+    // Tampoco importan los comensales que ya no estén en la copia, ni uno sin nombre, si solo salen en lo que se salta.
+    expect((await send(who, g, broken, { people: [{ id: 'x1', name: '' }, { id: 'otro' }] })).body).toEqual({ people: 0, visits: 0, trashed: [first!.id] });
+    // Una nueva que no vale sigue parando todo, y también si falta alguien.
+    expect((await send(who, g, [...broken, fine, { ...copy[0], id: 'i5', city: '' }])).body.error).toBe('No se ha importado nada. «Casa Montaña»: Falta la ciudad');
+    expect((await send(who, g, [...broken, fine, visit(['x1', 'otro'], 'i6')], { people: [...people, { id: 'otro' }] })).body.error).toBe('No se ha importado nada. «Casa Montaña»: Falta algún comensal en la copia');
+    expect((await send(who, g, [...broken, fine])).body).toMatchObject({ people: 0, visits: 1 });
+    expect((await db.prepare("SELECT id, data, version FROM visits WHERE group_id = ? AND json_array_length(data, '$.diners') = 2 ORDER BY id").bind(g).all()).results).toEqual(before.results);
+  }
+  // Una visita repetida en la copia vale o no vale igual vaya junta o por partes.
+  expect((await send(owner, 'fundadores', [visit(['x1'], 'i7'), { id: 'i7' }])).status).toBe(400);
+  // La derivada sigue siendo la misma aunque el identificador original quede libre.
+  await db.batch(['DELETE FROM visit_history', "DELETE FROM visits WHERE group_id = 'fundadores'"].map((q) => db.prepare(q)));
+  expect((await send(ana, gid, copy)).body).toMatchObject({ people: 0, visits: 0 });
+});
+
+test('un conflicto no dice que ha sido otra persona: puede ser la misma', async () => {
+  const v = visit(['p1']);
+  await save(owner, 'fundadores', v); await save(owner, 'fundadores', { ...v, note: 'Entró y se descartó' }, 1);
+  expect(await save(owner, 'fundadores', { ...v, note: 'Otra vez' }, 1)).toMatchObject({ status: 409, body: { error: 'Esta visita ha cambiado desde que la abriste' } });
 });

@@ -97,13 +97,14 @@ const toVisit = (r: VisitRow, user: User | null, a: Access): Visit => ({
 
 async function listGroups(db: D1Database, user: User | null): Promise<GroupSummary[]> {
   const { results } = await db.prepare(`
-    SELECT g.id, g.name, g.is_public, m.role, (SELECT 1 FROM memberships x JOIN groups b ON b.id = x.group_id WHERE b.is_public = 1 AND x.user_id = ?1) AS founder
+    SELECT g.id, g.name, g.is_public, m.role, (SELECT 1 FROM memberships x JOIN groups b ON b.id = x.group_id WHERE b.is_public = 1 AND x.user_id = ?1) AS founder,
+      g.is_public = 0 AND m.role IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships x WHERE x.group_id = g.id AND x.user_id <> ?1) AS alone
     FROM groups g LEFT JOIN memberships m ON m.group_id = g.id AND m.user_id = ?1
     WHERE g.deleted_at IS NULL AND (g.is_public = 1 OR m.role IS NOT NULL OR founder = 1)`)
-    .bind(user?.id ?? '').all<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number | null }>();
+    .bind(user?.id ?? '').all<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number | null; alone: number }>();
   // Primero el público y después los propios.
   results.sort((a, b) => b.is_public - a.is_public || Number(!a.role) - Number(!b.role) || byName(a, b));
-  return results.map((g) => ({ id: g.id, name: g.name, isPublic: !!g.is_public, role: g.role ?? (g.founder ? 'founder' : 'guest') }));
+  return results.map((g) => ({ id: g.id, name: g.name, isPublic: !!g.is_public, role: g.role ?? (g.founder ? 'founder' : 'guest'), ...(!!g.alone && { alone: true }) }));
 }
 
 // ── Ciudades ────────────────────────────────────────────────────────────────
@@ -220,7 +221,11 @@ app.patch('/api/groups/:gid', async (c) => {
   return c.body(null, 204);
 });
 
+// Aquí y en lo que sigue, repetir lo que ya está hecho se da por hecho: el móvil lo repite si se perdió la respuesta.
 app.delete('/api/groups/:gid', async (c) => {
+  // De un grupo borrado solo lo sabe quien lo administraba. A los demás se les responde como siempre.
+  const gone = c.var.user && await c.env.DB.prepare("SELECT 1 FROM groups g JOIN memberships m ON m.group_id = g.id WHERE g.id = ? AND g.deleted_at IS NOT NULL AND m.user_id = ? AND m.role = 'owner'").bind(c.req.param('gid'), c.var.user.id).first();
+  if (gone) return c.body(null, 204);
   const { group } = await requireOwner(c.env.DB, c.var.user, c.req.param('gid'));
   if (group.isPublic) stop(403, 'Este grupo no se puede borrar');
   await c.env.DB.prepare('UPDATE groups SET deleted_at = ? WHERE id = ?').bind(Date.now(), group.id).run();
@@ -228,11 +233,13 @@ app.delete('/api/groups/:gid', async (c) => {
 });
 
 app.post('/api/groups/:gid/leave', async (c) => {
-  const { group, owner, user } = await requireMember(c.env.DB, c.var.user, c.req.param('gid'));
-  if (owner) stop(400, 'Administras este grupo: bórralo en lugar de salir');
-  await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM memberships WHERE group_id = ? AND user_id = ?').bind(group.id, user.id),
-    c.env.DB.prepare('UPDATE people SET user_id = NULL WHERE group_id = ? AND user_id = ?').bind(group.id, user.id),
+  const user = need(c.var.user), gid = c.req.param('gid'), db = c.env.DB;
+  const role = await db.prepare('SELECT m.role FROM memberships m JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL WHERE m.group_id = ? AND m.user_id = ?').bind(gid, user.id).first<string>('role');
+  if (role === 'owner') stop(400, 'Administras este grupo: bórralo en lugar de salir');
+  // Quien no está ya ha salido. Es la misma respuesta para un grupo ajeno y para uno que no existe.
+  if (role) await db.batch([
+    db.prepare('DELETE FROM memberships WHERE group_id = ? AND user_id = ?').bind(gid, user.id),
+    db.prepare('UPDATE people SET user_id = NULL WHERE group_id = ? AND user_id = ?').bind(gid, user.id),
   ]);
   return c.body(null, 204);
 });
@@ -282,7 +289,7 @@ app.delete('/api/groups/:gid/people/:pid', async (c) => {
     db.prepare('DELETE FROM invites WHERE group_id = ? AND person_id = ?').bind(group.id, pid),
     db.prepare('DELETE FROM people WHERE id = ? AND group_id = ? AND user_id IS NULL').bind(pid, group.id),
   ]);
-  if (!r!.meta.changes) stop(409, 'Tiene cuenta en el grupo y no se puede borrar');
+  if (!r!.meta.changes && await db.prepare('SELECT 1 FROM people WHERE id = ? AND group_id = ?').bind(pid, group.id).first()) stop(409, 'Tiene cuenta en el grupo y no se puede borrar');
   return c.body(null, 204);
 });
 
@@ -290,8 +297,8 @@ app.delete('/api/groups/:gid/people/:pid', async (c) => {
 app.post('/api/groups/:gid/people/:pid/expel', async (c) => {
   const db = c.env.DB, pid = c.req.param('pid');
   const { group } = await requireOwner(db, c.var.user, c.req.param('gid'));
-  const m = await db.prepare('SELECT m.user_id, m.role FROM people p JOIN memberships m ON m.group_id = p.group_id AND m.user_id = p.user_id WHERE p.id = ? AND p.group_id = ?').bind(pid, group.id).first<{ user_id: string; role: 'owner' | 'member' }>();
-  if (!m) return stop(404, 'Esa persona no tiene cuenta en el grupo');
+  const m = await db.prepare('SELECT p.user_id, m.role FROM people p LEFT JOIN memberships m ON m.group_id = p.group_id AND m.user_id = p.user_id WHERE p.id = ? AND p.group_id = ?').bind(pid, group.id).first<{ user_id: string | null; role: 'owner' | 'member' | null }>();
+  if (!m) return stop(404, 'No existe esa persona');
   if (m.role === 'owner') stop(403, 'No se puede expulsar a quien administra el grupo');
   await db.batch([
     db.prepare('DELETE FROM memberships WHERE group_id = ? AND user_id = ?').bind(group.id, m.user_id),
@@ -328,34 +335,40 @@ app.post('/api/groups/:gid/import', async (c) => {
   const db = c.env.DB;
   const a = await requireMember(db, c.var.user, c.req.param('gid'));
   const file = parse(z.object({
-    people: z.array(z.object({ id: z.string().min(1).max(64), name: z.string().trim().min(1).max(60) })).max(500),
+    people: z.array(z.looseObject({ id: z.string().min(1).max(64) })).max(500),
     visits: z.array(z.looseObject({ id: z.string().min(1).max(64) })).max(2000),
     check: z.boolean().optional(),
   }), await c.req.json().catch(() => stop(400, 'El archivo no es una copia válida')));
-  const roster = Object.fromEntries(file.people.map((p) => [p.id, p]));
-  const visits: VisitInput[] = [], bad: string[] = [];
-  const lost = 'Falta algún comensal en la copia', gone = (v: Record<string, unknown>) => Array.isArray(v.diners) && v.diners.some((d) => !Object.hasOwn(roster, String(d)));
-  for (const v of file.visits) {
-    try { visits.push('restaurantName' in v ? convert({ visits: { [v.id]: v as unknown as LegacyVisit }, people: roster })[0]!.visit : tidy(visitSchema.parse(v))); }
-    catch (e) { bad.push(`«${String(v.restaurantName ?? v.restaurant ?? '') || v.id}»: ${gone(v) ? lost : (e instanceof z.ZodError && e.issues[0]?.message) || 'Datos no válidos'}`); }
-  }
 
   // Si el identificador ya es de otro grupo, se deriva uno propio y estable: repetir la importación no duplica.
-  const derived = new Map(await Promise.all([...file.people, ...visits].map(async ({ id }) => [id, (await sha256(`${a.group.id}:${id}`)).slice(0, 32)] as const)));
+  const derived = new Map(await Promise.all([...file.people, ...file.visits].map(async ({ id }) => [id, (await sha256(`${a.group.id}:${id}`)).slice(0, 32)] as const)));
   const both = (xs: { id: string }[]) => JSON.stringify(xs.flatMap((x) => [x.id, derived.get(x.id)]));
   const { results: people } = await db.prepare('SELECT id, group_id, name FROM people WHERE group_id = ? OR id IN (SELECT value FROM json_each(?))').bind(a.group.id, both(file.people)).all<{ id: string; group_id: string; name: string }>();
-  const { results: rows } = await db.prepare('SELECT id, group_id, deleted_at FROM visits WHERE id IN (SELECT value FROM json_each(?))').bind(both(visits)).all<{ id: string; group_id: string; deleted_at: number | null }>();
+  const { results: rows } = await db.prepare('SELECT id, group_id, deleted_at FROM visits WHERE id IN (SELECT value FROM json_each(?))').bind(both(file.visits)).all<{ id: string; group_id: string; deleted_at: number | null }>();
   const own = (table: { id: string; group_id: string }[], id: string) => (table.some((r) => r.id === id && r.group_id !== a.group.id) ? derived.get(id)! : id);
+  /** Lo que ya hay en este grupo con ese identificador o con el derivado. */
+  const mine = <T extends { id: string; group_id: string }>(table: T[], id: string) => table.find((r) => r.group_id === a.group.id && (r.id === id || r.id === derived.get(id)));
+
+  // Lo que ya está se salta sin mirar cómo viene: puede estar estropeado en la copia y arreglado aquí.
+  const trashed = new Set<string>(), fresh = file.visits.filter((v) => { const there = mine(rows, v.id); if (there?.deleted_at) trashed.add(there.id); return !there; });
+  // De quien ya está vale el nombre de aquí. A quien no lo tiene se le trata como si faltara: solo importa si sale en una visita nueva.
+  const roster = new Map(file.people.flatMap((p) => { const name = nameSchema.safeParse(p).data?.name ?? mine(people, p.id)?.name; return name ? [[p.id, { id: p.id, name }] as const] : []; }));
+  const bad: string[] = [];
+  const visits: VisitInput[] = [];
+  const lost = 'Falta algún comensal en la copia', gone = (v: Record<string, unknown>) => Array.isArray(v.diners) && v.diners.some((d) => !roster.has(String(d)));
+  for (const v of fresh) {
+    try { visits.push('restaurantName' in v ? convert({ visits: { [v.id]: v as unknown as LegacyVisit }, people: Object.fromEntries(roster) })[0]!.visit : tidy(visitSchema.parse(v))); }
+    catch (e) { bad.push(`«${String(v.restaurantName ?? v.restaurant ?? '') || v.id}»: ${gone(v) ? lost : (e instanceof z.ZodError && e.issues[0]?.message) || 'Datos no válidos'}`); }
+  }
   const here = people.filter((p) => p.group_id === a.group.id);
   const ids = new Map<string, string>();
   const now = Date.now(), sql: D1PreparedStatement[] = [];
-  const trashed = new Set<string>();
   let newPeople = 0, newVisits = 0;
   // Cada comensal del grupo se empareja una sola vez, primero por identificador: dos que se llaman igual en la copia siguen siendo dos.
   const free = [...here];
   const take = (ok: (h: (typeof here)[number]) => boolean) => { const i = free.findIndex(ok); return i < 0 ? undefined : free.splice(i, 1)[0]; };
   const incoming = [];
-  for (const p of new Map(file.people.map((x) => [x.id, x])).values()) { const id = own(people, p.id); incoming.push({ p, id, match: take((h) => h.id === id) }); }
+  for (const p of roster.values()) incoming.push({ p, id: own(people, p.id), match: take((h) => h.id === mine(people, p.id)?.id) });
   for (const { p, id, match } of incoming) {
     const person = match ?? take((h) => sameName(h.name, p.name));
     ids.set(p.id, person?.id ?? id);
@@ -368,9 +381,8 @@ app.post('/api/groups/:gid/import', async (c) => {
   const plate = (p: VisitInput['mains'][number]) => ({ ...p, scores: keys(p.scores), skipped: p.skipped.map(to), ...(p.dinerId ? { dinerId: to(p.dinerId) } : {}) });
   for (const v of visits) {
     const id = own(rows, v.id);
-    const there = rows.find((r) => r.id === id);
-    if (there?.deleted_at) trashed.add(id);
-    if (there) continue;
+    // Repetida en la propia copia: vale la primera.
+    if (rows.some((r) => r.id === id)) continue;
     rows.push({ id, group_id: a.group.id, deleted_at: null });
     if (!v.diners.every((d) => ids.has(d))) { bad.push(`«${v.restaurant}»: ${lost}`); continue; }
     const m: VisitInput = { ...v, id, diners: v.diners.map(to), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) };
@@ -536,7 +548,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
         return c.json({ ...answer(old), mine: !!mine });
       }
       if (!canEdit(old, a.user, a)) stop(403, 'Solo puede editarla quien la creó o quien administra el grupo');
-      if (old.version !== body.baseVersion && !await untouched(db, v.id, body.baseVersion, old.version)) stop(409, 'Otra persona ha cambiado esta visita');
+      if (old.version !== body.baseVersion && !await untouched(db, v.id, body.baseVersion, old.version)) stop(409, 'Esta visita ha cambiado desde que la abriste');
       const [r] = await db.batch([
         db.prepare('UPDATE visits SET restaurant = ?, category = ?, city = ?, country = ?, visited_at = ?, score = ?, data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND deleted_at IS NULL')
           .bind(...fields, now, v.id, old.version),
@@ -554,7 +566,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
     }
     return c.json(answer((await rowById(db, a.group.id, v.id))!), old ? 200 : 201);
   };
-  return await write() ?? await write() ?? stop(409, 'Otra persona ha cambiado esta visita');
+  return await write() ?? await write() ?? stop(409, 'Esta visita ha cambiado desde que la abriste');
 });
 
 for (const [action, from, method] of [['delete', 'IS NULL', 'delete'], ['restore', 'IS NOT NULL', 'post']] as const) {
