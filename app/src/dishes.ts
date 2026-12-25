@@ -2,7 +2,7 @@ import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { plateScore } from '../shared/scoring.ts';
 import { byScore, mean, norm, placeKey } from './lib.ts';
 import { clean, core, type Course, CURED, FAMILIES, familiesOf, plain, RICE } from './families.ts';
-import { spell, stem } from './foods.ts';
+import { spell, stem as root } from './foods.ts';
 import { proper, WRITTEN } from './typos.ts';
 
 export interface Dish { key: string; name: string; score: number; visit: Visit; families: string[]; /** Visitas de las que es la media. */ visits: number }
@@ -38,6 +38,8 @@ export function familiesIn(all: Dish[]) {
 /** Una familia guardada con el nombre que tenía antes. */
 export const currentFamily = (label: string) => (label === 'Arroces' ? RICE : label === 'Jamón y cecina' ? CURED : label);
 
+/** Al buscar, una misma forma también para las grafías que en el nombre del plato no hace falta juntar. */
+const stem = (w: string) => root(spell(w));
 const EMPTY = 'a al con da de del di e el en la las los o por su un una unas unos y'.split(' ');
 /** Las palabras que dicen algo; si no hay ninguna, todas. */
 const words = (text: string) => { const all = text.split(' ').filter(Boolean), full = all.filter((w) => !EMPTY.includes(w)); return full.length ? full : all; };
@@ -70,7 +72,7 @@ function find(list: Item[], { text, family, asked, rest, said: phrased }: Return
   const ranked = list.map(({ d, text: name, said, raw, stems, starts }) => {
     // «cone» no es «con», ni «verd» es «verde», ni «pat» el singular de «patés», ni «smashe» es «smash»: aún se está escribiendo.
     const cut = (q: string, w: string) => w === `${q}e` || q === `${w}e` || (w === `${q}es` && !/[aeiou][nlrdzsj]$/.test(q)) || (w !== q && EMPTY.includes(w));
-    const whole = ({ q, x }: Asked) => stems.some((w, i) => (w === x && !cut(q, raw[i]!)) || (x === 'maki' && w.endsWith(x)));
+    const whole = ({ x, partial }: Asked) => stems.some((w, i) => (w === x && !cut(partial, spell(raw[i]!))) || (x === 'maki' && w.endsWith(x)));
     const begun = (a: Asked) => whole(a) || raw.some((w, i) => w.startsWith(a.q) || stems[i]!.startsWith(a.partial));
     const of = family?.labels.some((l) => d.families.includes(l)), written = name.includes(` ${text}`), all = asked.every(begun);
     // Con la familia abierta, lo de fuera tiene que llevarlo escrito seguido: «Tarta de zanahoria con crema de queso» no es «tarta de queso».
@@ -83,8 +85,10 @@ function find(list: Item[], { text, family, asked, rest, said: phrased }: Return
 }
 /** Si hay platos que empiezan por lo buscado, son los que compiten: «Tacos de solomillo» no le quita el puesto a un solomillo. Si no hay ninguno, todos. */
 const compete = ({ hits, also, led }: Found) => (led.length ? { hits: led, also: [...also, ...hits.filter((d) => !led.includes(d))] } : { hits, also });
-/** Sin resultados se prueba sin cantidades («ración de croquetas») y sin el «de» a medio escribir («pizza d»). */
-const tries = (text: string) => { const cut = text.lastIndexOf(' '); return [...new Set([text, core(text), ...(EMPTY.some((w) => w.startsWith(text.slice(cut + 1))) ? [text.slice(0, Math.max(0, cut))] : [])])].filter(Boolean).map(ask); };
+/** Dice algo del plato: ni «ración» ni lo que se queda en «brocheta de» o en «de» lo dicen. */
+const says = (ws: string[]) => !ws.every((w) => EMPTY.includes(w) || /^(medi[oa]|racion(es)?|porcion(es)?|trozos?|tapas?|platos?|\d+)$/.test(w)) && !(EMPTY.includes(ws.at(-1)!) && words(core(`${ws.join(' ')} x`)).length === 1);
+/** Sin resultados se prueba sin cantidades («ración de croquetas») y sin el «de» a medio escribir («pizza d»), si aún queda algo. */
+const tries = (text: string) => { const cut = text.lastIndexOf(' '); return [...new Set([text, core(text), ...(EMPTY.some((w) => w.startsWith(text.slice(cut + 1))) ? [text.slice(0, Math.max(0, cut))] : [])])].filter((t) => t && (t === text || !t.split(' ').every((w) => EMPTY.includes(w)))).map(ask); };
 function seek(list: Item[], asks: ReturnType<typeof tries>): Found | null {
   for (const t of asks) { const found = find(list, t); if (found?.hits.length || found?.also.length) return found; }
   return null;
@@ -92,13 +96,13 @@ function seek(list: Item[], asks: ReturnType<typeof tries>): Found | null {
 /** «Croquetas pepe»: en cada restaurante, las palabras que lleva su nombre pueden sobrar para el plato. Se quitan las menos posibles y siempre queda alguna, porque aquí se buscan platos. `whole`: solo cuentan enteras. */
 function shared(list: Item[], text: string, whole: boolean): Found {
   const all = text.split(' '), places = new Map<string, Item[]>(), hits = new Set<Dish>(), also = new Set<Dish>(), led = new Set<Dish>();
-  const stems = all.map(stem), ready = new Map<string, ReturnType<typeof tries>>(), asks = (t: string) => { const a = ready.get(t) ?? tries(t); ready.set(t, a); return a; };
+  const stems = all.map(root), ready = new Map<string, ReturnType<typeof tries>>(), asks = (t: string) => { const a = ready.get(t) ?? tries(t); ready.set(t, a); return a; };
   for (const it of list) { const k = placeKey(it.d.visit); places.set(k, [...(places.get(k) ?? []), it]); }
   for (const items of places.values()) {
-    const names = items[0]!.place, spare = all.map((_, i) => i).filter((i) => !EMPTY.includes(all[i]!) && names.some((n) => stem(n) === stems[i] || (!whole && n.startsWith(all[i]!)))).slice(0, 5);
+    const names = items[0]!.place, spare = all.map((_, i) => i).filter((i) => !EMPTY.includes(all[i]!) && names.some((n) => root(n) === stems[i] || (!whole && n.startsWith(all[i]!)))).slice(0, 5);
     const sets = Array.from({ length: 2 ** spare.length - 1 }, (_, n) => spare.filter((_, i) => (n + 1) & (1 << i))).sort((a, b) => a.length - b.length);
     for (const drop of sets) {
-      const rest = all.filter((_, i) => !drop.includes(i)), found = rest.every((w) => EMPTY.includes(w)) ? null : seek(items, asks(rest.join(' ')));
+      const rest = all.filter((_, i) => !drop.includes(i)), found = says(rest) ? seek(items, asks(rest.join(' '))) : null;
       if (found) { found.hits.forEach((d) => hits.add(d)); found.also.forEach((d) => also.add(d)); found.led.forEach((d) => led.add(d)); break; }
     }
   }
