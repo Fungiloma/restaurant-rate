@@ -81,7 +81,7 @@ if (undead.length) console.log(`Visitas que la v3 da por borradas y siguen en la
 // ── Identificadores propios para lo que choca con otro grupo ──
 const G = 'fundadores', ownIds = [...new Set(o['own-ids']!.split(',').map((x) => x.trim()).filter(Boolean))];
 const unknownIds = ownIds.filter((id) => !rows.some((r) => r.visit.id === id) && !Object.values(db.people).some((p) => p.id === id));
-if (unknownIds.length) throw new Error(`En --own-ids hay identificadores que no están en la copia: ${unknownIds.join(', ')}`);
+if (unknownIds.length) console.log(`En --own-ids hay identificadores que no están en esta copia. No se usan: ${unknownIds.join(', ')}`);
 /** El mismo que les daría «Importar copia» (worker/index.ts). */
 const own = (id: string) => (ownIds.includes(id) ? createHash('sha256').update(`${G}:${id}`).digest('base64url').slice(0, 32) : id);
 const keys = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, x]) => [own(k), x]));

@@ -214,7 +214,10 @@ INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_a
     expect(await all("SELECT json_extract(h.snapshot, '$.id') AS id FROM visit_history h JOIN visits v ON v.id = h.visit_id WHERE group_id = 'fundadores' ORDER BY 1")).toEqual([{ id: 'v1' }, { id: 'v2' }]);
     expect(await all('PRAGMA foreign_key_check')).toEqual([]);
   }
-  expect(() => run(mixed, '--own-ids=a,nada')).toThrow(/no están en la copia: nada/);
+  // Lo que se quitó de la copia se avisa y no impide seguir.
+  const { sql, out } = run(mixed, '--own-ids=a,nada');
+  expect(out).toContain('no están en esta copia. No se usan: nada\n');
+  expect(sql).toBe(sql.replaceAll('nada', ''));
 });
 
 test('--replace exige una dirección para las invitaciones, y tiene que valer', () => {
