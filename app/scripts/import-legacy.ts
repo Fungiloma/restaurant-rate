@@ -36,6 +36,13 @@ const fixes = checked.data;
 const lost = Object.keys(fixes).filter((id) => !db.visits[id]);
 if (lost.length) throw new Error(`Hay arreglos para visitas que no existen: ${lost.join(', ')}`);
 
+// ── Comensales: uno sin nombre o sin identificador no se puede copiar ──
+const nameless = Object.entries(db.people).filter(([, p]) => ![p?.id, p?.name].every((x) => typeof x === 'string' && x.trim())).map(([key, p]) => {
+  const seated = Object.entries(db.visits).filter(([id, v]) => [fixes[id]?.diners ?? v?.diners].flat().some((d) => d === key || (!!d && d === p?.id))).map(([id, v]) => `${id} (${v?.restaurantName ?? 'sin nombre'})`);
+  return `${key}: ${!p ? 'está vacío' : typeof p.id === 'string' && p.id.trim() ? 'no tiene nombre' : `no tiene identificador (${p.name ?? 'ni nombre'})`}. ${seated.length ? `Sale en ${seated.join('; ')}` : 'No sale en ninguna visita'}`;
+});
+if (nameless.length) throw new Error(`Hay ${nameless.length} comensales que no valen. Se corrigen o se quitan en "people" en la copia:\n${nameless.join('\n')}`);
+
 // ── Visitas: si alguna no vale, se dice cuál y por qué ──
 z.config(z.locales.es());
 const rows: ReturnType<typeof convert> = [], wrong: string[] = [], strangers: string[] = [];

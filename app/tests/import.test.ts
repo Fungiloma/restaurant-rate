@@ -84,6 +84,13 @@ test('una lista estropeada se dice en qué visita y campo está, y --fix la arre
   expect(() => run({ ...legacy(), visits: { v1: null } })).toThrow(/v1 \(sin nombre\): /);
 });
 
+test('un comensal nulo, sin nombre o sin identificador se nombra, con las visitas en las que sale', () => {
+  const { a } = legacy().people, with_ = (b: unknown) => ({ ...legacy({ diners: ['a', 'b'] }), people: { a, b } }) as never;
+  for (const [b, why] of [[null, 'está vacío'], [{ id: 'b' }, 'no tiene nombre'], [{ id: 'b', name: ' ' }, 'no tiene nombre'], [{ name: 'Bea' }, 'no tiene identificador (Bea)'], [{ id: 7, name: 'Bea' }, 'no tiene identificador (Bea)']] as const)
+    expect(() => run(with_(b)), why).toThrow(new RegExp(`Hay 1 comensales que no valen[^]*b: ${why.replace(/[()]/g, '\\$&')}\\. Sale en v1 \\(Uno\\)`));
+  expect(() => run({ ...legacy(), people: { ...legacy().people, z: null } } as never)).toThrow(/z: está vacío\. No sale en ninguna visita/);
+});
+
 test('avisa de los comensales que no están en la copia', () => {
   const odd = legacy({ mainShared: true, diners: ['a', 'zz'] });
   const { out } = run(odd, '--accept-changes');
