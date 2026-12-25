@@ -1140,7 +1140,7 @@ await run(async () => {
     await sheet('Uno'); await page.fill('dialog input', 'Unai'); await page.click('dialog >> text=Guardar'); await page.click('dialog [aria-label=Cerrar]'); await sheet('Dos'); await page.fill('dialog input', 'Dosi'); await go();
     assert.equal(await page.inputValue('dialog input'), 'Dosi'); await page.waitForSelector('li >> text=Unai'); await page.click('dialog [aria-label=Cerrar]');
     for (const p of (await call(page, 'GET', `/groups/${gid}`)).body.people.filter((p) => !p.isMe)) await call(page, 'DELETE', `/groups/${gid}/people/${p.id}`);
-    await page.reload(); await page.waitForSelector('.tabs'); await plus(page); await fill(page, 'Casa Lenta'); await next(page); await adding('text=¿Falta alguien? >> input');
+    await page.reload(); await page.waitForFunction((gid) => stored().data[gid].people.length === 1, gid); await plus(page); await fill(page, 'Casa Lenta'); await next(page); await adding('text=¿Falta alguien? >> input');
     // Y quien llega se pone detrás: los demás no cambian de sitio.
     assert.deepEqual(await page.locator('.chips .chip').allTextContents(), ['Nora', 'Uno', 'Dos']);
     await page.fill('text=¿Falta alguien? >> input', 'Ada'); await page.click('text="Añadir"'); await page.waitForSelector('text=3 comensales');
