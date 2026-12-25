@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
-import { bestByPlace, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
-import { bestAndWorst, fmt, fmtDelta, norm, places, tone } from '../src/lib.ts';
+import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
+import { bestAndWorst, fmt, fmtDelta, groupBy, norm, places, tone } from '../src/lib.ts';
 import { ALIMENTOS, CRUCES } from './alimentos.ts';
 import { CARTAS } from './cartas.ts';
 import { INOCUAS, NUCLEOS } from './inocuas.ts';
@@ -19,7 +19,7 @@ const one = (name: string, category = 'Bar') => dishes(data(visit('X', { categor
 
 test('cada plato va a su familia, lo escriba cada uno como lo escriba', () => {
   const cases: [string, string[]][] = [['Cheeseburger', ['Hamburguesas']], ['Smash La Preferida', ['Hamburguesas']], ['Ternera 🍔', ['Hamburguesas']], ['Hamburguesa curry/pollo', ['Hamburguesas']], ['Tiramisu', ['Tiramisú']], ['Tarta queso', ['Tarta de queso']], ['Tarta de la abuela', ['Otras tartas']], ['Croquetón de jamón', ['Croquetas']],
-    ['Espaguetis a la chabonara', ['Carbonara', 'Pasta']], ['Pizza carbonara', ['Pizzas']], ['Paella valenciana', ['Arroces']], ['Arroz con leche', []], ['Mortadella con pizza', []], ['Costillas', ['Costillas']], ['Paella de costilla', ['Arroces']], ['Croqueta de chuleta', ['Croquetas']], ['Zambiriñas', ['Vieiras y zamburiñas']], ['Bocata tortilla francesa', []]];
+    ['Espaguetis a la chabonara', ['Carbonara', 'Pasta']], ['Pizza carbonara', ['Pizzas']], ['Paella valenciana', ['Arroces y fideuás']], ['Arroz con leche', []], ['Mortadella con pizza', []], ['Costillas', ['Costillas']], ['Paella de costilla', ['Arroces y fideuás']], ['Croqueta de chuleta', ['Croquetas']], ['Zambiriñas', ['Vieiras y zamburiñas']], ['Bocata tortilla francesa', []]];
   for (const [name, families] of cases) expect([name, one(name)]).toEqual([name, families]);
 });
 
@@ -39,11 +39,11 @@ test('en ninguna de las listas de prueba cae un plato en una familia ajena', () 
   expect(cases.filter((c) => c.families && !c.is).length).toBeLessThan(5);
 });
 
-test('la pasta se reconoce por cualquiera de sus formas, y los tallarines de un asiático no lo son', () => {
+test('la pasta se reconoce por cualquiera de sus formas', () => {
   const of = (names: string, category?: string) => [...new Set(names.split('|').map((n) => `${one(n, category)}`))];
-  const shapes = 'Spaghettoni|Mezze maniche|Mezzi rigatoni|Pennette|Bavette|Bigoli|Scialatielli|Conchiglioni|Capellini|Fagottini|Sacchetti|Sacottini|Saquitos|Fiocchi|Fetuchini|Tagliattelle|Tortiglioni|Crespelle|Nidos|Medallones de pasta';
+  const shapes = 'Spaghettoni|Mezze maniche|Mezzi rigatoni|Pennette|Bavettine|Bigoli|Scialatielli|Conchiglioni|Capellini|Fagottini|Sacchetti|Sacottini|Saquitos|Fiocchi|Fetuchini|Tagliattelle|Tortiglioni|Crespelle|Nidos|Medallones de pasta';
   for (const names of [shapes, shapes.replace(/(?=\||$)/g, ' con trufa')]) for (const kind of ['Bar', 'Italiana', 'Pizzería']) expect([kind, of(names, kind)]).toEqual([kind, ['Pasta']]);
-  expect(of('Fagottini de pera y queso|Sacchetti de pera|Fiocchi de pera|Saquitos de pasta rellenos de pera|Saquitos de queso|Nidos de tagliatelle|Crespelle de espinacas y ricotta|Conchiglioni rellenos de carne|Bavette al pesto|Tallarines con gambas')).toEqual(['Pasta']);
+  expect(of('Fagottini de pera y queso|Sacchetti de pera|Fiocchi de pera|Saquitos de pasta rellenos de pera|Saquitos de queso|Nidos de tagliatelle|Crespelle de espinacas y ricotta|Conchiglioni rellenos de carne|Bavette al pesto|Tallarines a la boloñesa')).toEqual(['Pasta']);
   // Las mismas palabras, cuando dicen otra cosa.
   expect(of('Bavette de ternera|Bavette de angus|Bavette a la brasa|Saquitos de hojaldre|Saquitos crujientes de langostinos|Saquitos de pasta filo|Nidos de patata|Nido de golondrina|Medallones de solomillo|Medallones de merluza|Crespelle de chocolate|Tallarines chinos|Lasaña de berenjena sin pasta')).toEqual(['']);
   expect(of('Lasaña de berenjena sin pasta|Lasaña sin pasta de calabacín', 'Pizzería')).toEqual(['']);
@@ -51,6 +51,63 @@ test('la pasta se reconoce por cualquiera de sus formas, y los tallarines de un 
     expect([kind, of('Tallarines|Tallarines fritos con pollo|Wok de tallarines|Tallarines de arroz|Fideos|Fideos fritos|Noodles|Noodles con gambas|Saquitos', kind)]).toEqual([kind, ['']]);
     expect([kind, of('Pad thai|Tallarines pad thai', kind), of('Tallarines al curry|Fideos al curry|Noodles al curry', kind)]).toEqual([kind, ['Pad thai'], ['Curry']]);
   }
+});
+
+test('un nombre que en cada cocina es una cosa va a su familia, y en la duda a ninguna', () => {
+  const cases: [kinds: string, families: string, names: string][] = [
+    // Tallarines, fideos y vermicelli: solo son pasta en una italiana o si lo dice la salsa.
+    ['Peruana|Otro|Bar|Vegetariana', '', 'Tallarines|Tallarines saltados|Tallarines fritos con ternera|Tallarines verdes|Tallarines con gambas|Fideos con almejas|Vermicelli|Vermicelli de arroz|Nidos de tallarines|Tallarines con salsa japonesa'],
+    ['Italiana|Pizzería', '', 'Tallarines fritos con ternera|Tallarines con soja|Fideos chinos|Sopa de fideos'],
+    ['Italiana|Pizzería', 'Pasta', 'Tallarines|Tallarines con gambas|Tallarines con verduras salteadas|Tallarines con setas fritas|Fideos|Vermicelli|Nidos de tallarines|Bavette|Bavette con gambas'],
+    ['Peruana|Otro|Bar|Italiana', 'Pasta', 'Tallarines al pesto|Tallarines a la boloñesa|Tallarines cuatro quesos|Fideos a la boloñesa|Vermicelli alle vongole|Bavette al pesto|Bavette alle vongole|Bavettine'],
+    // La bavette de una francesa es carne.
+    ['Francesa|Bar|Otro', '', 'Bavette|Bavettes|Bavette a la chalota|Bavette con trufa'], ['Italiana', '', 'Bavette a la chalota|Bavette alla griglia|Bavette de ternera'],
+    // Un harumaki es un rollito.
+    ['Japonesa|Sushi|Bar', '', 'Harumaki|Haru maki|Haru-makis de verduras|Rollitos haru maki'], ['Japonesa|Bar', 'Sushi', 'Maki de atún|Futomaki'],
+    ['Española|Bar|Italiana|Otro', 'Empanadas', 'Empanadillas|Empanadillas fritas|Empanadillas de atún fritas|Empanadillas de pisto y huevo frito|Empanadillas con verduras a la plancha'],
+    ['Española|Bar|Italiana|Otro', 'Pasta', 'Raviolis fritos|Raviolis de ricotta con salvia frita|Raviolis de ricotta a la plancha|Raviolis con espárragos a la plancha'], ['Italiana|Pizzería', 'Pasta', 'Raviolis a la plancha'],
+    ['China|Japonesa|Tailandesa', 'Gyozas y dumplings', 'Empanadillas fritas|Empanadillas de atún fritas|Raviolis fritos'], ['Bar|Italiana', 'Gyozas y dumplings', 'Empanadillas chinas fritas|Raviolis japoneses|Raviolis coreanos'],
+    // A secas, en una pastelería son dulces; con apellido, lo de siempre.
+    ['Pastelería', '', 'Macarrones|Pasta|Tigres|Quesadillas|Nidos'], ['Pastelería', 'Pasta', 'Macarrones con tomate|Pasta al pesto'], ['Turca|Griega', '', 'Nidos|Saquitos'], ['Brasileña', '', 'Pastel de queso'], ['Brasileña', 'Tarta de queso', 'Tarta de queso'],
+    ['Francesa|Japonesa|Colombiana', '', 'Tortilla'], ['Francesa|Japonesa|Colombiana|Bar', 'Tortilla de patata', 'Tortilla de patata|Tortilla española|Pincho de tortilla'], ['Bar', 'Tortilla de patata', 'Tortilla'],
+  ];
+  const found = cases.flatMap(([kinds, families, names]) => kinds.split('|').flatMap((k) => names.split('|').map((n) => [k, n, families, one(n, k)!.join(', ')])));
+  expect(found.filter(([, , families, is]) => is !== families)).toEqual([]);
+});
+
+test('en una hamburguesería o una pizzería, ni un artículo ni un ingrediente suelto dicen que sea otro plato', () => {
+  const houses = [['Hamburguesería', 'Hamburguesas'], ['Pizzería', 'Pizzas']] as const;
+  const own = 'La Teriyaki|La Cochinillo|La Frita|La Raclette|La Berenjena|Melanzane|Alcachofas|Salchicha|Berenjena|Huevo|Teriyaki|Raclette|Provolone|Verduras|Merluza|La Brisket|El Campero|La Milanesa|La Secreto|La Kebab|La Costilla|La Nachos|La Doble Teriyaki|Berenjena y queso|Bacon y guacamole|Salchicha picante|La Raclette de Pepe|La Frita cubana';
+  const other = 'Las patatas|Patatas|Fritas|El steak tartar|El perrito|El sándwich|La sopa|Los huevos rotos|Huevos con patatas|Berenjena rebozada|La Berenjena rebozada|Merluza al horno|Melanzane alla parmigiana|Pollo teriyaki|Teriyaki de pollo|Cochinillo asado|El cochinillo asado|El cachopo|Pan|El postre|Gazpacho|Haru maki|Guacamole con nachos';
+  for (const [kind, house] of houses) {
+    expect(own.split('|').filter((n) => one(n, kind)!.join() !== house)).toEqual([]);
+    expect(other.split('|').filter((n) => one(n, kind)!.includes(house))).toEqual([]);
+    for (const [n, family] of [['Las costillas', 'Costillas'], ['La ensalada', 'Ensaladas'], ['La tarta de queso', 'Tarta de queso'], ['Los nachos', 'Nachos'], ['Las alitas', 'Alitas']]) expect([n, one(n!, kind)]).toEqual([n, [family]]);
+  }
+});
+
+test('los entrantes y los postres de una hamburguesería o una pizzería van como en cualquier otro sitio', () => {
+  const starters = 'Pollo crispy|Calamares|Gambas|Jamón|Pulpo|Mejillones|Carbonara|Alitas|La Torre|Berenjena'.split('|');
+  const of = (category: string) => starters.map((n) => [n, dishes(data(visit('X', { category, starters: [plate(n, { a: 7, b: 7 })] })))[0]!.families]);
+  for (const kind of ['Hamburguesería', 'Pizzería']) expect(of(kind)).toEqual(of('Bar'));
+  expect(of('Hamburguesería').slice(0, 2)).toEqual([['Pollo crispy', ['Pollo rebozado']], ['Calamares', ['Calamares y chipirones']]]);
+});
+
+test('la fideuá está en «Arroces y fideuás», que se abre por cualquiera de los dos nombres y por el de antes', () => {
+  const all = menu('Paella', 'Fideuá de marisco', 'Arroz negro', 'Croquetas'), rice = ['Paella', 'Fideuá de marisco', 'Arroz negro'];
+  for (const q of ['arroz', 'Arroces', 'fideuá', 'fideuà', 'fideuas', 'Arroces y fideuás']) expect([q, searchDishes(all, q).hits.map((d) => d.name)]).toEqual([q, rice]);
+  expect(familiesIn(all)).toEqual(['Arroces y fideuás']);
+  expect([currentFamily('Arroces'), currentFamily('Pizzas'), currentFamily('')]).toEqual(['Arroces y fideuás', 'Pizzas', '']);
+});
+
+test('una ciudad escrita de dos formas se llama igual en cualquier orden', () => {
+  const at = (city: string, restaurant = city) => visit(restaurant, { city }), label = (vs: Visit[]) => groupBy(vs, (v) => v.city).map((g) => g.label);
+  const vs = [at('Aldea Rara', 'A'), at('aldea rara', 'B'), at('Aldea-Rara', 'C')];
+  expect(label(vs)).toEqual(label([...vs].reverse()));
+  // Por sitios cuentan también todas sus visitas: es el mismo nombre que por visitas.
+  const more = [at('Aldea Rara', 'A'), at('aldea rara', 'A'), at('aldea rara', 'A'), at('Aldea Rara', 'B')].map((v, i) => ({ ...v, visitedAt: 9 - i })) as Visit[], extra = [...more, { ...at('aldea rara', 'A'), visitedAt: 1 } as Visit];
+  expect(groupBy(places(extra), (p) => p.latest.city, (p) => p.visits.map((v) => v.city)).map((g) => g.label)).toEqual(label(extra));
+  expect(label(extra)).toEqual(['aldea rara']);
 });
 
 test('nombres corrientes que se quedaban sin familia', () => {
@@ -87,16 +144,16 @@ test('lo que sigue al núcleo, y la cocina del sitio, pueden convertirlo en otra
     ['Hamburguesería','Hamburguesas','Jamón y queso|Carbonara|Pollo crujiente|La Brava|Gilda|Crispy chicken'],['Hamburguesería','','Smash potatoes|Costillas de maíz|Corn ribs|Jamón asado'],['Hamburguesería','Costillas','Costillas BBQ'],['Hamburguesería','Tarta de queso','Cheesecake'],
     ['Bar','','Tacos de pescado|Taco de atún|Tacos de salmón marinado|Tacos de queso manchego|Tacos de solomillo'],['Bar','Tacos','Tacos de pescado estilo Baja|Tacos|Tacos de cochinita'],['Mexicana','Tacos','Tacos de pescado|Taco de atún|Tacos de queso'],
     ['Bar','Tarta de queso','Tarta La Viña|Tarta de queso La Viña|Tarta vasca|Tarta de Idiazábal|Tarta de Cabrales|Cheesecake|Tarta estilo La Viña|Tarta de la Viña'],
-    ['Bar','Gyozas y dumplings','Raviolis a la plancha|Raviolis al vapor|Raviolis fritos|Raviolis pekineses|Empanadillas a la plancha|Empanadillas al vapor|Empanadillas fritas|Empanadillas pekinesas|Empanadillas de cerdo al vapor'],['China','Gyozas y dumplings','Raviolis de cerdo|Empanadillas|Empanadillas de gambas|Ravioli de carne'],
+    ['Bar','Gyozas y dumplings','Raviolis a la plancha|Raviolis al vapor|Raviolis pekineses|Empanadillas a la plancha|Empanadillas al vapor|Empanadillas pekinesas|Empanadillas de cerdo al vapor|Empanadillas japonesas fritas|Empanadillas gyoza'],['China','Gyozas y dumplings','Raviolis de cerdo|Empanadillas|Empanadillas de gambas|Ravioli de carne'],
     ['Bar','','Smash potatoes|Costillas de maíz|Ribs de maíz|Tallarines de sepia|Tallarines de calamar|Tallarinas|Jamón al horno|Jamón braseado|Tarta de trigueros|Tarta de langostinos|Tarta de cecina|Espaguetis de calabacín|Canelón de aguacate|Arroz con mango|Arroz cremoso con leche|Arroz c/ leche|Arroz con dulce de leche|Macarrón de pistacho|Coulant de foie|Coulant de morcilla|Calamares del campo|Arroz meloso con mango|Arròs amb llet'],
-    ['Bar','Pasta','Calamarata|Calamarata con marisco'],['Bar','Ramen','Tonkotsu'],['Bar','Croquetas','Tabla de croquetas'],['Bar','Alitas','Alita de pollo'],['Bar','Pollo rebozado','Pollo empanado'],['Bar','Sushi','Hot maki'],['Bar','Pizzas','Pizzetta'],['Bar','Arroces','Paellita|Arroz con leche de coco'],['Bar','Otras tartas','Tarta de caramelo salado|Tarta de chocolate con caramelo salado'],
+    ['Bar','Pasta','Calamarata|Calamarata con marisco'],['Bar','Ramen','Tonkotsu'],['Bar','Croquetas','Tabla de croquetas'],['Bar','Alitas','Alita de pollo'],['Bar','Pollo rebozado','Pollo empanado'],['Bar','Sushi','Hot maki'],['Bar','Pizzas','Pizzetta'],['Bar','Arroces y fideuás','Paellita|Arroz con leche de coco'],['Bar','Otras tartas','Tarta de caramelo salado|Tarta de chocolate con caramelo salado'],
     ['Bar', '', 'Pizza dulce|Croquetas de arroz con leche|Croquetas de plátano|Tarta campera|Torrija salada|Flan de verduras|Dim sum de chocolate|Canelón de piña|Risotto de trigo|Sushi burger|Bao relleno de chocolate|Tacos de sandía|Quesadilla herreña|Tortilla de patata dulce|Bravas de yuca|Ensalada de frutos rojos|Empanadillas de cabello de ángel|Jamones asados|Cecina de atún|Pulpitos de gominola|Rabas de pollo|Gambas vegetales|Vieiras de nabo|Mejillones veganos|Tigres de chocolate|Ostras de monte|Chuletón de la huerta|Entrecot de coliflor|Costillas de mazorca|Alitas de setas|Pollo crujiente vegano|Kebab dulce'],
     ['Bar', 'Tarta de queso', 'Tarta tres quesos|Tarta de tres quesos'], ['Mexicana', '', 'Tortillas'], ['Bar', 'Pizzas', 'Pizza vegetal'],
   ];
   const found = cases.flatMap(([kind, families, names]) => names.split('|').map((n) => [kind, n, families, one(n, kind)!.join(', ')]));
   expect(found.map(([kind, n, , is]) => [kind, n, is])).toEqual(found.map(([kind, n, families]) => [kind, n, families]));
-  // Lo que no es un principal puede ser una pizza para compartir: ni una cosa ni la otra.
-  expect(dishes(data(visit('X', { category: 'Pizzería', starters: [plate('Carbonara', { a: 7, b: 7 }), plate('Gambas al ajillo', { a: 6, b: 6 })] }))).map((d) => d.families)).toEqual([[], ['Gambas y langostinos']]);
+  // Lo que no es un principal va como en cualquier otro sitio.
+  expect(dishes(data(visit('X', { category: 'Pizzería', starters: [plate('Carbonara', { a: 7, b: 7 }), plate('Gambas al ajillo', { a: 6, b: 6 })] }))).map((d) => d.families)).toEqual([['Carbonara', 'Pasta'], ['Gambas y langostinos']]);
 });
 
 test('una palabra abre la familia solo si la nombra; si es más concreta, busca lo escrito', () => {
@@ -197,7 +254,7 @@ test('en una hamburguesería, un principal con nombre propio es una hamburguesa'
   expect(one('Alitas', 'Hamburguesería')).toEqual(['Alitas']);
   expect(one('Maialona', 'Pizzería')).toEqual(['Pizzas']);
   for (const other of ['Piadina de jamón', 'Panzerotti', 'Bistecca alla fiorentina', 'Medallones de rabo de toro', 'Pinchos morunos', 'Medio pollo', '1/2 pollo', 'Pollo al ast', 'Salchipapas', 'Perro caliente', 'Reuben', 'Lobster roll', 'Bolitas de queso']) for (const kind of ['Hamburguesería', 'Pizzería']) expect([other, one(other, kind)]).toEqual([other, []]);
-  for (const other of ['Tarta salada', 'Sándwich club', 'Patatas con queso', 'Aros de cebolla', 'Brocheta de pollo', 'Pollo asado', 'Salmón a la plancha', 'Salsa carbonara', 'Perrito caliente', 'Provolone', 'Pan de pizza con ajo']) for (const kind of ['Hamburguesería', 'Pizzería']) expect([other, one(other, kind)]).toEqual([other, []]);
+  for (const other of ['Tarta salada', 'Sándwich club', 'Patatas con queso', 'Aros de cebolla', 'Brocheta de pollo', 'Pollo asado', 'Salmón a la plancha', 'Salsa carbonara', 'Perrito caliente', 'Provolone al horno', 'Pan de pizza con ajo']) for (const kind of ['Hamburguesería', 'Pizzería']) expect([other, one(other, kind)]).toEqual([other, []]);
   expect(one('Nachos', 'Pizzería')).toEqual(['Nachos']);
   for (const own of ['Cuatro quesos', 'Margarita', 'Trufada']) expect([own, one(own, 'Pizzería')]).toEqual([own, ['Pizzas']]);
   expect(one('La Torre')).toEqual([]);

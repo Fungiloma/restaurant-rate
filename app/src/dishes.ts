@@ -1,7 +1,7 @@
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { plateScore } from '../shared/scoring.ts';
 import { byScore, mean, norm, placeKey } from './lib.ts';
-import { clean, core, FAMILIES, familiesOf } from './families.ts';
+import { clean, core, FAMILIES, familiesOf, RICE } from './families.ts';
 import { spell, stem } from './foods.ts';
 
 export interface Dish { key: string; name: string; score: number; visit: Visit; families: string[]; /** Visitas de las que es la media. */ visits: number }
@@ -34,6 +34,9 @@ export function familiesIn(all: Dish[]) {
   return [...places].filter(([, p]) => p.size > 1).sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0], 'es')).map(([label]) => label);
 }
 
+/** Una familia guardada con el nombre que tenía antes. */
+export const currentFamily = (label: string) => (label === 'Arroces' ? RICE : label);
+
 const EMPTY = 'a al con da de del di e el en la las los o por su un una unas unos y'.split(' ');
 /** Las palabras que dicen algo; si no hay ninguna, todas. */
 const words = (text: string) => { const all = text.split(' ').filter(Boolean), full = all.filter((w) => !EMPTY.includes(w)); return full.length ? full : all; };
@@ -41,7 +44,7 @@ const phrase = (ws: string[]) => ` ${ws.map(stem).join(' ')} `;
 
 /** Lo que nombra una familia entera: su propio nombre, que es el de su botón, y estos otros. Lo más concreto («paella», «solomillo») no está: se busca tal cual. */
 const NAMES = [...[...new Set(FAMILIES.map(({ label }) => label)), 'Carbonara', 'Curry'].map((l) => [l, l]),
-  ['burger', 'Hamburguesas'], ['🍔', 'Hamburguesas'], ['cheesecake', 'Tarta de queso'], ['tarta', 'Otras tartas', 'Tarta de queso'], ['pastel', 'Otras tartas', 'Tarta de queso'], ['tortilla española', 'Tortilla de patata'], ['bravas', 'Patatas bravas'], ['dumplings', 'Gyozas y dumplings'], ['ribs', 'Costillas'], ['wings', 'Alitas']].map(([name, ...labels]) => ({ name: phrase(words(clean(name!))), labels }));
+  ['arroz', RICE], ['fideuá', RICE], ['burger', 'Hamburguesas'], ['🍔', 'Hamburguesas'], ['cheesecake', 'Tarta de queso'], ['tarta', 'Otras tartas', 'Tarta de queso'], ['pastel', 'Otras tartas', 'Tarta de queso'], ['tortilla española', 'Tortilla de patata'], ['bravas', 'Patatas bravas'], ['dumplings', 'Gyozas y dumplings'], ['ribs', 'Costillas'], ['wings', 'Alitas']].map(([name, ...labels]) => ({ name: phrase(words(clean(name!))), labels }));
 
 /**
  * «Hamburguesa» encuentra también «Cheeseburger», porque nombra la familia; «carbonara» no trae las demás pastas.
@@ -53,7 +56,9 @@ export function searchDishes(all: Dish[], query: string): { hits: Dish[]; also: 
     const asked = words(text), family = NAMES.find(({ name }) => phrase(words(core(text))).startsWith(name));
     const rest = asked.filter((q) => !family?.name.includes(` ${stem(q)} `) && !(family && EMPTY.includes(q)));
     const ranked = list.map(({ d, text: name, said, raw, stems }) => {
-      const whole = (q: string) => { const x = stem(q); return stems.some((w) => w === x || (x === 'maki' && w.endsWith(x))); };
+      // «cone» no es «con», ni «verd» es «verde»: aún se está escribiendo.
+      const cut = (q: string, w: string) => w === `${q}e` || (w === `${q}es` && /[^aeiou]{2}$/.test(q)) || (w !== q && EMPTY.includes(w));
+      const whole = (q: string) => { const x = stem(q); return stems.some((w, i) => (w === x && !cut(q, raw[i]!)) || (x === 'maki' && w.endsWith(x))); };
       const begun = (q: string) => whole(q) || raw.some((w, i) => w.startsWith(q) || stems[i]!.startsWith(spell(q)));
       const of = family?.labels.some((l) => d.families.includes(l)), written = name.includes(` ${text}`), all = asked.every(begun);
       // Con la familia abierta, lo de fuera tiene que llevarlo escrito seguido: «Tarta de zanahoria con crema de queso» no es «tarta de queso».

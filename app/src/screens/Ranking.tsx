@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
-import { bestByPlace, dishes, familiesIn, searchDishes, type Dish } from '../dishes.ts';
+import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes, type Dish } from '../dishes.ts';
 import { byScore, fmt, groupBy, mean, norm, placeKey, places, plural, spot, type Place } from '../lib.ts';
 import { focusOn, link } from '../router.ts';
 import { Empty, Icon, Score, Segmented } from '../ui.tsx';
@@ -31,7 +31,7 @@ export function Ranking({ data }: { data: GroupData }) {
   const [country, setCountry] = useState<string>(saved.country ?? '');
   const [q, setQ] = useState<string>(saved.q ?? '');
   const [f, setF] = useState<typeof NONE>(saved.f ?? NONE);
-  const [family, setFamily] = useState<string>(saved.family ?? '');
+  const [family, setFamily] = useState<string>(currentFamily(saved.family ?? ''));
   const [all, setAll] = useState<boolean>(saved.all ?? false);
   const [open, setOpen] = useState<boolean>(saved.open ?? false);
   useEffect(() => history.replaceState({ ...history.state, ranking: { gid: data.group.id, tab, country, q, f, open, family, all } }, ''), [tab, country, q, f, open, family, all]);
@@ -51,11 +51,13 @@ export function Ranking({ data }: { data: GroupData }) {
   const inZone = (v: Visit) => !f.zone || (nation ? spot(v.country) === spot(f.zone) : zoneOf(v.country, v.city).name === f.zone);
   const labels = (vs: Visit[], by: (v: Visit) => string) => groupBy(vs, by).map((g) => g.label).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
   const zones = labels(data.visits, (v) => v.country).flatMap((c) => [c, ...labels(data.visits.filter((v) => spot(v.country) === spot(c)), (v) => zoneOf(v.country, v.city).name).filter((z) => spot(z) !== spot(c)).map((z) => `\u2003${z}`)]);
-  const select = (key: keyof typeof NONE, label: string, options: string[]) => (
-    <select value={f[key]} aria-label={label} data-on={!!f[key]} onChange={(e) => { setF({ ...f, [key]: e.target.value, ...(key === 'zone' && { city: '' }) }); if (key !== 'category') setCountry(''); }}>
+  const select = (key: keyof typeof NONE, label: string, all: string[]) => {
+    // Lo elegido se enseña siempre, aunque ya no quede ninguna visita así o ahora se escriba de otra forma.
+    const same = all.find((o) => spot(o) === spot(f[key])), options = f[key] && !same ? [...all, f[key]] : all;
+    return <select value={same?.trim() ?? f[key]} aria-label={label} data-on={!!f[key]} onChange={(e) => { setF({ ...f, [key]: e.target.value, ...(key === 'zone' && { city: '' }) }); if (key !== 'category') setCountry(''); }}>
       <option value="">{label}</option>{options.map((o) => <option key={o} value={o.trim()}>{o}</option>)}
-    </select>
-  );
+    </select>;
+  };
   const show = (t: Tab) => { setTab(t); setCountry(''); setF(NONE); setQ(''); setFamily(''); setAll(false); scrollTo(0, 0); };
   const chosen = Object.values(f).filter(Boolean).length, active = chosen + (tab === 'places' && q.trim() ? 1 : 0);
   const top = (
@@ -66,7 +68,7 @@ export function Ranking({ data }: { data: GroupData }) {
   );
 
   // Se filtran sitios enteros: su nota no cambia aunque solo una de sus visitas sea de esa cocina.
-  const fits = (v: Visit) => inZone(v) && (!f.city || spot(v.city) === spot(f.city)) && (!f.category || v.category === f.category);
+  const fits = (v: Visit) => inZone(v) && (!f.city || spot(v.city) === spot(f.city)) && (!f.category || spot(v.category) === spot(f.category));
   const shown = board.filter((p) => p.visits.some(fits));
   const selects = (
     <div className="filter-row">
@@ -103,7 +105,7 @@ export function Ranking({ data }: { data: GroupData }) {
   }
 
   if (tab === 'areas') {
-    const area = (ps: Place[], by: (v: Visit) => string, what: (vs: Visit[]) => string, zone: (l: string) => Zone, open: (l: string) => void) => groupBy(ps, (p) => by(p.latest)).map((g): Entry => ({
+    const area = (ps: Place[], by: (v: Visit) => string, what: (vs: Visit[]) => string, zone: (l: string) => Zone, open: (l: string) => void) => groupBy(ps, (p) => by(p.latest), (p) => p.visits.map(by)).map((g): Entry => ({
       key: g.label, title: g.label, zone: zone(g.label), open: () => { open(g.label); scrollTo(0, 0); focusOn('.crumb'); }, score: mean(g.items.map((p) => p.score).filter((s) => s !== null)),
       sub: <>{plural(g.items.length, 'restaurante')} · {what(g.items.flatMap((p) => p.visits))}<br />Mejor: {g.items[0]!.latest.restaurant}</>,
     })).sort(byScore);

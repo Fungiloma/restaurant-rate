@@ -50,15 +50,15 @@ export function standing(visits: Visit[], visit: Visit) {
   return { pos: at + 1, of: all.length, visits: place.visits.length, fresh: at === 0 && all.length > 1 && before?.key !== key };
 }
 
-/** Agrupa por un texto y muestra la grafía más usada. */
-export function groupBy<T>(items: T[], label: (t: T) => string): { label: string; items: T[] }[] {
+/** Agrupa por un texto y muestra la grafía más usada. `votes`: las que cuentan por cada elemento, si no son una. Un empate se resuelve siempre igual, vengan en el orden que vengan. */
+export function groupBy<T>(items: T[], label: (t: T) => string, votes = (t: T) => [label(t)]): { label: string; items: T[] }[] {
   const m = new Map<string, { labels: Map<string, number>; items: T[] }>();
   for (const it of items) {
     const l = label(it).trim();
     const key = spot(l), g = m.get(key) ?? { labels: new Map<string, number>(), items: [] as T[] };
-    g.labels.set(l, (g.labels.get(l) ?? 0) + 1);
+    for (const vote of votes(it)) g.labels.set(vote.trim(), (g.labels.get(vote.trim()) ?? 0) + 1);
     g.items.push(it);
     m.set(key, g);
   }
-  return [...m.values()].map((g) => ({ label: [...g.labels].sort((a, b) => b[1] - a[1])[0]![0], items: g.items }));
+  return [...m.values()].map((g) => ({ label: [...g.labels].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0]![0], items: g.items }));
 }
