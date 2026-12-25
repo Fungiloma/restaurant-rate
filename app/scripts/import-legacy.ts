@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { canonical, type CityRow } from '../shared/cities.ts';
+import { knownCountry } from '../shared/countries.ts';
 import { convert, type LegacyDb } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
 import { plateSchema, visitSchema, type Plate } from '../shared/types.ts';
@@ -55,6 +56,10 @@ for (const { visit: v } of rows) {
   if (before.get(v.id) !== `${v.city}, ${v.country}`) console.log(`${v.restaurant}: ${before.get(v.id)} → ${v.city}, ${v.country}`);
 }
 if (unlisted.size) console.log(`Ciudades que no están en la lista: ${[...unlisted].join('; ')}\nSe quedan como están. El README dice cómo mirar si alguna tiene otro nombre en la tabla de ciudades.`);
+// Un país sin reconocer sale aparte en GeoRanking y su ciudad no se busca en la lista.
+const abroad = new Map<string, string[]>();
+for (const { visit: v } of rows) if (!knownCountry(v.country)) abroad.set(v.country, [...(abroad.get(v.country) ?? []), `${v.id} (${v.restaurant}, ${v.city})`]);
+if (abroad.size) console.log(`Países que no se reconocen: ${abroad.size}. Se copian como están. El README dice qué hacer con ellos:\n${[...abroad].map(([c, vs]) => `«${c}»: ${vs.join('; ')}`).join('\n')}`);
 const drift = rows.filter((r) => !(Math.abs((breakdown(r.visit).final ?? NaN) - r.legacyScore) <= 1e-9));
 if (drift.length) {
   const list = drift.map((r) => `${r.visit.restaurant}: ${Number.isNaN(r.legacyScore) ? 'sin nota' : r.legacyScore.toFixed(2)} → ${breakdown(r.visit).final?.toFixed(2) ?? 'sin nota'}`).join('\n');

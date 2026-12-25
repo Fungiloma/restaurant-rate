@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { canonical, cityKey, searchRows, type CityRow } from '../shared/cities.ts';
-import { APART, LOCALITIES } from '../scripts/datos/correcciones.ts';
+import { countryName, knownCountry } from '../shared/countries.ts';
+import { APART, DESTINATIONS, LOCALITIES } from '../scripts/datos/correcciones.ts';
 import { extend } from '../src/cities.ts';
+import { placeKey } from '../src/lib.ts';
 import { cityZones, zoneOf } from '../src/zones.ts';
 
 const file = JSON.parse(readFileSync(new URL('../public/ciudades.json', import.meta.url), 'utf8')) as { zones: Record<string, string>; countries: string[]; cities: CityRow[] };
@@ -147,4 +149,30 @@ test('los nombres en castellano, las siglas y otras lenguas de los destinos frec
 test('entre dos que se llaman igual, la de Portugal va antes que la de Brasil', () => {
   const list: CityRow[] = [['Valença', '', 'Brasil'], ['Fátima', '', 'Brasil'], ['Valença', '', 'Portugal'], ['Fátima', '', 'Portugal'], ['Fátima', '', 'España']];
   expect(['Valença', 'Fátima'].map((q) => searchRows(list, q).map((c) => c.country))).toEqual([['Portugal', 'Brasil'], ['España', 'Portugal', 'Brasil']]);
+});
+
+test('los países escritos de otra forma se reconocen, y los que no lo son se quedan como están', () => {
+  const same: Record<string, string> = {
+    'Reino Unido': 'Inglaterra|Escocia|Gales|Irlanda del Norte|UK|U.K.|the UK|Gran Bretaña|England|United Kingdom|INGLATERRA|Escocia, Reino Unido|Reino Unido (Gales)|Regne Unit', 'Estados Unidos': 'EEUU|EE.UU.|EE. UU.|E.E.U.U.|USA|U.S.A.|US|Estados Unidos de América|United States|los Estados Unidos|Estats Units',
+    'Países Bajos': 'Holanda|Netherlands|The Netherlands|paises bajos', Chequia: 'República Checa|Czech Republic', 'Corea del Sur': 'Corea|South Korea', México: 'Méjico|Mexico', Tailandia: 'Thailandia|Thailand', 'Emiratos Árabes Unidos': 'Emiratos Árabes|Emiratos|EAU|UAE', Alemania: 'Germany|Alemanya', España: 'Spain|Espanya|espana',
+    Italia: 'Italy|Itàlia', Francia: 'France|França', Japón: 'Japan|Japó', Marruecos: 'Morocco|Marroc', Turquía: 'Türkiye|Turkey', 'República Dominicana': 'Rep. Dominicana', Myanmar: 'Birmania', 'República Democrática del Congo': 'Congo (Kinshasa)',
+  };
+  for (const [name, forms] of Object.entries(same)) for (const f of [name, ...forms.split('|')]) expect([f, knownCountry(f)]).toEqual([f, name]);
+  // Todos los de la lista se reconocen a sí mismos: ninguna otra forma los tapa.
+  for (const c of file.countries) expect([c, countryName(c)]).toEqual([c, c]);
+  for (const f of ['Narnia', '', 'Georgia, USA', 'Guinea o Congo']) expect([f, knownCountry(f), countryName(f)]).toEqual([f, undefined, f]);
+  expect([written('Londres', 'Inglaterra'), written('Nueva York', 'EEUU'), written('Ámsterdam', 'Holanda')]).toEqual(['Londres', 'Nueva York', 'Ámsterdam']);
+});
+
+test('en el móvil no se parte un sitio por el país, tampoco con lo que aún no ha pasado por el servidor', () => {
+  const at = (country: string, city = 'Aldea') => ({ restaurant: 'Pub', city, country });
+  expect(new Set([at('Inglaterra'), at('UK'), at('Reino Unido'), at('Escocia')].map(placeKey)).size).toBe(1);
+  expect(placeKey(at('Francia'))).not.toBe(placeKey(at('UK')));
+  for (const [a, b] of [['Escocia', 'Reino Unido'], ['EE.UU.', 'Estados Unidos'], ['Thailandia', 'Tailandia'], ['Hungary', 'Hungría']] as const) expect([a, zoneOf(a)]).toEqual([a, zoneOf(b)]);
+});
+
+test('los destinos muy visitados están en la lista del móvil', () => {
+  for (const [q, country] of [['Venecia', 'Italia'], ['Siena', 'Italia'], ['Positano', 'Italia'], ['Carcasona', 'Francia'], ['Sintra', 'Portugal'], ['Oxford', 'Reino Unido'], ['Heidelberg', 'Alemania'], ['Dubrovnik', 'Croacia'], ['Rovaniemi', 'Finlandia'], ['Tulum', 'México'], ['Ushuaia', 'Argentina'], ['Chiang Mai', 'Tailandia'], ['Ubud', 'Indonesia'], ['Banff', 'Canadá']] as const)
+    expect([q, searchRows(rows, q)[0]?.city, searchRows(rows, q)[0]?.country]).toEqual([q, q, country]);
+  expect(new Set(DESTINATIONS).size).toBeGreaterThan(500);
 });

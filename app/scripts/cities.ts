@@ -15,12 +15,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { bare, cityKey, MAX_PREFIX, MAX_ROWS, type CityRow } from '../shared/cities.ts';
-import { ALSO, APART, COUNTRIES, FIRST, LOCALITIES, NAMES, SAME, SECOND, SKIP } from './datos/correcciones.ts';
+import { ALSO, APART, COUNTRIES, DESTINATIONS, FIRST, LOCALITIES, NAMES, SAME, SECOND, SKIP } from './datos/correcciones.ts';
 import { capitals, flip, km, map, municipalities, notTowns, readJson, similar, squash, within, words, type Geo, type Point } from './lugares.ts';
 
 const dir = resolve(process.argv[2]!), ine = `${dir}/node_modules/all-spanish-cities/dist/data`;
-/** `known`: ciudad grande, capital o destino elegido a mano, que va en el móvil. `sure`: nombres oficiales y en castellano. `also`: los demás de GeoNames, menos fiables. */
-interface Entry { name: string; region: string; country: string; pop: number; at: Point; sure: Set<string>; also: Set<string>; code?: string; town?: string; local?: string; known?: boolean; island?: boolean }
+/** `visited`: destino muy visitado, que solo por eso va también en el móvil. `known`: ciudad grande, capital o destino elegido a mano, que va en el móvil. `sure`: nombres oficiales y en castellano. `also`: los demás de GeoNames, menos fiables. */
+interface Entry { name: string; region: string; country: string; pop: number; at: Point; sure: Set<string>; also: Set<string>; code?: string; town?: string; local?: string; known?: boolean; visited?: boolean; island?: boolean }
 
 const CORE_POP = 300_000;
 /** Países a los que más se va: en el móvil van también sus ciudades de más de 100.000. */
@@ -129,9 +129,9 @@ for (const g of geo) {
   const ne = spanish.get(g.geonameid), es = ne && km(ne.at, spot(g)) < 50 ? ne.name : undefined, also = others(g), country = countryOf(g.countrycode), keys = titles(g);
   // El mismo sitio repetido con otra grafía («Zürich» junto a «Zúrich»).
   const twin = around(spot(g)).find((e) => e.country === country && km(e.at, spot(g)) < 8 && keys.some((k) => e.sure.has(k) || (e.also.has(k) && similar(k, cityKey(e.name)))));
-  if (twin) { for (const k of [...keys, ...also]) twin.also.add(k); twin.pop = Math.max(twin.pop, g.population); continue; }
+  if (twin) { for (const k of [...keys, ...also]) twin.also.add(k); twin.pop = Math.max(twin.pop, g.population); twin.visited ||= DESTINATIONS.has(g.geonameid); continue; }
   const name = NAMES[g.geonameid] ?? wiki.mundo[g.geonameid] ?? (es && (also.has(cityKey(es)) || keys.includes(cityKey(es))) && !/[(),]/.test(es) ? es : g.name.replace(/\s*[(/,].*$/, ''));
-  const e: Entry = { name, region: admin1.get(`${g.countrycode}.${g.admin1code}`) ?? '', country, pop: g.population, at: spot(g), sure: keysOf([name, g.name, ...(ALSO[g.geonameid] ?? [])]), also: new Set([...keys, ...also]), local: keys[0]!, known: g.population >= (NEAR.test(g.countrycode) ? 100_000 : CORE_POP) || capital.has(g.geonameid) };
+  const e: Entry = { name, region: admin1.get(`${g.countrycode}.${g.admin1code}`) ?? '', country, pop: g.population, at: spot(g), sure: keysOf([name, g.name, ...(ALSO[g.geonameid] ?? [])]), also: new Set([...keys, ...also]), local: keys[0]!, visited: DESTINATIONS.has(g.geonameid), known: g.population >= (NEAR.test(g.countrycode) ? 100_000 : CORE_POP) || capital.has(g.geonameid) };
   world.push(e); place(e);
 }
 
@@ -200,8 +200,8 @@ iberia.forEach((a, i) => {
 });
 if (twins.length) throw new Error(`Posibles repetidas. Las que sean dos sitios van a APART en scripts/datos/correcciones.ts:\n${twins.join('\n')}`);
 
-// ── Para el móvil: España entera y las ciudades grandes ──
-const core = final.filter((e) => e.country === 'España' || e.known);
+// ── Para el móvil: España entera, las ciudades grandes y los destinos muy visitados ──
+const core = final.filter((e) => e.country === 'España' || e.known || e.visited);
 // Fuera de España sobran también las formas que empiezan casi igual que el nombre: ya salen al escribirlo. Las puestas a mano se quedan todas.
 const byHand = keysOf(Object.values(ALSO).flat());
 const slim = core.map((e) => {

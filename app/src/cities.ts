@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { canonical, cityKey, searchRows, type City, type CityRow } from '../shared/cities.ts';
+import { countryName } from '../shared/countries.ts';
 import { cityZones } from './zones.ts';
 
 interface File { zones: Record<string, string>; countries: string[]; cities: CityRow[] }
@@ -13,7 +14,7 @@ export const loadCities = () => (loading ??= fetch('/ciudades.json').then((r) =>
   cityZones(new Map(rows.filter((r) => r[2] === 'España').map((r) => [cityKey(r[0]), f.zones[r[1]]!])));
 }).catch(() => { loading = undefined; }));
 
-const same = (a: City, b: City) => cityKey(a.city) === cityKey(b.city) && cityKey(a.country) === cityKey(b.country);
+const same = (a: City, b: City) => cityKey(a.city) === cityKey(b.city) && cityKey(countryName(a.country)) === cityKey(countryName(b.country));
 /** Lo que llega después va detrás: lo que ya se ve no se mueve, para no elegir otra sin querer. */
 export const extend = (shown: City[], more: City[]) => more.reduce((l, c) => (l.some((o) => same(o, c)) ? l : [...l, c]), shown);
 

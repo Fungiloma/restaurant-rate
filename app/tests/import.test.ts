@@ -223,3 +223,14 @@ test('una visita que está también entre las borradas se copia y se avisa', () 
   expect(sql).toContain("'Dos'");
   expect(run(legacy()).out).not.toContain('borradas');
 });
+
+test('avisa de los países que no reconoce, y los escritos de otra forma toman la ciudad de la lista', () => {
+  const at = (city: string, country: string) => run(legacy({ city, country }));
+  const odd = at('Aldea', 'Narnia').out;
+  expect(odd).toContain('Países que no se reconocen: 1.'); expect(odd).toContain('«Narnia»: v1 (Uno, Aldea)');
+  const uk = at('London', 'Inglaterra');
+  expect(uk.out).not.toContain('Países que no'); expect(uk.out).toContain('Uno: London, Inglaterra → Londres, Reino Unido');
+  // En una ciudad que no está en la lista se copia como venía: la app lo reconoce al leer.
+  const town = at('Aldea Rara', 'Holanda');
+  expect(town.out).not.toContain('Países que no'); expect(town.sql).toContain("'Aldea Rara', 'Holanda'");
+});

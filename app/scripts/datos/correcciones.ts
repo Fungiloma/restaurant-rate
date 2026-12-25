@@ -256,6 +256,184 @@ export const LOCALITIES: Locality[] = [
   { name: 'Santorini', at: [36.415, 25.433], also: ['Santorín'], country: 'Grecia', region: 'South Aegean' },
 ];
 
+/** Destinos muy visitados que no llegan a la población de las ciudades grandes: van también en la lista del móvil. Por su número de GeoNames; no cambian nada en la tabla del servidor. */
+export const DESTINATIONS = new Set([
+  // Italia: Venecia, Siena, Lucca, Matera, Lecce, Rávena, Asís, Sorrento, Positano, Amalfi, Ravello, Capri, Como, Bellagio, Taormina, Agrigento, Cefalú, Trapani, Alguer, Olbia, Mantua, Orvieto, Viterbo, San Gimignano, Montepulciano, Volterra, Cortona, Portofino, Rapallo, Monterosso al Mare, Vernazza, Riomaggiore, La Spezia, Alberobello, Polignano a Mare, Ostuni, Monopoli, Pompeya, Tropea, Cortina d’Ampezzo, Aosta, Sirmione, Riva del Garda, San Remo, Urbino, Noto, Ragusa, Caserta, Tívoli, Frascati, Burano, Porto Cervo, Courmayeur, Desenzano del Garda, Stresa, Alba, Asti, Cremona, Pavía
+  3164603, 3166548, 3174530, 3173721, 3174953, 3169561, 3182722, 3166350, 3170051, 3183130, 3169562, 3180630, 3178229, 3182230, 2522975, 2525764, 2525041, 2522876, 3183284, 3172087, 3174051, 3171874, 3164039, 3168320, 3172794, 3163962, 3177948, 3170092, 3169602, 3172769, 3164535, 3169333, 3175081, 3183330, 3170382, 3171786, 3173131, 3170335, 2522847, 3177952, 3182997, 3166499, 3169272, 3167777, 3165035, 2523998, 2523650, 3179866, 3165624, 3176589, 3181402, 6544029, 3177872, 3177610, 3166101, 3183364, 3182714, 3177838, 3171366,
+  // Francia: Biarritz, Bayona, San Juan de Luz, Carcasona, Colmar, Aviñón, Arlés, Cannes, Antibes, Saint-Tropez, Menton, Annecy, Chamonix, Honfleur, Deauville, Saint-Malo, Bayeux, Épernay, Versalles, Fontainebleau, Lourdes, Albi, Sarlat, Rocamadour, Arcachon, La Rochelle, Vannes, Quimper, Dinan, Hendaya, Colliure, Narbona, Pau, Beaune, Ajaccio, Bastia, Bonifacio, Porto-Vecchio, Calvi, Giverny, Amboise, Blois, Foix, Courchevel, Val-d’Isère, Megève, Saint-Émilion, Cassis, Étretat, Chartres
+  3032797, 3034475, 2979309, 3028641, 3024297, 3035681, 3036938, 3028808, 3037456, 2976742, 2994497, 3037543, 3027301, 3013173, 3021668, 2978640, 3034483, 3020062, 2969679, 3018074, 2997395, 3038261, 2976007, 2983333, 3037253, 3006787, 2970777, 2984701, 3021356, 3013534, 3024314, 2990919, 2988358, 3034126, 3038334, 3034640, 3031801, 2985947, 3029090, 3015907, 3037902, 3032213, 3018174, 3023065, 2971074, 2994768, 2980392, 3028431, 3019355, 3026467,
+  // Portugal: Sintra, Cascais, Évora, Aveiro, Óbidos, Nazaré, Fátima, Tomar, Guimarães, Viana do Castelo, Lagos, Albufeira, Faro, Tavira, Portimão, Vilamoura, Ponta Delgada, Elvas, Peniche, Ericeira, Comporta, Sagres, Estoril, Chaves, Bragança, Monção, Batalha, Matosinhos, Peso da Régua, Olhão, Loulé, Sesimbra, Beja, Marvão, Estremoz, Vila Nova de Milfontes, Valença
+  2262912, 2269594, 2268406, 2742611, 2265485, 2265552, 2268326, 2262644, 2738752, 2732773, 2267226, 2272222, 2268339, 2262744, 2264456, 6545006, 6941014, 2268615, 2264923, 2268563, 2269114, 2263650, 2268436, 2740761, 2742027, 2737523, 2271006, 2737824, 2736316, 2265447, 2266988, 2262957, 2270985, 2266633, 2268411, 2261617, 6697257,
+  // Reino Unido: Oxford, Cambridge, Bath, York, Canterbury, Windsor, Brighton, Stratford-upon-Avon, Inverness, Stirling, Saint Andrews, Fort William, Portree, Oban, Salisbury, Durham, Chester, Aberdeen, Dundee, Derry, Whitby, Saint Ives, Plymouth
+  2640729, 2653941, 2656173, 2633352, 2653877, 2633842, 2654710, 2636713, 2646088, 2636910, 2638864, 2649169, 2640006, 2641108, 2638664, 2650628, 2653228, 2657832, 2650752, 2643736, 2634135, 2638776, 2640194,
+  // Irlanda: Galway, Killarney, Kilkenny, Dingle, Cobh, Westport
+  2964180, 2963370, 2963398, 2964782, 2965260, 2960970,
+  // Alemania: Heidelberg, Baden-Baden, Bamberg, Ratisbona, Tréveris, Potsdam, Füssen, Lübeck, Wurzburgo, Constanza, Ulm, Garmisch-Partenkirchen, Weimar, Passau, Tubinga, Aquisgrán, Maguncia, Rothenburg ob der Tauber
+  2907911, 2953504, 2952984, 2849483, 2821164, 2852458, 2923507, 2875601, 2805615, 2885679, 2820256, 2922530, 2812482, 2855328, 2820860, 3247449, 2874225, 2844056,
+  // Austria: Hallstatt, Kitzbühel, Melk
+  2776943, 2774347, 2771682,
+  // Suiza: Lucerna, Interlaken, Zermatt, Grindelwald, Montreux, Lugano, St. Moritz, Davos, Lauterbrunnen, Friburgo
+  2659811, 2660253, 2657928, 2660498, 2659601, 2659836, 2658813, 2661039, 2659992, 2660718,
+  // Bélgica: Malinas, Dinant, Ostende
+  2791537, 2799357, 2789786,
+  // Países Bajos: Delft, Alkmaar, Gouda, Giethoorn, Volendam, Zandvoort, Marken
+  2757345, 2759899, 2755420, 2755517, 2745340, 2744042, 2752950,
+  // Grecia: Mykonos, Fira, Ía, Rodas, Corfú, La Canea, Rétino, Naxos, Paros, Nauplia, Delfos, Kalambaka, Zante, Argostoli, Skiathos, Kos, Milos, Egina
+  257056, 252920, 256344, 400666, 2463679, 260114, 254352, 256632, 255721, 256637, 263219, 261601, 251280, 264668, 253643, 259245, 256952, 265502,
+  // Croacia: Dubrovnik, Split, Zadar, Šibenik, Hvar, Rovinj, Pula, Trogir, Korčula, Rijeka, Makarska
+  3201047, 3190261, 3186952, 3190941, 3199180, 3191518, 3192224, 3188763, 3197710, 3191648, 3195890,
+  // Eslovenia: Bled, Piran, Maribor
+  3203925, 3193341, 3195506,
+  // Montenegro: Kotor, Budva, Perast
+  3197538, 3203106, 3193504,
+  // Bosnia y Herzegovina: Mostar
+  3194828,
+  // Albania: Sarandë, Berat, Himarë, Ksamil, Gjirokastër
+  363243, 3186084, 3185377, 2595331, 783148,
+  // Chequia: Český Krumlov, Karlovy Vary, Kutná Hora, Pilsen
+  3077889, 3073803, 3072463, 3068160,
+  // Polonia: Zakopane, Oświęcim, Toruń, Sopot
+  3080866, 3089658, 3083271, 3085151,
+  // Hungría: Szentendre, Eger, Siófok
+  3044681, 721239, 3045332,
+  // Rumanía: Brasov, Sibiu, Sighișoara, Cluj-Napoca, Sinaia
+  683844, 667268, 8436351, 681290, 667091,
+  // Bulgaria: Burgas, Bansko, Nesebar
+  732770, 733462, 728825,
+  // Noruega: Bergen, Tromsø, Ålesund, Stavanger, Trondheim, Bodø, Svolvær
+  3161732, 3133895, 3163392, 3137115, 3133880, 3160881, 3135020,
+  // Suecia: Upsala, Kiruna, Visby, Lund
+  2666199, 605155, 2662689, 2693678,
+  // Finlandia: Rovaniemi, Turku, Tampere, Levi
+  638936, 633679, 634963, 7117281,
+  // Dinamarca: Aarhus, Odense, Roskilde, Helsingør, Aalborg
+  2624652, 2615876, 2614481, 2620473, 2624886,
+  // Islandia: Akureyri, Vík, Selfoss, Höfn
+  2633274, 2625252, 3413604, 2630299,
+  // Estonia: Tartu
+  588335,
+  // Letonia: Jūrmala
+  459201,
+  // Lituania: Kaunas, Trakai
+  598316, 593871,
+  // Malta: Sliema, San Julián, Mdina, Victoria
+  2562501, 2562557, 2562746, 2562619,
+  // Chipre: Pafos, Limasol, Lárnaca, Ayia Napa
+  146214, 146384, 146400, 146748,
+  // Turquía: Göreme, Pamukkale, Bodrum, Kuşadası, Selçuk, Fethiye, Marmaris, Ürgüp, Çeşme, Kas, Nevşehir
+  313947, 302903, 320995, 305359, 301256, 314967, 304782, 298326, 318755, 308948, 303831,
+  // Marruecos: Chefchaouen, Esauira, Dajla, Tinghir, Asilah
+  2553455, 2549263, 8542188, 2527915, 2557055,
+  // Túnez: Sidi Bou Said, Hammamet, Susa
+  2466688, 2473744, 2464915,
+  // Egipto: Hurgada, Sharm el-Sheij, Dahab
+  361291, 349340, 358245,
+  // Jordania: Aqaba, Wadi Musa, Madaba, Jerash
+  250774, 246008, 248370, 248875,
+  // Israel: Haifa, Eilat, Nazaret, Acre
+  294801, 295277, 294098, 295721,
+  // Estados Unidos: Key West, Santa Mónica, Savannah, Charleston, Napa, Aspen, Santa Fe, Sedona, Miami Beach, Beverly Hills, Malibú, Santa Bárbara, Monterrey, Fort Lauderdale, Salt Lake City, Niagara Falls, Palm Springs, Buffalo, Cambridge, Providence, Berkeley, Lahaina, Waikiki, Key Largo, St. Augustine, Naples, Carmel-by-the-Sea, Moab
+  4160812, 5393212, 4221552, 4574324, 5376095, 5412230, 5490263, 5313667, 4164143, 5328041, 5369906, 5392952, 5374361, 4155966, 5780993, 5128723, 5380668, 5110629, 4931972, 5224151, 5327684, 5849996, 5854380, 4160795, 4170894, 4165565, 5334320, 5543307,
+  // Canadá: Banff, Niagara Falls, Victoria, Jasper, Whistler
+  5892532, 6087892, 6174041, 6354954, 6180144,
+  // México: Playa del Carmen, Tulum, San Miguel de Allende, Guanajuato, Oaxaca, San Cristóbal de las Casas, Cozumel, Isla Mujeres, Puerto Vallarta, Cabo San Lucas, San José del Cabo, La Paz, Valladolid, Campeche, Taxco, Puerto Escondido, Bacalar, Holbox, Tequila, Palenque, Zihuatanejo, Sayulita
+  3521342, 3515040, 3985344, 4005270, 3522507, 3519537, 3530103, 3526756, 3991328, 3985710, 3986172, 4000900, 3514876, 3531732, 3516225, 3520994, 3532465, 3823208, 3981885, 3522164, 3979673, 3983210,
+  // Cuba: Varadero, Trinidad, Cienfuegos, Viñales
+  3534632, 3534915, 3564124, 3534094,
+  // República Dominicana: Punta Cana, La Romana, Puerto Plata, Samaná, Las Terrenas
+  3494242, 3500957, 3493175, 3492997, 3500243,
+  // Jamaica: Montego Bay, Negril, Ocho Ríos
+  3489460, 3489331, 3489239,
+  // Costa Rica: Tamarindo, La Fortuna, Quepos, Jacó, Liberia
+  6619864, 3623716, 3622193, 3623369, 3623076,
+  // Guatemala: Antigua Guatemala, Flores, Panajachel
+  3599699, 3595725, 3591750,
+  // Panamá: Boquete, Bocas del Toro
+  3713860, 3713959,
+  // Belice: San Pedro
+  3581164,
+  // Nicaragua: Granada
+  3619136,
+  // Colombia: San Andrés, Salento, Villa de Leyva, Barichara, Guatapé
+  3670218, 3670352, 3666003, 3689187, 3681368,
+  // Perú: Puno, Paracas, Ollantaytambo, Máncora, Huaraz, Pisac, Ica, Nazca
+  3931276, 3933058, 3934055, 3695000, 3696378, 3932166, 3938527, 3934356,
+  // Ecuador: Baños, Otavalo, Puerto Ayora
+  3660346, 3653693, 3652764,
+  // Bolivia: Uyuni, Copacabana, Potosí
+  3901903, 3919189, 3907584,
+  // Chile: San Pedro de Atacama, Valparaíso, Puerto Natales, Punta Arenas, Puerto Varas, Hanga Roa, Pucón, La Serena
+  3871781, 3868626, 3874958, 3874787, 3874930, 4030754, 3875070, 3884373,
+  // Argentina: San Carlos de Bariloche, Ushuaia, El Calafate, Puerto Iguazú, El Chaltén, San Martín de los Andes, Mendoza, Tilcara, Cafayate, Puerto Madryn, Villa La Angostura, Tigre
+  7647007, 3833367, 3858677, 3429777, 6690180, 3836951, 3844421, 3834403, 3863503, 3840092, 3832711, 3427761,
+  // Uruguay: Punta del Este, Colonia del Sacramento, Piriápolis
+  3440939, 3443013, 3441074,
+  // Brasil: Foz do Iguaçu, Búzios, Ouro Preto, Gramado, Jericoacoara, Porto Seguro, Ilhabela, Angra dos Reis, Arraial do Cabo, Paraty
+  3463030, 3471487, 3455671, 3462284, 6317383, 3452640, 3461425, 3472177, 3471451, 3455036,
+  // Tailandia: Phuket, Krabi, Chiang Mai, Chiang Rai, Ayutthaya, Pattaya, Sukhothai, Pai, Ko Samui, Ao Nang, Hua Hin, Koh Tao, Patong, Kanchanaburi, Ko Lanta, Koh Phangan
+  1151254, 1152633, 1153671, 1153669, 1607532, 1614295, 1150533, 1151601, 1154689, 1158377, 1153269, 6698659, 6941772, 1153081, 1152670, 6698658,
+  // Vietnam: Hoi An, Hạ Long, Sapa, Ninh Bình, Phú Quốc, Mũi Né
+  1580541, 1580410, 1568043, 1571968, 8531735, 7304197,
+  // Camboya: Sihanoukville, Kampot
+  1831142, 1831112,
+  // Laos: Luang Prabang, Vang Vieng
+  1655559, 1655087,
+  // Indonesia: Ubud, Kuta, Labuan Bajo, Sanur, Gili Trawangan, Lovina
+  1622846, 1639002, 1638868, 1902387, 7838713, 8051286,
+  // Malasia: George Town
+  1735106,
+  // Filipinas: El Nido, Coron, Puerto Princesa
+  1713917, 1716834, 1692685,
+  // Japón: Kamakura, Nikkō, Hakone, Takayama, Miyajima, Matsumoto, Otaru, Fujiyoshida, Hatsukaichi
+  1860672, 1855395, 1863357, 1850892, 1856798, 1857519, 2128574, 10629856, 1863018,
+  // Corea del Sur: Gyeongju, Jeju
+  1841603, 1846266,
+  // China: Lijiang, Lhasa
+  1813253, 1280737,
+  // Taiwán: Jiufen
+  1677870,
+  // Sri Lanka: Kandy, Galle, Ella, Sigiriya, Negombo, Dambulla, Mirissa
+  1241622, 1246294, 1247148, 1228051, 1233369, 1248749, 11979654,
+  // India: Jaisalmer, Pushkar, Rishikesh, Panaji, Darjeeling
+  1269507, 1259148, 1258128, 1260607, 1273467,
+  // Maldivas: Maafushi
+  11777962,
+  // Omán: Nizwa
+  286987,
+  // Sudáfrica: Stellenbosch, Knysna, Hermanus, Franschhoek
+  3361025, 988698, 3366880, 3367877,
+  // Tanzania: Nungwi
+  7284275,
+  // Kenia: Malindi
+  187968,
+  // Namibia: Swakopmund
+  3352844,
+  // Zimbabue: Victoria Falls
+  879431,
+  // Mauricio: Grand Baie
+  934482,
+  // Senegal: Saly
+  2595222,
+  // Cabo Verde: Santa Maria, Mindelo
+  3374218, 3374462,
+  // Australia: Cairns, Byron Bay, Hobart, Alice Springs
+  2172797, 2172880, 2163355, 2077895,
+  // Nueva Zelanda: Queenstown, Rotorua, Wanaka, Taupo
+  6204696, 6241325, 2184707, 2181742,
+  // Georgia: Kutaisi, Mestia, Batumi, Stepantsminda
+  613607, 612987, 615532, 614087,
+  // Armenia: Dilijan
+  616752,
+  // Uzbekistán: Bujará, Jiva
+  1217662, 1513604,
+  // Andorra: Encamp, Ordino, Canillo
+  3040686, 3039678, 3041204,
+  // Puerto Rico: Ponce
+  4566880,
+  // Luxemburgo: Vianden, Echternach
+  2960021, 2960630,
+]);
+
 /** Fichas de GeoNames que sobran: barrios, o aldeas y sitios inventados con la población de un municipio que se llama igual en otra parte. */
 export const SKIP: Record<number, string> = {
   2520425: 'Campiña, en Sorihuela del Guadalimar, con 67.904 habitantes',

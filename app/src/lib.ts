@@ -1,5 +1,6 @@
 import type { GroupData, Person, Visit } from '../shared/types.ts';
 import { cityKey } from '../shared/cities.ts';
+import { countryName } from '../shared/countries.ts';
 import { norm } from '../shared/visit.ts';
 export { norm };
 
@@ -27,9 +28,11 @@ export function bestAndWorst(scores: number[]) {
 
 export interface Place { key: string; latest: Visit; visits: Visit[]; score: number | null }
 const byDate = (a: Visit, b: Visit) => b.visitedAt - a.visitedAt;
+/** Para comparar países: «Escocia» y «UK» son el mismo. Lo que está sin subir o se descargó antes no ha pasado por el servidor. */
+export const land = (s: string) => spot(countryName(s));
 /** Para comparar ciudades y países, que cada cual puede haber escrito a su manera: tampoco cuentan los signos. */
 export const spot = (s: string) => cityKey(s) || norm(s);
-export const placeKey = (v: Pick<Visit, 'restaurant' | 'city' | 'country'>) => `${norm(v.restaurant)}|${spot(v.city)}|${spot(v.country)}`;
+export const placeKey = (v: Pick<Visit, 'restaurant' | 'city' | 'country'>) => `${norm(v.restaurant)}|${spot(v.city)}|${land(v.country)}`;
 
 /** Agrupa las visitas al mismo restaurante, sin distinguir tildes ni mayúsculas. */
 export function places(visits: Visit[]): Place[] {

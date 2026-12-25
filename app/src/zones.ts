@@ -1,4 +1,5 @@
 import { cityKey } from '../shared/cities.ts';
+import { countryName } from '../shared/countries.ts';
 import { norm } from './lib.ts';
 
 /** Color temático de cada zona: fondo y tinta de la nota. */
@@ -69,8 +70,8 @@ const cache = new Map<string, Zone>();
 let known = new Map<string, string>();
 /** Con la lista de ciudades cargada (src/cities.ts), la comunidad es la oficial. Lo de arriba queda para lo que no está en ella. */
 export const cityZones = (m: Map<string, string>) => { known = m; cache.clear(); };
-export function zoneOf(country: string, city = ''): Zone {
-  const key = `${country}|${city}`;
+export function zoneOf(written: string, city = ''): Zone {
+  const country = countryName(written), key = `${country}|${city}`;
   let z = cache.get(key);
   if (!z) {
     const nation = find(COUNTRIES, norm(country));

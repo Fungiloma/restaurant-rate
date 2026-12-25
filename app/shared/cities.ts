@@ -1,8 +1,9 @@
 // Ciudades: una sola forma de escribir cada una. Sin zod ni DOM: lo usan el navegador, el servidor y el script que genera los datos.
+import { cityKey, countryName } from './countries.ts';
+
 export interface City { city: string; country: string; region: string }
 
-/** Para comparar nombres: sin tildes, mayúsculas ni signos. */
-export const cityKey = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ß/g, 'ss').replace(/ø/g, 'o').replace(/ł/g, 'l').replace(/æ/g, 'ae').replace(/œ/g, 'oe').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export { cityKey };
 
 /** «Palmas» también es «Las Palmas». */
 export const bare = (key: string) => key.replace(/^(a|o|as|os|el|la|las|los|l|els|les|le|il|the) (?=.{3})/, '');
@@ -31,9 +32,9 @@ export function searchRows(rows: readonly CityRow[], text: string, limit = 6): C
   return hits.sort((a, b) => a[0] - b[0] || Number(b[1][2] === 'España') - Number(a[1][2] === 'España')).slice(0, limit).map(([, r]) => ({ city: r[0], region: r[1], country: r[2] }));
 }
 
-/** El nombre de la lista para una ciudad escrita de otra forma, o nada si no está o hay duda. El nombre propio manda sobre los alternativos. */
+/** El nombre de la lista para una ciudad escrita de otra forma, o nada si no está o hay duda. El nombre propio manda sobre los alternativos. El país también puede venir de otra forma («Londres, Inglaterra»). */
 export function canonical(rows: readonly CityRow[], city: string, country: string): City | undefined {
-  const q = cityKey(city), c = cityKey(country), here = rows.filter((r) => { const { own, short, others } = formsOf(r); return (own === q || short === q || others.includes(q)) && cityKey(r[2]) === c; });
+  const q = cityKey(city), c = cityKey(countryName(country)), here = rows.filter((r) => { const { own, short, others } = formsOf(r); return (own === q || short === q || others.includes(q)) && cityKey(r[2]) === c; });
   const r = here.find((x) => formsOf(x).own === q) ?? here.find((x) => !x.includes(`~${q}`));
   return r && { city: r[0], region: r[1], country: r[2] };
 }
