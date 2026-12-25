@@ -100,7 +100,7 @@ export function Ranking({ data }: { data: GroupData }) {
         {top}
         <div className="filters" id="filtros">{search('Buscar un plato')}{open && selects}</div>
         <div className="families" ref={row} role="group" aria-label="Tipos de plato">{familiesIn(menu).map((l) => <button key={l} className="chip" aria-pressed={!q.trim() && family === l} onClick={() => { setQ(''); setFamily(family === l && !q.trim() ? '' : l); }}>{l}</button>)}</div>
-        <p className="count" aria-live="polite"><span>{hits ? (!items.length && asked?.also.length ? 'Ninguno para el ranking' : `${plural(items.length, 'restaurante')}, por su mejor plato`) : `Los mejores platos, de ${list.length}`}</span>
+        <p className="count" aria-live="polite"><span>{asked?.as && `Resultados de "${asked.as}". `}{hits ? (!items.length && asked?.also.length ? 'Ninguno para el ranking' : `${plural(items.length, 'restaurante')}, por su mejor plato`) : `Los mejores platos, de ${list.length}`}</span>
           {(chosen > 0 || hits) && <button className="text-btn" onClick={() => { reset(); setFamily(''); }}>Quitar filtros</button>}</p>
         {items.length ? <Board items={items} /> : !asked?.also.length && <Empty title="Ningún plato así"><p>Prueba con otro nombre o quita los filtros.</p></Empty>}
         {!!asked?.also.length && <><h2 className="also-title">{items.length ? 'También lo llevan en el nombre' : 'Lo llevan en el nombre'}</h2><Board plain items={asked.also.map((d) => entry(d))} /></>}

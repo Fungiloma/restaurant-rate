@@ -1460,6 +1460,22 @@ await run(async () => {
     // Sin ninguno de la familia no hay ranking, pero tampoco se dice que no hay nada.
     assert.deepEqual(await search('gambas'), []); await page.waitForSelector('text=Ningún plato así');
     assert.deepEqual(await search('chocos'), ['Croquetas de choco']);
+    // Con una errata se dice qué se enseña, sin mover el campo; con una palabra que no está, nada.
+    const field = () => page.locator('[aria-label="Buscar un plato"]').boundingBox(), at = await field(), said = () => page.textContent('.count');
+    assert.deepEqual(await search('croqetas'), ['Croquetas de jamón', 'Croquetas de choco']); assert.match(await said(), /^Resultados de "croquetas"\. 2 restaurantes/); assert.deepEqual(await field(), at);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/errata.png` });
+    await search('croquetas'); assert.doesNotMatch(await said(), /Resultados de/);
+    assert.deepEqual(await search('cecilia'), []); await page.waitForSelector('text=Ningún plato así');
+    await page.context().close();
+  });
+
+  await step('el aviso de un fallo se quita en cuanto el reintento funciona', async () => {
+    const { page } = await group('Toni', 'Avisos');
+    await page.click('nav >> text=Grupo'); await page.click('text=Cambiar nombre'); await page.fill('dialog input', 'Avisados');
+    const cut = (r) => (r.request().method() === 'PATCH' ? r.abort() : r.fallback());
+    await page.route('**/api/groups/*', cut); await page.click('dialog >> text=Guardar'); await visibleToast(page, 'Sin conexión');
+    await page.unroute('**/api/groups/*', cut); await page.click('dialog >> text=Guardar');
+    await page.waitForSelector('dialog', { state: 'detached' }); await page.waitForSelector('.toast span', { state: 'detached', timeout: 1000 });
     await page.context().close();
   });
 

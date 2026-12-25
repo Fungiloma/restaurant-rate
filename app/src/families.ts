@@ -27,7 +27,7 @@ const SAID: [RegExp, string][] = [
 /** Dónde empieza la guarnición, que no cambia el plato. */
 const GARNISH = / (?:con|sobre|en (?:su )?(?:salsa|tinta|escabeche)|rellen[oa]s? de|acompanad[oa]s?)(?: |$)/;
 /** Lugares y maneras que pueden ir tras el «de» de un núcleo que engaña. */
-const KNOWN = set(`casa temporada siempre toda dia chef mama autor lujo calidad primera bellota cebo recebo pata bodega jabugo guijuelo trevelez teruel dehesa huelva extremadura salamanca leon burgos avila segovia soria galicia asturias cantabria santander bilbao navarra aragon madrid barcelona valencia sevilla cadiz malaga cordoba granada andalucia mallorca menorca ibiza canarias reserva espana italia japon mexico argentina santiago belem boda cumpleanos campeonato diseno diez escandalo muerte vicio cine rechupete`);
+const KNOWN = set(`casa temporada siempre toda dia chef mama autor lujo calidad primera bellota cebo recebo pata bodega jabugo guijuelo trevelez teruel dehesa huelva extremadura salamanca leon burgos avila segovia soria galicia asturias cantabria santander bilbao navarra aragon madrid barcelona valencia sevilla cadiz malaga cordoba granada andalucia mallorca menorca ibiza canarias reserva espana italia japon mexico argentina santiago belem vic parma boda cumpleanos campeonato diseno diez escandalo muerte vicio cine rechupete`);
 const MEXICAN = /\b(mexican[oa]s?|tex mex|baja|ensenada|pastor|pibil|cochinita|carnitas?|birria|quesabirria|barbacoa|suadero|tinga|carne asada|achiote|arrachera|chipotle|jalapenos?|habanero|guacamole|pico de gallo|mole|huitlacoche|nopal(es)?|chicharron|gobernador|dorad[oa]s|res|lengua|totopos)\b/;
 /** De qué está hecho. Un alimento lo dice tras un «de»; las carnes, los pescados y lo que imita, también sin él («Solomillo ibérico», «Costillas veganas»). Lo de detrás de «a», «y» o «en» acompaña. */
 function madeOf(text: string, all = false, fine?: Set<string>) {
@@ -42,8 +42,9 @@ function madeOf(text: string, all = false, fine?: Set<string>) {
   }
   return { kinds, odd };
 }
+export type Course = 'starter' | 'main' | 'dessert';
 /** `of`: de qué puede ser, además de `fine`. `sweet`: es un postre; cuenta todo lo que nombre, también lo que acompaña. `strict`: el núcleo solo engaña. `not`: lo demás que lo convierte en otra cosa. */
-interface Family { label: string; core: RegExp; of?: Kind[]; fine?: Set<string>; not?: RegExp | ((text: string, category: string, whole: string) => boolean); strict?: true; sweet?: true }
+interface Family { label: string; core: RegExp; of?: Kind[]; fine?: Set<string>; not?: RegExp | ((text: string, category: string, whole: string, course: Course) => boolean); strict?: true; sweet?: true }
 const ASIAN = ['China', 'Japonesa', 'Tailandesa', 'Sushi'], ITALIAN = ['Italiana', 'Pizzería'], SWEET_SHOP = ['Pastelería', 'Heladería'];
 /** Donde un saquito, un nido o un hojaldre relleno no es pasta. */
 const PASTRY = [...SWEET_SHOP, 'India', 'Árabe', 'Libanesa', 'Turca', 'Griega'];
@@ -68,7 +69,7 @@ const CHEESES = 'quesos?|queixo|idiazabal|cabrales|payoyo|manchego|roquefort|gor
 const GRILL = 'Chuletón y carnes a la brasa';
 export const CURED = 'Jamón y embutidos';
 /** Lo cocinado no es de curados: «Jamón asado», «Chorizo a la sidra», «Ibéricos a la brasa». */
-const HOT = /\b(asad|cocid|brasead|glasead|frit|rebozad|empanad|estofad|guisad|confitad|caramelizad|mechad|rellen|hervid|prensad|batid|hilad|ahumad|rustid|hojaldrad|barnizad|saltead|gratinad|hornead|rosad|encurtid)[oa]s?\b|\b(york|praga|glase|caliente|a (fuego|los)|al (?!corte|estilo)\w+|a la|en (?!lonchas|virutas)\w+|dulce|navideno|de (cordero|ciervo|jabali|jabato|corzo|cabra|cabrito|oveja|ternera|conejo|toro|res))\b|^jamon (y )?(queso|huevos?)\b|con (huevos?|pina|patatas|endivias|guisantes|habas|salsa de ciruelas)\b/;
+const HOT = /\b(asad|cocid|brasead|glasead|frit|rebozad|empanad|estofad|guisad|confitad|caramelizad|mechad|rellen|hervid|prensad|batid|hilad|ahumad|rustid|hojaldrad|barnizad|saltead|gratinad|hornead|rosad|encurtid)[oa]s?\b|\b(york|praga|glase|caliente|a (fuego|los|baja)|al (?!corte|estilo)\w+|a la|en (?!lonchas|virutas)\w+|dulce|navideno|de (cordero|ciervo|jabali|jabato|corzo|cabra|cabrito|oveja|ternera|conejo|toro|res))\b|^jamon (y )?(queso|huevos?)\b|con (huevos?|pina|patatas|endivias|guisantes|habas|salsa de ciruelas)\b/;
 const SAUSAGE = /\b(criollos?|parriller[oa]s?|brasa|parrilla|plancha|horno|sidra|vino|infierno|lentejas|garbanzos)\b/;
 const hot = (text: string) => HOT.test(text) || SAUSAGE.test(text);
 /** Verduras y demás de que se rellena la pasta. Otras, como el pepino, son lo que envuelve. */
@@ -84,12 +85,12 @@ export const FAMILIES: Family[] = [
   { label: 'Tarta de queso', core: new RegExp(`^((tart(a|ita)s?|pastel) (((?!de |con )\\w+ ){0,2}(de (crema de )?)?((dos|tres|cuatro|\\d+) )?(${CHEESES})|((al )?estilo )?(de )?(la )?vina|(quemada )?((al )?estilo )?vasca)|((?!(de|con|y|helado|batido|brownie|galleta|cookie|crepe|gofre|mousse|copa|donut|torrija|coulant|salsa)\\b)\\w+ ){0,2}cheese ?cakes?)\\b`), of: [...PUDDING, 'legume'], not: (text, category) => (category === 'Brasileña' && /^pastel/.test(text)) || /cheese ?cakes? ((milk ?)?shake|ice cream|rolls?)\b/.test(text), sweet: true },
   { label: 'Otras tartas', core: /^(tart(a|e|ita)s?\b|(carrot|chocolate|lemon|red velvet) cake|((key )?lime|lemon|apple|pecan|pumpkin|banoffee|cherry) pie|red velvet|pastel(es)?(?= (de )?((dos|tres|mousse de) )?(chocolates?|nata|crema( pastelera|$)|vasco|belem|manzana|zanahoria|limon|naranja|fresas?|coco|cafe|almendras?|nueces|avellanas?|yogur|galletas?|leches|cumpleanos)\b))/, of: PUDDING.filter((k) => k !== 'grain'), fine: set('arroz hojaldre huevo yema brioche pan'), strict: true, sweet: true },
   { label: 'Tiramisú', core: /^tirami\w*/, of: PUDDING, sweet: true }, { label: 'Torrija', core: /^torrijas?\b/, of: PUDDING, sweet: true }, { label: 'Crema catalana', core: /^crem[ae] (catalana|brulee)/, of: PUDDING, sweet: true },
-  { label: 'Brownie y coulant', core: /^((chocolate )?(brownies?|coulants?)|volcan de chocolate|(chocolate )?fondant(?= de (chocolate|pistacho|avellana|turron)| con|$))/, of: ['sweet', 'dessert', 'fruit'], sweet: true },
+  { label: 'Brownie y coulant', core: /^((chocolate )?(browni(es?)?|coulants?)|volcan de chocolate|(chocolate )?fondant(?= de (chocolate|pistacho|avellana|turron)| con|$))/, of: ['sweet', 'dessert', 'fruit'], sweet: true },
   { label: 'Helados', core: /^((copas? de )?helados?|gelatos?|sorbetes?|ice cream)\b/, of: PUDDING, sweet: true }, { label: 'Mochis', core: /^mochis?\b/, of: PUDDING, sweet: true }, { label: 'Flan', core: /^flan(es)?\b/, of: PUDDING, sweet: true },
   // Antes que las empanadas y la pasta.
   { label: DUMPLINGS, core: /^(((pork|crispy|fried) )?((gu?i|gy)o[sz]a|dumpling|w[oa]nt[oau]n)|dim ?sum|xiao ?long ?bao|s(iu|hu|hao) ?mai|har? ?(kao|gao|gow)|jiaozi|pot ?stickers?)/, of: SAVOURY, not: /^\S+ ((en )?sopa|soup|noodles|mein)\b/ },
   { label: DUMPLINGS, core: /^(empanadill|raviol)\w*/, of: SAVOURY, not: (text, category) => !eastern(text, category) },
-  { label: 'Pad thai', core: /^((fideos|tallarines|noodles) )?ph?a[dt] ?thai/, of: SAVOURY },
+  { label: 'Pad thai', core: /^((fideos|tallarines|noodles) )?ph?a[dt] ?th?ai/, of: SAVOURY },
   // Unos «tallarines de sepia» son sepia cortada; unos «raviolis de calabaza», pasta rellena, y unos «de pepino», pepino.
   { label: 'Pasta', core: /^(carbonara|chabonara|amatriciana|puttanesca|cacio e pepe|e?spar?gh?u?ett?(i|oni)|tag?liatt?el|tagliolin|trofie|ziti\b|tonn?arell|rig[ao]t+on|rigat|mezz[ei] (manich|rigat|penn)|tortiglion|macarron(es)?\b|maccheron|mac (and )?cheese\b(?! (balls|bites))|fett?ucc?in|fett?uchin|linguin|bavettine\b|bigoli\b|scialatiell|capp?ellini|penn(e|ette)\b|papp?ardel|bucatt?in|orecc?h?iet|fusill?i|farfall|paccheri|cavatell|conchigli(e|oni)|cas[ae]recc|garganell|strozzapret|calamarat|mafaldin|maltagliat|trenette|pici\b|fregola|macarones\b)/, of: [], fine: set('arroz huevo espelta trufa hongo boletus carne marisco gamba langostino'),
     // En una pastelería, unos «macarrones» son macarons.
@@ -121,15 +122,18 @@ export const FAMILIES: Family[] = [
   { label: 'Ensaladilla', core: /^ensalad(ill)?a rusa|^ensaladilla/ }, { label: 'Ensaladas', core: /^(ensaladas?\b|(caesar|cesar|greek) salad)/, not: /^\S+ de (fruta|frutos rojos)/ }, { label: 'Hummus', core: /^humm?us/, of: SAVOURY },
   { label: 'Empanadas', core: /^empanad(a|illa)s?\b/, of: SAVOURY.filter((k) => k !== 'root'), fine: set('calabaza') }, { label: 'Gildas', core: /^gildas?\b/ },
   { label: CURED, core: /^(jamon|cecina)\b/, of: ['beast'], fine: set('campo'), strict: true, not: HOT },
-  { label: CURED, core: /^tabl(as?|itas?) (\w+ ){0,2}(jamon|cecina|embutido|iberico|charcuteria|chacina)s?\b/, not: /york|cocido|\b(brasa|parrilla)\b/ },
+  { label: CURED, core: /^tabl(as?|itas?) (\w+ ){0,2}(jamon|cecina|embutido|iberico|charcuteria|chacina)s?\b|^tabl(a|ita)s? iberica\b(?! (de|con) )/, not: /york|cocido|\b(brasa|parrilla)\b/ },
   // «Ibérico», en singular, solo si es un surtido: si no, puede ser cualquier cosa del cerdo.
   { label: CURED, core: /^(embutidos?|ibericos?|charcuteria|chacinas?)\b/, of: ['beast'], fine: set('tierra campo'), strict: true, not: (text, _, whole) => hot(text) || (/^iberico\b/.test(text) && !/^(surtido|seleccion|variado|degustacion|bandeja) /.test(whole)) },
-  { label: CURED, core: /^(salchichon(es)?|fuets?|espetec|salami|secallona|sobrasada|morcon|coppa|bresaola|lomo (embuchado|curado)|cana de lomo)\b/, of: ['beast'], strict: true, not: hot },
+  { label: CURED, core: /^paletas?\b(?= (de )?(iberic[oa]s?|bellota|cebo|serran[oa]s?|curad[oa]s?)\b)/, of: ['beast'], strict: true, not: HOT },
+  // También es una copa de helado: «Coppa mascarpone».
+  { label: CURED, core: /^coppa\b/, of: ['beast'], strict: true, not: (text, _, whole, course) => hot(text) || !((alone(text) && course === 'starter') || /\b(tabla|surtido|lonchas|al corte|curada|stagionata|iberica|bellota|cerdo|maiale|parma|piacentina|parmesano|parmigiano|rucula|rucola)\b/.test(whole)) },
+  { label: CURED, core: /^(salchichon(es)?|fuets?|espetec|salami|secallona|sobrasada|morcon|bresaola|lomo (embuchado|curado)|cana de lomo)\b/, of: ['beast'], strict: true, not: hot },
   // Un chorizo a secas se come también frito o asado: tiene que decir que es de cortar.
   { label: CURED, core: /^(chorizos?|longanizas?)\b(?=.*\b(iberic[oa]s?|bellota|curad[oa]s?|jabugo|guijuelo|cular)\b)/, of: ['beast'], strict: true, not: hot },
-  { label: 'Pulpo', core: /^pulp(o|ito)s?\b/, of: [] }, { label: 'Calamares y chipirones', core: /^(calamar(es)?|chipiron(es)?|rabas|puntill(a|ita)s|chopitos?)\b/, of: ['seafood'] }, { label: 'Gambas y langostinos', core: /^(gamb(as?|on|ones|itas)|langostinos?)\b/, of: ['seafood'], not: /^\S+ y verduras?\b/ },
+  { label: 'Pulpo', core: /^pulp(o|ito)s?\b/, of: [] }, { label: 'Calamares y chipirones', core: /^(calamar(es)?|chipiron(es)?|rabas|puntill(a|ita)s|chopitos?|chocos|choco(?= (frito|a la plancha|en su tinta)\b))\b/, of: ['seafood'] }, { label: 'Gambas y langostinos', core: /^(gamb(as?|on|ones|itas)|langostinos?)\b/, of: ['seafood'], not: /^\S+ y verduras?\b/ },
   { label: 'Vieiras y zamburiñas', core: /^(vieiras?|zam?[bm]?[ui]rinas?|zambirinas?|volandeiras?)\b/, of: [] }, { label: 'Mejillones', core: /^mejillon(es)?\b/, of: ['seafood'] }, { label: 'Mejillones', core: /^tigres\b/, of: ['seafood'], strict: true, not: (text, category) => (alone(text) && SWEET_SHOP.includes(category)) || /bizcochad/.test(text) }, { label: 'Ostras', core: /^ostras?\b/, of: [], not: /\b(castilla|montana|praderas?|prado)\b/ },
-  { label: GRILL, core: /^(chulet(on|ones|as?|illas?|itas?)|txulet(on|a|as)|entrecot(e|s|es)?|entrecotte|solomill(o|os|ito|itos)|churrasco|bife|pican(a|ha)|tomahawk|rib ?eye|entranas?|lomo (alto|bajo)|asado de tira|t ?bone)\b/, of: ['beast'], not: /\byork\b/ },
+  { label: GRILL, core: /^(chulet(on|ones|as?|illas?|itas?)|txulet(on|a|as)|entrecot(e|s|es)?|entrecotte|solomill(o|os|ito|itos)|churrasco|(ojos? de )?bife|pican(a|ha)|tomahawk|rib ?eye|entranas?|lomo (alto|bajo)|asado de tira|t ?bone|carnes? a la (brasa|parrilla)|parrilladas? de carnes?|vacio(?= (a la (brasa|parrilla|plancha)|al (horno|carbon)|de (ternera|vaca|vacuno|buey|angus|res)|argentino)\b))\b/, of: ['beast'], not: /\byork\b/ },
   { label: GRILL, core: /^(presa|secretos?|pluma)\b/, of: ['beast'], strict: true, not: /^(secretos? (de (la|mi) (casa|abuela|mama|vida)|del (chef|cocinero)|a voces|mejor guardado)|presa facil|pluma estilografica)\b/ },
   { label: 'Costillas', core: /^(costill(a|as|ar|ares|itas)|((bbq|baby back|pork|spare) )?ribs)\b/, of: ['beast'], not: /\b(marin[oa]s|verdes)\b/ }, { label: 'Alitas', core: /^(alitas?|((chicken|buffalo|bbq|hot) )?wings)\b/, of: [], fine: set('pollo chicken gallina') },
   { label: 'Pollo rebozado', core: /^(((tori|chicken) (no )?)?karaage|(chicken )?(nuggets|tenders)|chicken (fingers|strips)|((korean|southern|crispy) )?fried chicken|pollo (crispy|crujiente|rebozado|empanado|frito|karaage)|(tiras|fingers|lagrimas)( crujientes)? de pollo)\b/, of: ['bird'], not: /\b(sandwich|wrap|burrito|bowl|salad|bocadillo|bocata)\b/ },
@@ -189,7 +193,7 @@ function ofHouse(name: string, titled: boolean) {
 /** Cantidades, artículos y presentaciones que van delante sin cambiar lo que es: «Media ración de…», «Brocheta de…». */
 const LEAD = /^(((el|las?|los|un|una?s?|1 2|x?\d+|dos|tres|cuatro|mini|gran|mis?|nuestr[oa]s?|autentic[oa]s?|famos[oa]s?|doble|triple)|(medi[oa]|racion(es)?|porcion|trozo|tapas?|platos?|trio|duo|surtido|seleccion|degustacion|variado|combinado|bandeja|barco|cazuel(it)?a|wok(?= (de )?(tallarin|pasta|noodles|fideos|arroz))|pin(ch|tx)os?|bol(it)?as?|tarrinas?|cucuruchos?|vasitos?|patas?|tentaculos?|colas?|anillas|aros|virutas)( de)?|(crujientes?|tempura|brochetas?)( de)?(?! (arroz|jamon|queso|pasta)\b)|tabla de(?! (\w+ ){0,2}(jamon|cecina|embutido|iberico|queso|pate|ahumado|carne))) )+(?=\S)/;
 /** Sin tildes, mayúsculas ni signos. Cada emoji es una palabra. */
-export const plain = (s: string) => norm(s).replace(/\p{So}/gu, ' $& ').replace(/[^\p{L}\p{N}\p{So}]+/gu, ' ').trim().replace(/\b(w[ao]n) (?=t([aou](ns?)?)?$|t[aou]ns?\b)/g, '$1');
+export const plain = (s: string) => norm(s.replace(/½/g, ' 1/2 ')).replace(/\p{So}/gu, ' $& ').replace(/[^\p{L}\p{N}\p{So}]+/gu, ' ').trim().replace(/\b(w[ao]n) (?=t([aou](ns?)?)?$|t[aou]ns?\b)/g, '$1').replace(/\b(ph?ad|phat) ?th?(?=ai?$|ai\b)/g, 'pad th').replace(/\b(ph?ad|phat)(?=th?$)/g, 'pad ');
 /** El nombre de un plato, además con las erratas corrientes corregidas. Lo que se busca no se corrige hasta ver que no hay nada: puede estar a medio escribir. */
 export const clean = (s: string) => plain(s).split(' ').map(proper).join(' ');
 export const core = (text: string) => text.replace(/(?!🍔)\p{So}/gu, ' ').replace(/\bpapa(?=s?\b)/g, 'patata').replace(/ +/g, ' ').trim().replace(LEAD, '');
@@ -197,15 +201,17 @@ export const core = (text: string) => text.replace(/(?!🍔)\p{So}/gu, ' ').repl
 /** Con chocolate o con helado, ni siquiera una croqueta deja de ser un postre. */
 const DESSERT = /\b(nutella|nocilla|oreo|kinder|lotus|chuches|golosinas|gominolas?|vainilla|turron|chocolate|cacao|ganache|natillas)\b|\b(con|y) helado\b|\by mermelada\b/;
 const SWEET = /\b(tarta|postre|flan|helado|brownie|coulant|tiramisu|mochi|sorbete|gelato)s?\b/;
-export function familiesOf(name: string, category = '', main = false) {
-  const whole = clean(name), text = core(whole), house = !main ? undefined : category === 'Italiana' && PIZZA.test(text) ? 'Pizzas' : HOUSE[category], titled = TITLE.test(whole);
+/** Lo que a secas, si es un postre, es un dulce que se llama como un plato. */
+const TREAT = /^(macarones\b|(macarr?on(es)?|pastas?|nidos?|saquitos?|tigres|quesadillas?|arro(z|s|ces))$)/;
+export function familiesOf(name: string, category = '', course: Course = 'starter') {
+  const whole = clean(name), text = core(whole), house = course !== 'main' ? undefined : category === 'Italiana' && PIZZA.test(text) ? 'Pizzas' : HOUSE[category], titled = TITLE.test(whole);
   if (house && (ALIEN.test(whole) || CUT.test(whole)) && !DESSERT.test(whole) && !SWEET.test(whole)) return [house];
   if (house && TOPPING.test(text) && ofHouse(text, titled) && (!ORIGIN.test(text) || / y /.test(text))) return [house];
   if (house && SPICY.test(text) && ofHouse(text, titled) && ofHouse(whole, titled)) return [house];
   const said = SAID.reduce((t, [is, to]) => t.replace(is, to), text);
   const alike = FAMILIES.filter((f) => f.core.test(text));
   const fits = ({ core, of, fine, not, strict, sweet }: Family) => {
-    if (typeof not === 'function' ? not(said, category, whole) : not?.test(said)) return false;
+    if (typeof not === 'function' ? not(said, category, whole, course) : not?.test(said)) return false;
     if (!of) return true;
     // Lo que queda del nombre, sin el resto de la palabra del núcleo.
     const rest = said.slice(core.exec(said)?.[0].length ?? 0).replace(/^\S+/, '').trimStart();
@@ -214,7 +220,7 @@ export function familiesOf(name: string, category = '', main = false) {
     const first = kinds.find((k) => k !== 'fake');
     return !DESSERT.test(said) && !kinds.includes('dessert') && (!first || of.includes(first)) && (!kinds.includes('fake') || of.includes('fake')) && !(strict && odd);
   };
-  const kind = alike.find(fits)?.label, curry = CURRY.test(text) && !DESSERT.test(said);
+  const label = alike.find(fits)?.label, kind = course === 'dessert' && (label === CURED || TREAT.test(text)) ? undefined : label, curry = CURRY.test(text) && !DESSERT.test(said);
   const dumpling = kind && ['Pasta', 'Empanadas'].includes(kind) && ASIAN.includes(category) && /^(raviol|empanadill)/.test(text) ? DUMPLINGS : kind;
   // Una carbonara es también pasta, y un arroz al curry, las dos cosas.
   if (dumpling || curry) return [dumpling === 'Pasta' && /carbonara|chabonara/.test(text) && 'Carbonara', dumpling, curry && 'Curry'].filter((x) => !!x) as string[];

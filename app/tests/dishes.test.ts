@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
@@ -405,9 +406,14 @@ test('al buscar un plato sin familia, llevan puesto los que empiezan por él y l
   expect(split(dishes(data(at('Casa Pepe', 'Tacos de solomillo', 9), at('Bar Pepe', 'Solomillo', 6))), 'solomillo pepe')).toEqual([['Solomillo'], ['Tacos de solomillo']]);
 });
 
-test('las erratas corrientes se encuentran, también a medio escribir, y si hay algo que empieza así no se corrige nada', () => {
+test('las erratas corrientes se encuentran al terminar la palabra, se dice qué se enseña, y si hay algo que empieza así no se corrige nada', () => {
   const all = carta(['Croquetas de jamón'], ['Tortilla'], ['Pizza margarita'], ['Paella'], ['Hummus'], ['Ceviche'], ['Patatas bravas'], ['Torrija'], ['Macarrones con tomate'], ['Macarons de pistacho', 'Pastelería'], ['Solomillo'], ['Ensaladilla rusa'], ['Huevos rotos']);
-  for (const [q, name] of Object.entries({ croqetas: 'Croquetas de jamón', croqet: 'Croquetas de jamón', tortila: 'Tortilla', piza: 'Pizza margarita', paela: 'Paella', humus: 'Hummus', cebiche: 'Ceviche', cebi: 'Ceviche', 'patatas brabas': 'Patatas bravas', torija: 'Torrija', torij: 'Torrija', macarones: 'Macarrones con tomate', macarons: 'Macarons de pistacho', solomilo: 'Solomillo', ensaldilla: 'Ensaladilla rusa', ensaldil: 'Ensaladilla rusa', 'uevos rotos': 'Huevos rotos', 'croqetas r0': 'Croquetas de jamón' })) expect([q, find(all, q)]).toEqual([q, [name]]);
+  for (const [q, name] of Object.entries({ croqetas: 'Croquetas de jamón', tortila: 'Tortilla', piza: 'Pizza margarita', paela: 'Paella', humus: 'Hummus', cebiche: 'Ceviche', 'patatas brabas': 'Patatas bravas', torija: 'Torrija', macarones: 'Macarrones con tomate', macarons: 'Macarons de pistacho', solomilo: 'Solomillo', ensaldilla: 'Ensaladilla rusa', 'uevos rotos': 'Huevos rotos', 'croqetas r0': 'Croquetas de jamón', tortiya: 'Tortilla', crocretas: 'Croquetas de jamón' })) expect([q, find(all, q)]).toEqual([q, [name]]);
+  for (const [q, as] of Object.entries({ croqetas: 'croquetas', 'croqetas JAMON': 'croquetas jamón', solomilo: 'solomillo', crocretas: 'croquetas', croquetas: undefined, croketas: undefined, jamon: undefined, cebi: undefined, zzzz: undefined })) expect([q, searchDishes(all, q).as]).toEqual([q, as]);
+  expect(searchDishes(menu('Lasaña'), 'lazaña')).toEqual({ hits: [], also: [] });
+  expect(searchDishes(menu('Bacalao al pil pil'), 'bacalo')).toMatchObject({ as: 'bacalao', hits: [{ name: 'Bacalao al pil pil' }] });
+  // Lo que alguien escribió mal en su plato se encuentra también a medias.
+  expect(find(menu('Espaguettis', 'Croqetas'), 'espaguett')).toEqual(['Espaguettis']);
   expect(find(menu('Pizarra de quesos', 'Pizza'), 'piza')).toEqual(['Pizarra de quesos']);
   for (const q of ['zzz', 'castila', 'x', 'de']) expect([q, find(menu('Costillas', 'Pizza'), q)]).toEqual([q, []]);
 });
@@ -445,4 +451,46 @@ test('«Jamón y embutidos»: las tablas, los surtidos y lo curado; lo cocinado,
   const all = menu('Jamón ibérico', 'Cecina de León', 'Embutidos', 'Chorizo ibérico', 'Croquetas de jamón');
   for (const q of ['cecina', 'jamón', 'embutido', 'embutidos', 'Jamón y embutidos', 'jamón y cecina']) expect([q, split(all, q)[0]]).toEqual([q, ['Jamón ibérico', 'Cecina de León', 'Embutidos', 'Chorizo ibérico']]);
   expect([currentFamily('Jamón y cecina'), currentFamily('Jamón y embutidos')]).toEqual(['Jamón y embutidos', 'Jamón y embutidos']);
+});
+
+test('una palabra bien escrita que no está en el grupo no enseña otra cosa, ni entera ni a medias', () => {
+  for (const [q, other] of [['vaca', 'Bacalao'], ['boniato', 'Bonito'], ['langosta', 'Langostinos'], ['anguila', 'Angulas'], ['quesada', 'Quesadillas'], ['mole', 'Mollejas'], ['brioche', 'Brocheta'], ['polo', 'Pollo'], ['copa', 'Coppa'], ['macarons', 'Macarrones']] as const) {
+    const all = menu(other);
+    for (let i = 3; i <= q.length; i++) if (!norm(other).startsWith(q.slice(0, i))) expect([q.slice(0, i), searchDishes(all, q.slice(0, i))]).toEqual([q.slice(0, i), { hits: [], also: [] }]);
+  }
+  // Todas las palabras que se conocen, y todas las de las listas, enteras y a medio escribir: lo único que se corrige son otras grafías de lo mismo.
+  const lists = [...PLATOS, ...CARTAS, ...NUEVOS, ...TANDAS].map(([, n]) => n).concat(Object.values(ALIMENTOS), INOCUAS, NUCLEOS.map(([n]) => n), ['foods', 'families'].map((f) => readFileSync(new URL(`../src/${f}.ts`, import.meta.url), 'utf8').replace(/^\s*(\/\/|\/\*\*| \*).*$/gm, '').replace(/\\[a-z]/g, ' ')));
+  const words = new Set(lists.flatMap((n) => norm(n).split(/[^\p{L}\p{N}]+/u))), changed = new Map<string, string>();
+  expect(words.size).toBeGreaterThan(2800);
+  for (const w of words) for (let i = 3; i <= w.length; i++) { const q = w.slice(0, i), is = proper(q); if (!is.startsWith(q)) changed.set(q, is); }
+  expect(Object.fromEntries(changed)).toEqual({ entrecott: 'entrecot', entrecotte: 'entrecot', piza: 'pizza', espaguetti: 'espaguetis', espaguettis: 'espaguetis', risoto: 'risotto', humus: 'hummus' });
+});
+
+test('«Coppa» es embutido si lo dice o si es un entrante que se llama solo así, y un postre no lo es nunca', () => {
+  const as = (course: 'starters' | 'mains' | 'desserts', name: string, category = 'Italiana') => dishes(data(visit('X', { category, [course]: [plate(name, { a: 7, b: 7 })] })))[0]!.families.join();
+  const CURED = 'Jamón y embutidos', all = (names: string, course: Parameters<typeof as>[0], category?: string) => [...new Set(names.split('|').map((n) => as(course, n, category)))];
+  for (const course of ['starters', 'mains', 'desserts'] as const) for (const kind of ['Italiana', 'Bar', 'Heladería']) expect([course, kind, all('Coppa gelato|Coppa pistacho|Coppa mascarpone|Coppa tiramisú|Coppa stracciatella|Coppa amarena|Coppa della casa|Coppa del nonno', course, kind)]).toEqual([course, kind, ['']]);
+  expect([as('starters', 'Coppa'), as('mains', 'Coppa'), as('desserts', 'Coppa')]).toEqual([CURED, '', '']);
+  for (const course of ['starters', 'mains'] as const) expect(all('Coppa di Parma|Coppa ibérica|Coppa piacentina|Tabla de coppa|Coppa con rúcula y parmesano|Coppa de cerdo', course)).toEqual([CURED]);
+  // Lo mismo con los demás nombres que comparten un plato y un dulce.
+  expect(all('Jamón ibérico|Salami|Macarrones|Macarones|Macarones de la casa|Pasta|Tigres|Quesadillas|Nidos|Arroz', 'desserts', 'Bar')).toEqual(['']);
+  expect(['Macarrones', 'Tigres', 'Quesadillas', 'Arroz', 'Jamón ibérico'].map((n) => as('starters', n, 'Bar'))).toEqual(['Pasta', 'Mejillones', 'Quesadillas', 'Arroces y fideuás', CURED]);
+  expect(['Tarta de queso', 'Macarrones con tomate', 'Tacos de pescado'].map((n) => as('desserts', n, 'Mexicana'))).toEqual(['Tarta de queso', 'Pasta', 'Tacos']);
+});
+
+test('más nombres corrientes que se quedaban sin familia, y los que se les parecen', () => {
+  for (const [family, names] of [
+    ['Jamón y embutidos', 'Tabla ibérica|Paleta ibérica|Paleta de bellota|Salchichón de Vic'], ['Chuletón y carnes a la brasa', 'Ojo de bife|Vacío a la parrilla|Carne a la brasa|Parrillada de carne'], ['Calamares y chipirones', 'Chocos fritos|Choco frito'],
+    ['Tarta de queso', 'Cheescake|Cheescake de pistacho'], ['Brownie y coulant', 'Browni|Browni con helado'], ['Pad thai', 'Pad tai|Padthai|Pad thai de pollo'], ['Croquetas', '½ ración de croquetas|1/2 ración de croquetas'],
+  ] as const) for (const n of names.split('|')) expect([n, one(n)]).toEqual([n, [family]]);
+  for (const n of 'Tabla ibérica de quesos|Paleta de cordero|Paleta ibérica asada|Paleta ibérica a baja temperatura|Paletas de helado|Vacío|Envasado al vacío|Carne vegetal a la brasa|Parrillada de verduras|Chocos de chocolate|Choco crispy'.split('|')) expect([n, one(n)]).toEqual([n, []]);
+  const all = menu('Pad tai', 'Padthai de gambas', '½ ración de callos', 'Patatas');
+  for (const q of ['pad', 'pad t', 'pad ta', 'pad tai', 'pad thai', 'padthai', 'padt', 'padth', 'phad thai']) expect([q, find(all, q)]).toEqual([q, ['Pad tai', 'Padthai de gambas']]);
+  for (const q of ['½', '½ ración', '1/2 ración de callos', 'callos']) expect([q, find(all, q)]).toEqual([q, ['½ ración de callos']]);
+});
+
+test('con un «Arròs…» en el grupo, a medio escribir siguen saliendo los demás arroces', () => {
+  const all = menu('Arròs negre', 'Arroz negro', 'Arroz con leche');
+  expect(find(menu('Smash', 'Smashed potatoes'), 'smashe')).toEqual(['Smashed potatoes']);
+  for (const q of ['arr', 'arro', 'arroz', 'arròs']) expect([q, find(all, q).sort()]).toEqual([q, ['Arroz con leche', 'Arroz negro', 'Arròs negre']]);
 });

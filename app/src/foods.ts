@@ -5,7 +5,7 @@ const italian = (w: string) => w.replace(/^lass?agn?(?=[aei]|$)/, 'lasan').repla
 export const spell = (w: string) => w.replace(/^([ck]ro(qu|ck|k)|cocr)(?=e|$)/, 'croqu').replace(/^h?a[mn]b(?=u|$)/, 'hamb').replace(/^hamburge(?!r)/, 'hamburgue').replace(/^(gu?i|gy)o(?=[sz]|$)/, 'gyo').replace(/^gyos/, 'gyoz').replace(/^lass+(?=a|$)/, 'las').replace(/^w[ao]n(?=t|$)/, 'won').replace(/^wont[au]/, 'wonto').replace(/^(lass?ag|gno|noc|nok).*$/, italian);
 /** Una misma forma para singular y plural, y para las grafías más corrientes. */
 export const stem = (w: string) => {
-  const x = italian(w).replace(/^macarr?ones$/, 'macarron').replace(/^e?spar?gh?u?ett?i/, 'espagueti').replace(/^txul/, 'chul').replace(/^nigu/, 'nig').replace(/^papas?$/, 'patata').replace(/^papp/, 'pap').replace(/^([ck]ro(qu|ck|k)|cocr)et[ae]?s?$/, 'croqueta').replace(/^burgu/, 'burg').replace(/^h?a[mn]burgu?es/, 'hamburgues').replace(/^(gu?i|gy)o[sz]a/, 'gyoza').replace(/^lass+a/, 'lasa').replace(/^w[ao]nt[aou]n/, 'wonton').replace(/^pha[dt]$/, 'pad').replace(/makis?$/, 'maki');
+  const x = italian(w).replace(/^macarr?ones$/, 'macarron').replace(/^e?spar?gh?u?ett?i/, 'espagueti').replace(/^txul/, 'chul').replace(/^arros$/, 'arroz').replace(/^nigu/, 'nig').replace(/^papas?$/, 'patata').replace(/^papp/, 'pap').replace(/^([ck]ro(qu|ck|k)|cocr)et[ae]?s?$/, 'croqueta').replace(/^burgu/, 'burg').replace(/^h?a[mn]burgu?es/, 'hamburgues').replace(/^(gu?i|gy)o[sz]a/, 'gyoza').replace(/^lass+a/, 'lasa').replace(/^w[ao]nt[aou]n/, 'wonton').replace(/^pha[dt]$/, 'pad').replace(/makis?$/, 'maki');
   return x.length > 3 ? x.replace(/s$/, '').replace(/^(...+)e$/, '$1').replace(/c$/, 'z') : x;
 };
 export const set = (text: string) => new Set(text.split(/\s+/).map(stem));
