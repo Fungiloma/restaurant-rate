@@ -344,11 +344,12 @@ app.post('/api/groups/:gid/import', async (c) => {
   const derived = new Map(await Promise.all([...file.people, ...visits].map(async ({ id }) => [id, (await sha256(`${a.group.id}:${id}`)).slice(0, 32)] as const)));
   const both = (xs: { id: string }[]) => JSON.stringify(xs.flatMap((x) => [x.id, derived.get(x.id)]));
   const { results: people } = await db.prepare('SELECT id, group_id, name FROM people WHERE group_id = ? OR id IN (SELECT value FROM json_each(?))').bind(a.group.id, both(file.people)).all<{ id: string; group_id: string; name: string }>();
-  const { results: rows } = await db.prepare('SELECT id, group_id FROM visits WHERE id IN (SELECT value FROM json_each(?))').bind(both(visits)).all<{ id: string; group_id: string }>();
+  const { results: rows } = await db.prepare('SELECT id, group_id, deleted_at FROM visits WHERE id IN (SELECT value FROM json_each(?))').bind(both(visits)).all<{ id: string; group_id: string; deleted_at: number | null }>();
   const own = (table: { id: string; group_id: string }[], id: string) => (table.some((r) => r.id === id && r.group_id !== a.group.id) ? derived.get(id)! : id);
   const here = people.filter((p) => p.group_id === a.group.id);
   const ids = new Map<string, string>();
   const now = Date.now(), sql: D1PreparedStatement[] = [];
+  const trashed = new Set<string>();
   let newPeople = 0, newVisits = 0;
   // Cada comensal del grupo se empareja una sola vez, primero por identificador: dos que se llaman igual en la copia siguen siendo dos.
   const free = [...here];
@@ -367,8 +368,10 @@ app.post('/api/groups/:gid/import', async (c) => {
   const plate = (p: VisitInput['mains'][number]) => ({ ...p, scores: keys(p.scores), skipped: p.skipped.map(to), ...(p.dinerId ? { dinerId: to(p.dinerId) } : {}) });
   for (const v of visits) {
     const id = own(rows, v.id);
-    if (rows.some((r) => r.id === id)) continue;
-    rows.push({ id, group_id: a.group.id });
+    const there = rows.find((r) => r.id === id);
+    if (there?.deleted_at) trashed.add(id);
+    if (there) continue;
+    rows.push({ id, group_id: a.group.id, deleted_at: null });
     if (!v.diners.every((d) => ids.has(d))) { bad.push(`«${v.restaurant}»: ${lost}`); continue; }
     const m: VisitInput = { ...v, id, diners: v.diners.map(to), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) };
     sql.push(insertVisit(db, a.group.id, m, a.user.id, now), history(db, id, 'import', a.user.id, now));
@@ -376,7 +379,7 @@ app.post('/api/groups/:gid/import', async (c) => {
   }
   if (bad.length) stop(400, `No se ha importado nada. ${bad.slice(0, 5).join('. ')}${bad.length > 5 ? `. Y ${bad.length - 5} más` : ''}`);
   if (sql.length && !file.check) await db.batch(sql);
-  return c.json({ people: newPeople, visits: newVisits });
+  return c.json({ people: newPeople, visits: newVisits, ...(trashed.size && { trashed: [...trashed] }) });
 });
 
 // ── Invitaciones ────────────────────────────────────────────────────────────

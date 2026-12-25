@@ -30,6 +30,7 @@ beforeEach(() => {
     if (path === '/api/me') return reply(200, { user: me, groups: groups.map((id) => ({ id, name: id, isPublic: id === 'g1', role: 'member' })), devLogin: false });
     const [, , , gid = '', , vid = ''] = path.split('/');
     if (!groups.includes(gid)) return reply(404, { error: 'Ese grupo no existe o ya no estás en él' });
+    if (init.method === 'DELETE') { saved.delete(vid); return new Response(null, { status: 204 }); }
     if (init.method === 'POST') return clash ? reply(409, { error: 'Ya existe esa persona' }) : reply(201, {});
     if (init.method === 'PUT') {
       if (busy) return reply(429, { error: 'Demasiadas peticiones' });
@@ -693,4 +694,70 @@ test('si mi subida ya entró y otra persona la ha cambiado, se da por subida; lo
   expect(a.get().draft!.baseVersion).toBe(1);
   a.saveVisit('g1', visit('v1', 'sigo editando'), 1); await a.sync();
   expect(a.get().pending).toMatchObject([{ status: 409 }]);
+});
+
+test('lo que se pidió antes de un cambio no lo deshace al llegar después', async () => {
+  const a = await tab();
+  saved.set('v1', { visit: visit('v1'), version: 1 }); saved.set('v2', { visit: visit('v2'), version: 1 });
+  await a.sync();
+  const ids = () => a.get().data.g1!.visits.map((v) => v.id);
+  // La lista sale del servidor con las dos y tarda en llegar; mientras, se borra una.
+  const real = fetch; let free!: () => void; const gate = new Promise<void>((ok) => { free = ok; });
+  let first = true;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { const r = await real(path, init); if (first && init.method === 'GET' && path.endsWith('/g1')) { first = false; await gate; } return r; });
+  const loading = a.loadGroup('g1');
+  await until(() => !first);
+  await a.api('DELETE', '/groups/g1/visits/v1'); a.wrote('g1', a.without('v1'));
+  expect(ids()).toEqual(['v2']);
+  free(); await loading;
+  expect(ids()).toEqual(['v2']);
+});
+
+test('si tras un cambio aceptado falla la descarga, el cambio se ve, no se da por fallido y se vuelve a pedir solo', async () => {
+  vi.useFakeTimers();
+  const a = await tab(); await a.sync();
+  const real = fetch; let broken = true;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { if (broken && init.method === 'GET') throw new TypeError('sin red'); return real(path, init); });
+  await a.addPerson('g1', { id: 'n', name: ' Nora ' });
+  expect(a.get().data.g1!.people.map((p) => p.name)).toEqual(['a', 'Nora']);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(a.get().online).toBe(false);
+  broken = false; const before = calls.length;
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(calls.slice(before)).toContain('GET /api/groups/g1');
+  expect(a.get().online).toBe(true);
+});
+
+test('lo pendiente se puede descartar, pero no mientras se está subiendo', async () => {
+  const a = await tab(); await a.sync();
+  down = true; a.saveVisit('g1', visit('v1', 'una'), 0); await a.sync();
+  const [p] = a.get().pending; expect(a.get().uploading).toBe(null);
+  a.discardPending(p!); expect([a.get().pending, stored().pending]).toEqual([[], []]);
+  down = false; await a.sync(); expect(puts).toEqual([]);
+  // A medias de una subida no hace nada: la visita entra y sale de la cola ella sola.
+  const release = holding('/visits/'); a.saveVisit('g1', visit('v2', 'dos'), 0); const [q] = a.get().pending;
+  await until(() => a.get().uploading === q!.key);
+  a.discardPending(q!); expect(a.get().pending).toHaveLength(1);
+  release(); await until(() => !a.get().pending.length);
+  expect([a.get().uploading, puts, a.get().data.g1!.visits.map((v) => v.id)]).toEqual([null, ['dos'], ['v2']]);
+  // Una edición que llegó al servidor sin que se supiera: descartarla quita lo del móvil, no lo del servidor.
+  lost = 1; a.saveVisit('g1', visit('v2', 'tres'), 1); await until(() => puts.length === 2 && !a.get().uploading && !a.get().syncing);
+  a.discardPending(a.get().pending[0]!); await a.sync();
+  expect([a.get().pending, saved.get('v2')!.visit.note, a.get().data.g1!.visits[0]!.note]).toEqual([[], 'tres', 'tres']);
+});
+
+test('un error del navegador no se enseña en inglés', async () => {
+  const a = await tab();
+  const said = async (f: () => unknown) => { await a.attempt(async () => f()); return a.get().toast?.text; };
+  expect(await said(() => (null as unknown as { x: number }).x)).toBe('Error inesperado');
+  expect(await said(() => { throw new Error('La visita está en la papelera'); })).toBe('La visita está en la papelera');
+  expect(await said(() => { throw new a.ApiError(409, 'Ya existe'); })).toBe('Ya existe');
+});
+
+test('un precio a medio escribir no se pierde ni cuenta como un borrador vacío', async () => {
+  const a = await tab(), v = a.editDraft('g1', { ...visit('v1'), score: 7, version: 1, createdBy: 'u', canEdit: true });
+  expect(a.unchanged(v)).toBe(true);
+  a.set({ draft: { ...v, price: '12,555' } });
+  expect(a.openDraft(a.get())?.price).toBe('12,555');
+  expect((await tab()).get().draft?.price).toBe('12,555');
 });

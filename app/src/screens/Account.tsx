@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { GroupData, InviteInfo } from '../../shared/types.ts';
 import { norm, plural } from '../lib.ts';
 import { go } from '../router.ts';
-import { api, clearLocal, foreign, openDraft, refreshMe, selectGroup, sync, toast, useAction, useStore } from '../store.ts';
+import { api, clearLocal, foreign, openDraft, selectGroup, set, sync, syncNow, toast, useAction, useStore } from '../store.ts';
 import { Empty, Sheet } from '../ui.tsx';
 import { Data } from './Data.tsx';
 
@@ -32,7 +32,7 @@ export function Account({ data }: { data: GroupData | null }) {
   const leave = (method: string, path: string) => run(async () => { await api(method, path); clearLocal(method === 'DELETE'); go('/', true); await sync(); });
   return (
     <>
-      <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/me', { name }); await refreshMe(); toast('Nombre guardado'); }); }}>
+      <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/me', { name }); set(({ me }) => ({ me: me?.user ? { ...me, user: { ...me.user, name: name.trim() } } : me })); syncNow(); toast('Nombre guardado'); }); }}>
         <label>Tu nombre<input value={name} maxLength={60} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={busy || !name.trim() || name === me.user.name}>Guardar</button></form>
       <p className="hint">{me.user.email}. <a href="/privacidad"><u>Privacidad</u></a></p>
       {data && <Data data={data} key={data.group.id} />}
@@ -65,7 +65,7 @@ export function Join({ token }: { token: string }) {
   const who = picked === undefined ? twin?.id : picked, chosen = info.claimable.find((p) => p.id === who), clash = !who && (taken || !!twin);
   const accept = () => run(async () => {
     await api('POST', `/invites/${token}`, who ? { personId: who } : typed === undefined ? {} : { name }).catch((e) => { if (e.status === 409 && !who) setTaken(true); throw e; });
-    await refreshMe(); enter();
+    enter();
   });
   return (
     <div className="join">
@@ -75,7 +75,7 @@ export function Join({ token }: { token: string }) {
         : !user ? <><p>{info.person ? `Hola, ${info.person}. ` : ''}Te han invitado a puntuar restaurantes en este grupo.</p><SignIn /></>
         : <>{info.claimable.length > 0 && <><p>¿Ya apareces en alguna visita? Elige tu nombre y recuperas tu historial.</p><div className="chips">{info.claimable.map((p) => <button className="chip" key={p.id} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>{p.name}</button>)}</div></>}
           {chosen && chosen === twin && <p className="hint">Hemos elegido a {chosen.name} porque se llama como tú. Si es otra persona, tócalo para quitarlo.</p>}
-          {clash && !info.person && <label>Ya hay alguien con ese nombre. ¿Cómo te llamamos a ti?<input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>}
+          {clash && !info.person && <label>Ya hay alguien con ese nombre. ¿Cómo te llamamos a ti?<input value={name} readOnly={busy} maxLength={60} onChange={(e) => setName(e.target.value)} /></label>}
           <button className="btn primary wide" disabled={busy || (!who && !info.person && !name.trim())} onClick={accept}>{info.person ? `Unirme como ${info.person}` : chosen ? `Unirme como ${chosen.name}, con su historial` : `Unirme como ${name.trim()}${info.claimable.length ? ', alguien nuevo' : ''}`}</button>
           {!info.isPublic && <p className="hint">Las notas del grupo las ven sus miembros y los fundadores.</p>}</>}
     </div>

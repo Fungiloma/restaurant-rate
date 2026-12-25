@@ -9,6 +9,17 @@ export const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g
 /** El precio, a dos decimales: una copia puede traer más y el formulario no los admite. */
 export const cents = (v: VisitInput): VisitInput => (v.pricePerPerson === null ? v : { ...v, pricePerPerson: Math.round(v.pricePerPerson * 100 + 1e-7) / 100 });
 
+/** El tope del precio por persona, aquí y en el servidor. */
+export const PRICE_LIMIT = 10_000;
+/** Lo escrito en el precio: con coma o con punto, y con «€» si se quiere. `null` si no hay nada y `undefined` si no es un precio. */
+export function readPrice(text: string): number | null | undefined {
+  const s = text.trim().replace(/^€\s*|\s*€$/, '').replace(',', '.');
+  if (!text.trim()) return null;
+  const n = /^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(s) ? Number(s) : NaN;
+  return n <= PRICE_LIMIT ? n : undefined;
+}
+export const writePrice = (n?: number | null) => (n === null || n === undefined ? '' : String(n).replace('.', ','));
+
 /** Elimina notas y ajustes de quienes ya no están en la mesa. */
 export function tidy(v: VisitInput): VisitInput {
   const table = new Set(v.diners);

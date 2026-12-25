@@ -794,6 +794,21 @@ test('una fecha imposible no se guarda ni se importa', async () => {
   expect((await owner('POST', '/api/groups/fundadores/import', { people: [{ id: 'p1', name: 'p1' }], visits: [visit(['p1'], 'f1', { restaurant: 'Casa Lejana', visitedAt: 9e15 })] })).body.error).toBe('No se ha importado nada. «Casa Lejana»: Revisa la fecha');
 });
 
+test('al importar se dice qué visitas de la copia están en la papelera, y no se tocan', async () => {
+  const people = [{ id: 'p1', name: 'p1' }], visits = ['t1', 't2', 't3'].map((id) => visit(['p1'], id)), send = (who: Client, gid: string, body = visits) => who('POST', `/api/groups/${gid}/import`, { people, visits: body });
+  expect((await send(owner, 'fundadores')).body).toEqual({ people: 0, visits: 3 });
+  await owner('DELETE', '/api/groups/fundadores/visits/t1'); await owner('DELETE', '/api/groups/fundadores/visits/t2');
+  // Repetida en la copia cuenta una vez.
+  expect((await send(owner, 'fundadores', [...visits, visits[0]!])).body).toEqual({ people: 0, visits: 0, trashed: ['t1', 't2'] });
+  expect((await owner('GET', '/api/groups/fundadores')).body.visits.map((v: Visit) => v.id)).toEqual(['t3']);
+  // En otro grupo son otras, con su propio identificador y su propia papelera.
+  const { gid } = await newGroup(ana);
+  expect((await send(ana, gid)).body).toMatchObject({ visits: 3 });
+  const [first] = (await ana('GET', `/api/groups/${gid}`)).body.visits;
+  await ana('DELETE', `/api/groups/${gid}/visits/${first.id}`);
+  expect((await send(ana, gid)).body).toEqual({ people: 0, visits: 0, trashed: [first.id] });
+});
+
 test('al importar, si falta un comensal se dice en qué visita', async () => {
   const old = { id: 'o1', date: 1_600_000_000_000, restaurantName: 'De la v3', category: 'Bar', city: 'Lugo', country: 'España', diners: ['p1', 'x'], mains: [{ id: 'a', name: 'A', scores: {} }, { id: 'b', name: 'B', scores: {} }] };
   const people = [{ id: 'p1', name: 'p1' }], send = (...visits: object[]) => owner('POST', '/api/groups/fundadores/import', { people, visits });

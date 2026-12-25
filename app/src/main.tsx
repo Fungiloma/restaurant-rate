@@ -12,7 +12,7 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, refreshMe, selectGroup, set, startSync, sync, toast, useAction, useStore, writes } from './store.ts';
+import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, selectGroup, set, startSync, sync, toast, useAction, useStore, writes } from './store.ts';
 import { Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -20,13 +20,19 @@ const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', me
 function Groups({ onClose }: { onClose: () => void }) {
   const { me, gid } = useStore();
   // Repetir tras un fallo de red envía el mismo identificador: no se crean dos grupos.
-  const [form, setForm] = useState({ id: '', name: '' });
+  const [form, setForm] = useState({ id: '', name: '' }), latest = useRef(form);
+  latest.current = form;
   const [busy, run] = useAction();
   const pick = (id: string) => { selectGroup(id); onClose(); };
   return (
     <Sheet title="Grupos" onClose={onClose}>
       <ul className="plain">{me?.groups.map((g) => <li key={g.id}><button className="pick" aria-current={g.id === gid} onClick={() => pick(g.id)}><span>{g.name}<small>{ROLE[g.role]}</small></span>{g.id === gid && <Icon name="check" />}</button></li>)}</ul>
-      {me?.user ? <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { const g = await api<GroupSummary>('POST', '/groups', form); await refreshMe(); pick(g.id); }); }}>
+      {me?.user ? <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => {
+        const g = await api<GroupSummary>('POST', '/groups', form);
+        set(({ me }) => ({ me: me && { ...me, groups: [...me.groups.filter((x) => x.id !== g.id), g] } }));
+        // Si mientras tanto se ha escrito otro nombre, la hoja sigue abierta con él.
+        if (latest.current === form) pick(g.id); else selectGroup(g.id);
+      }); }}>
         <label>Crear un grupo privado<input value={form.name} maxLength={60} placeholder="Nombre del grupo" onChange={(e) => setForm({ id: crypto.randomUUID(), name: e.target.value })} /></label><button className="btn" disabled={busy || !form.name.trim()}>Crear</button>
         <p className="hint">Lo verán sus miembros y los fundadores.</p></form>
         : <><p>Entra para crear tu propio grupo.</p><SignIn /></>}

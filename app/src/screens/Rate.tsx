@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
 import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts';
 import type { City } from '../../shared/cities.ts';
-import { CATEGORIES } from '../../shared/visit.ts';
+import { CATEGORIES, readPrice, writePrice } from '../../shared/visit.ts';
 import { useCities } from '../cities.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
@@ -54,6 +54,14 @@ function CityField({ city, country, known, onChange }: { city: string; country: 
       {free && <label>País<select value={country} onChange={(e) => onChange({ country: e.target.value })}><option value="">Elige uno</option>{[...new Set([...(country ? [country] : []), ...countries])].map((c) => <option key={c}>{c}</option>)}</select></label>}
     </div>
   );
+}
+
+/** Un campo de texto, porque el de números del navegador solo entiende la coma en algunos idiomas: en inglés, «12,5» era 125. Lo que no es un precio se queda escrito y no deja guardar. */
+function Price({ value, wrong, onChange }: { value: number | null; wrong?: string; onChange: (price: number | null, wrong?: string) => void }) {
+  const [typed, setTyped] = useState(''), input = useRef<HTMLInputElement>(null);
+  const text = wrong ?? (readPrice(typed) === value ? typed : writePrice(value)), bad = readPrice(text) === undefined;
+  useEffect(() => input.current!.setCustomValidity(bad ? 'Escribe un precio de hasta 10.000 €, con dos decimales como mucho: 12,50' : ''));
+  return <label>Precio por persona (€)<input ref={input} inputMode="decimal" enterKeyHint="done" autoComplete="off" maxLength={20} value={text} aria-invalid={bad} onChange={(e) => { const s = e.target.value, n = readPrice(s); setTyped(s); onChange(n ?? null, n === undefined ? s : undefined); }} /></label>;
 }
 
 function PlateEditor({ plate, people, onChange }: { plate: Plate; people: Person[]; onChange: (p: Plate) => void }) {
@@ -237,7 +245,7 @@ export function Rate({ data }: { data: GroupData }) {
             {table.map((p) => { const n = v.adjustments[p.id]?.[k] ?? 0; return <div className="taster" key={p.id}><Slider label={`${title}, ${p.name}`} min={-max} max={max} value={n} format={fmtDelta} head={(seen = n) => <div className="taster-head"><span>{p.name}</span><output className={seen > 0 ? 'top' : seen < 0 ? 'bad' : 'none'}>{fmtDelta(seen)}</output></div>} onChange={(x) => adjust(p.id, k, x)} /></div>; })}
           </fieldset>
         ))}
-        <label>Precio por persona (€)<input type="number" inputMode="decimal" enterKeyHint="done" min={0} max={10000} step="0.01" value={v.pricePerPerson ?? ''} onChange={(e) => patch({ pricePerPerson: e.target.value === '' ? null : e.target.valueAsNumber })} /></label>
+        <Price value={v.pricePerPerson} wrong={draft.price} onChange={(pricePerPerson, price) => change((d) => ({ visit: { ...d.visit, pricePerPerson }, price }))} />
         <label>Comentario<textarea rows={4} maxLength={4000} value={v.note} placeholder="Lo mejor, lo peor, si volveríais…" onChange={(e) => patch({ note: e.target.value })} /></label>
       </>}
 

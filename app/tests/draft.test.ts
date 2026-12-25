@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { readPrice, writePrice } from '../shared/visit.ts';
 import type { Plate, VisitInput } from '../shared/types.ts';
 import { finished, individual, resize, switchMains, toggleCourse, type Work } from '../src/draft.ts';
 
@@ -72,4 +73,14 @@ test('un nombre que empieza por «Principal de» sin ser el automático se conse
   const shared = switchMains(w, true, name);
   expect(say(shared)).toEqual([['Principal de ternera', {}], ['Principal 2', {}]]);
   expect(say(switchMains({ visit: shared.visit }, false, name))).toEqual([['Principal de ternera', {}], ['Principal de Bea', {}]]);
+});
+
+test('el precio se lee con coma o con punto, y lo que no es un precio no pasa por uno', () => {
+  for (const [text, n] of [['12,5', 12.5], ['12.5', 12.5], ['12,50', 12.5], [' 12,5 € ', 12.5], ['€12', 12], ['12,', 12], [',5', 0.5], ['0', 0], ['10000', 10000], ['', null], ['  ', null]] as const) expect([text, readPrice(text)]).toEqual([text, n]);
+  for (const bad of ['12,555', '1.250,50', '1.250', '12 50', '-3', '1e3', 'doce', ',', '€', '10000,01', '12,5,0', '+4', '12€5']) expect([bad, readPrice(bad)]).toEqual([bad, undefined]);
+  // Lo guardado se enseña con coma, y al leerlo vuelve a ser lo mismo.
+  for (const n of [12.5, 0.1, 23.46, 20, 0, 10000, null]) expect(readPrice(writePrice(n))).toBe(n);
+  expect([writePrice(12.5), writePrice(null), writePrice(undefined)]).toEqual(['12,5', '', '']);
+  // Un borrador antiguo podía llevar un número que el formulario no dejaba guardar: se ve y tampoco deja.
+  expect([-5, 99999].map((n) => readPrice(writePrice(n)))).toEqual([undefined, undefined]);
 });

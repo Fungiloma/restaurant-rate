@@ -3,7 +3,7 @@ import { breakdown, plateScore } from '../../shared/scoring.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
 import { bestAndWorst, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, go, link } from '../router.ts';
-import { api, ApiError, canUpload, claimPending, discardPending, editDraft, forcePending, foreign, get, loadGroup, openDraft, pendingOf, retryPending, set, toast, useAction, useStore } from '../store.ts';
+import { api, ApiError, canUpload, claimPending, discardPending, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, set, toast, useAction, useStore, without, wrote } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
@@ -36,7 +36,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     set((s) => (s.draft?.visit.id === id ? { draft: null } : {}));
     // Con mala red puede que ya se esté en otra pantalla.
     if (location.pathname.endsWith(`/${id}`)) go('/', true);
-    await loadGroup(data.group.id);
+    wrote(data.group.id, without(id));
     toast('Visita en la papelera. Puedes restaurarla desde Cuenta.');
   });
   const draft = openDraft(s);
@@ -44,10 +44,13 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   // Solo cabe un borrador: el de esta visita se retoma y el de otra no se pisa sin preguntar.
   const edit = () => (!draft ? start() : draft.visit.id === id ? go('/puntuar') : setInstead(true));
   const discard = () => {
+    if (get().uploading === pending!.key) return;
     setConfirm(null);
     if (!s.data[data.group.id]?.visits.some((x) => x.id === id)) go('/', true);
     discardPending(pending!);
   };
+  // Lo que se está subiendo puede entrar igual: hasta que se sepa, no se descarta.
+  const sending = !!pending && s.uploading === pending.key;
   const other = `${draft?.visit.restaurant.trim() || 'otra visita'}${draft && foreign(s, draft) ? `, que dejó ${draft.by?.name ?? 'otra cuenta'} en este móvil` : ''}`;
 
   const Course = ({ title, plates: ps, score }: { title: string; plates: Plate[]; score: number | null }) => ps.length ? (
@@ -86,13 +89,14 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
           {alien ? <><strong>{pending.by ? `${pending.by.name} dejó ${s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita'} sin subir en este móvil.` : 'Esta visita se guardó en este móvil y no se sabe con qué cuenta.'}</strong> {pending.by ? `Se subirá cuando vuelva a entrar con su cuenta. ${mine ? 'También puedes subirla con la tuya.' : 'Con la tuya no se puede.'}` : mine ? 'Si es tuya, súbela.' : 'Con la tuya no se puede subir.'}{clash && ' Otra persona la ha cambiado: si guardas esta, sustituirá a la suya.'}
             <div className="actions">{mine && <button className="btn" disabled={busy} onClick={claim}>{clash ? 'Guardar esta' : 'Subir con mi cuenta'}</button>}
               <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, pending.visit.restaurant)}>Descargar copia</button>
-              <button className="btn" onClick={() => setConfirm('discard')}>Descartar</button></div></>
+              <button className="btn" disabled={sending} onClick={() => setConfirm('discard')}>Descartar</button></div></>
             : pending.error ? <><strong>No se ha podido subir.</strong> {pending.error}.
             <div className="actions">{pending.status === 409 ? <button className="btn" disabled={busy} onClick={() => run(() => forcePending(pending))}>Guardar la mía</button> : <button className="btn" disabled={busy} onClick={() => run(() => retryPending(pending))}>Reintentar</button>}
               <button className="btn" onClick={edit}>Editar</button>
               <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, v.restaurant)}>Descargar copia</button>
-              <button className="btn" onClick={() => setConfirm('discard')}>Descartar mis cambios</button></div></>
-            : s.me?.user ? 'Guardada en este móvil. Se subirá cuando haya conexión.' : 'Guardada en este móvil. Inicia sesión en Cuenta para subirla.'}
+              <button className="btn" disabled={sending} onClick={() => setConfirm('discard')}>Descartar mis cambios</button></div></>
+            : <>{s.me?.user ? 'Guardada en este móvil. Se subirá cuando haya conexión.' : 'Guardada en este móvil. Inicia sesión en Cuenta para subirla.'}
+            <div className="actions"><button className="btn" disabled={sending} onClick={() => setConfirm('discard')}>Descartar</button></div></>}
         </div>
       )}
       {others.length > 0 && <button className="repeat" onClick={() => document.getElementById('otras')?.scrollIntoView({ behavior: 'smooth' })}><span>{others.length + 1} visitas a este sitio<small>Nota media</small></span><Score value={mean([v, ...others].map((x) => x.score).filter((x) => x !== null))} /></button>}
@@ -108,7 +112,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       </div>}
       {shareSheet}
       {confirm === 'delete' && <Sheet title="¿Borrar esta visita?" onClose={() => setConfirm(null)}><p>Irá a la papelera del grupo y podrás restaurarla.</p>{draft?.visit.id === id && <p><strong>Perderás los cambios que tienes a medias.</strong></p>}<div className="actions"><button className="btn danger" disabled={busy} onClick={remove}>Borrar visita</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
-      {confirm === 'discard' && <Sheet title={alien ? '¿Descartar esta visita sin subir?' : '¿Descartar tus cambios?'} onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.</p><div className="actions"><button className="btn danger" onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
+      {confirm === 'discard' && pending && <Sheet title={alien ? '¿Descartar esta visita sin subir?' : '¿Descartar tus cambios?'} onClose={() => setConfirm(null)}><p>Solo están en este móvil y no se podrán recuperar.{!pending.error && ' Si ya habían llegado a subirse, seguirán en el grupo.'}</p><div className="actions"><button className="btn danger" disabled={sending} onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
       {instead && <Sheet title="Tienes un borrador a medias" onClose={() => setInstead(false)}><p>Si editas esta visita, perderás el borrador de {other}.</p><div className="actions"><button className="btn primary" onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={start}>Perderlo y editar esta</button></div></Sheet>}
     </>
   );

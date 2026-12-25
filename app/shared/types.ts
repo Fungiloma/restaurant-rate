@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PRICE_MAX, SERVICE_MAX } from './scoring.ts';
+import { PRICE_LIMIT } from './visit.ts';
 
 const id = z.string().min(1).max(64);
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -31,7 +32,7 @@ export const visitSchema = z
       service: z.number().min(-SERVICE_MAX).max(SERVICE_MAX),
       price: z.number().min(-PRICE_MAX).max(PRICE_MAX),
     })),
-    pricePerPerson: z.number().nonnegative().max(10_000).nullable(),
+    pricePerPerson: z.number().nonnegative().max(PRICE_LIMIT).nullable(),
     note: z.string().trim().max(4000),
   })
   .superRefine((v, ctx) => {

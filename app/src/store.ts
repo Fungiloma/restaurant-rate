@@ -19,18 +19,24 @@ export interface Draft {
   by?: Owner; gid: string; visit: VisitInput; baseVersion: number; step: number; kept?: Kept;
   /** Al editar, cómo era la visita. Los borradores de versiones anteriores no lo traen. */
   original?: VisitInput;
+  /** Lo escrito en el precio, mientras no sea un precio. */
+  price?: string;
 }
-interface State { me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
+/** `uploading`: la clave de lo que se está subiendo ahora mismo. */
+interface State { uploading: string | null; me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
 
 export const OFFLINE = 'Sin conexión. Inténtalo cuando vuelvas a tener red.';
 const STALE = -1;
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
+/** Cuántas escrituras ha aceptado el servidor. */
+let written = 0;
 /** AbortSignal.timeout no existe en iOS 15. */
 const timeout = (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response, json: any;
+  const before = written;
   pull();
   const user = state.me?.user?.id;
   try {
@@ -44,6 +50,9 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   pull();
   if (user && user !== state.me?.user?.id) throw new ApiError(STALE, 'La sesión ha cambiado. Inténtalo otra vez.');
   if (!r.ok) throw new ApiError(r.status, json?.error ?? 'El servidor no responde. Inténtalo más tarde.');
+  if (method !== 'GET') written++;
+  // Lo que se pidió antes de una escritura puede venir sin ella, y taparía lo que ya se ve: se pide otra vez.
+  else if (written !== before) return api<T>(method, path);
   return json as T;
 }
 
@@ -53,7 +62,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
  */
 const KEY = 'restaurant-rater', DRAFT = `${KEY}:borrador`, SAVE = `${KEY}:visita:`, GROUPS = `${KEY}:grupos`;
 const SHARED = ['me', 'gid', 'data'] as const;
-const empty: State = { me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
+const empty: State = { uploading: null, me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
 
 let state = empty;
 /** Lo último leído o escrito en cada clave. */
@@ -174,9 +183,9 @@ export function toast(text: string) {
   set({ toast: { text, id } });
   setTimeout(() => { if (state.toast?.id === id) set({ toast: null }); }, 4000);
 }
-/** Ejecuta una acción y muestra su error, si lo hay. */
+/** Ejecuta una acción y muestra su error, si lo hay. Los del navegador están en inglés y no dicen nada a quien usa la app. */
 export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
-  try { await f(); return true; } catch (e) { toast(e instanceof Error ? e.message : 'Error inesperado'); return false; }
+  try { await f(); return true; } catch (e) { toast(e instanceof ApiError || (e as Error)?.constructor === Error ? (e as Error).message : 'Error inesperado'); return false; }
 }
 
 /** Como `attempt`, pero de una en una: un segundo toque mientras responde el servidor no repite la acción. */
@@ -191,9 +200,17 @@ export function useAction() {
   return [busy, run] as const;
 }
 
+/** El servidor ya ha aceptado un cambio: se ve al momento y, aparte, se descarga lo nuevo. Si eso falla no ha fallado la acción, y se reintenta solo. */
+export function wrote(gid: string, change: (d: GroupData) => Partial<GroupData>) {
+  set((s) => (s.data[gid] ? { data: { ...s.data, [gid]: { ...s.data[gid], ...change(s.data[gid]) } } } : {}));
+  syncNow();
+}
+/** En el orden en que los da el servidor. */
+export const byName = (people: Person[]) => people.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+export const without = (id: string) => ({ visits }: GroupData) => ({ visits: visits.filter((x) => x.id !== id) });
 const dropVisit = (data: State['data'], gid: string, id: string) => {
   const d = data[gid];
-  return d ? { ...data, [gid]: { ...d, visits: d.visits.filter((x) => x.id !== id) } } : data;
+  return d ? { ...data, [gid]: { ...d, ...without(id)(d) } } : data;
 };
 const putVisit = (data: State['data'], gid: string, v: Visit) => {
   const d = data[gid];
@@ -203,13 +220,13 @@ const putVisit = (data: State['data'], gid: string, v: Visit) => {
 export const owner = (s: State): Owner | undefined => (s.me?.user ? { id: s.me.user.id, name: s.me.user.name } : undefined);
 export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...v }: Visit, step = 0): Draft => { const visit = cents(v); return { by: owner(state), gid, visit, baseVersion: version, step, original: visit }; };
 const content = (v: VisitInput) => JSON.stringify(finished(v, String));
-export const unchanged = (d: Draft) => !!d.original && content(d.visit) === content(d.original);
+export const unchanged = (d: Draft) => !!d.original && !d.price && content(d.visit) === content(d.original);
 /** La visita tiene ya otra versión, pero dice lo mismo que al empezar a editarla: ha pasado por la papelera. */
 export const sameAsBefore = (d: Draft, now: Visit) => !!d.original && content(editDraft(d.gid, now).visit) === content(d.original);
 /** Una visita nueva tal como se abre. La hora en minutos exactos solo la deja el selector de fecha: entonces ya se ha elegido algo. */
-const blank = ({ visit: v, baseVersion, original, kept }: Draft) => {
+const blank = ({ visit: v, baseVersion, original, kept, price }: Draft) => {
   const fresh = (ps: Plate[], name: string) => ps.length === 1 && ps[0]!.name === name && !Object.keys(ps[0]!.scores).length && !ps[0]!.skipped.length;
-  return !original && !baseVersion && !kept && v.visitedAt % 60_000 !== 0 && !v.restaurant && !v.category && !v.city && !v.country && !v.note && v.pricePerPerson === null
+  return !original && !baseVersion && !kept && !price && v.visitedAt % 60_000 !== 0 && !v.restaurant && !v.category && !v.city && !v.country && !v.note && v.pricePerPerson === null
     && !v.diners.length && !v.mainShared && !v.mains.length && !Object.keys(v.adjustments).length && fresh(v.starters, 'Entrante 1') && fresh(v.desserts, 'Postre 1');
 };
 /** El borrador que hay que conservar: no lo es una edición en la que no se ha cambiado nada ni una visita nueva sin nada escrito. */
@@ -275,10 +292,9 @@ export async function loadGroup(gid: string) {
 
 /** Si ya había alguien con ese nombre, recarga la lista antes de decirlo para que se le vea. */
 export async function addPerson(gid: string, person: { id: string; name: string }) {
-  let clash: unknown;
-  await api<Person>('POST', `/groups/${gid}/people`, person).catch((e) => { if (e.status !== 409) throw e; clash = e; });
-  await loadGroup(gid);
-  if (clash) throw clash;
+  await api('POST', `/groups/${gid}/people`, person).catch(async (e) => { if (e.status === 409) await loadGroup(gid).catch(() => {}); throw e; });
+  const added: Person = { id: person.id, name: person.name.trim(), linked: false, isMe: false, active: true };
+  wrote(gid, ({ people }) => ({ people: byName([...people.filter((p) => p.id !== added.id), added]) }));
 }
 
 let running: Promise<boolean> | null = null;
@@ -299,7 +315,7 @@ export const sync = (): Promise<boolean> => (running ??= (async () => {
   } finally { running = null; }
 })());
 /** Al volver la red, la app o el usuario no hay que esperar lo acumulado. */
-const syncNow = () => { wait = 0; void sync(); };
+export const syncNow = () => { wait = 0; void sync(); };
 const nextPending = () => { pull(); return state.pending.find((p) => !p.error && !foreign(state, p)); };
 // Otra pestaña puede haberla leído de nuevo o haberla marcado: la clave y la hora dicen si es lo mismo que se guardó.
 const sameSave = (a: Pending, b: Pending) => a.key === b.key && a.at === b.at && a.baseVersion === b.baseVersion;
@@ -309,6 +325,7 @@ const transient = (e: unknown) => e instanceof ApiError && (e.status <= 0 || e.s
 type Saved = Visit & { mine?: boolean; landed?: boolean; deleted?: boolean; still?: boolean };
 /** Sube una visita. `all`: el servidor tiene lo último que se guardó y no hay nada más que subir. */
 async function upload(p: Pending): Promise<{ v: Saved; all: boolean }> {
+  set({ uploading: p.key });
   const put = (visit: VisitInput) => api<Saved>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion });
   try { return { v: await put(p.visit), all: true }; } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 409) throw e;
@@ -320,7 +337,7 @@ async function upload(p: Pending): Promise<{ v: Saved; all: boolean }> {
       if (v && (v.still || (!v.landed && v.version === p.baseVersion + 1 && (v.mine || !p.baseVersion)))) return { v, all: false };
     }
     throw e;
-  }
+  } finally { set({ uploading: null }); }
 }
 
 /** El servidor la tiene: sale de la cola. */
@@ -376,7 +393,8 @@ export function saveVisit(gid: string, visit: VisitInput, baseVersion: number) {
   });
   syncNow();
 }
-export const discardPending = (p: Pending) => { set((s) => ({ pending: s.pending.filter((x) => x.key !== p.key) })); syncNow(); };
+/** Ni a medias de una subida, que podría entrar igual, ni lo que ya no está en la cola. Lo que hubiera llegado al servidor sigue allí. */
+export const discardPending = (p: Pending) => { if (state.uploading === p.key) return; set((s) => ({ pending: s.pending.filter((x) => x.key !== p.key) })); syncNow(); };
 /** Lo que impedía subirla puede haberse arreglado fuera: otra cuenta, o una visita restaurada. */
 export async function retryPending(p: Pending) {
   set((s) => ({ pending: s.pending.map((x) => { if (!sameSave(x, p)) return x; const { error: _e, status: _s, ...rest } = x; return rest; }) }));

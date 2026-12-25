@@ -101,12 +101,12 @@ await run(async () => {
   await step('«Intro» en un campo cierra el teclado: ni avanza ni guarda; en el botón, sí', async () => {
     const focused = () => page.evaluate(() => document.activeElement.tagName);
     const enter = async (selector, where) => { await page.locator(selector).first().focus(); await page.keyboard.press('Enter'); assert.equal(await title(page), where, selector); };
-    await enter('[type=number]', 'Servicio y precio'); assert.notEqual(await focused(), 'INPUT');
+    await enter('[inputmode=decimal]', 'Servicio y precio'); assert.notEqual(await focused(), 'INPUT');
     await enter('input[type=range]', 'Servicio y precio');
     await page.fill('textarea', 'Uno'); await page.press('textarea', 'End'); await page.keyboard.press('Enter'); await page.keyboard.type('Dos'); assert.equal(await page.inputValue('textarea'), 'Uno\nDos');
     assert.equal(await page.locator('dialog').count(), 0);
     // Un precio que no vale se sigue avisando al avanzar, también con el teclado.
-    await page.fill('[type=number]', '-3'); await next(page); assert.equal(await page.locator('dialog').count(), 0); await page.fill('[type=number]', '');
+    await page.fill('[inputmode=decimal]', '-3'); await next(page); assert.equal(await page.locator('dialog').count(), 0); await page.fill('[inputmode=decimal]', '');
     for (const where of ['Postres', 'Principales', 'Entrantes']) { await page.press('.rate-foot >> text=Atrás', 'Enter'); await enter('.plate-name', where); await enter('input[type=range]', where); }
     assert.notEqual(await page.evaluate(() => document.activeElement.className), 'plate-name');
     await page.press('.rate-foot >> text=Atrás', 'Enter');
