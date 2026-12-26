@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
 import { plain } from '../src/families.ts';
@@ -667,4 +667,57 @@ test('si hay platos que empiezan por lo escrito, los hermanos de una familia con
   // El nombre de la familia a secas la trae entera, y en las demás familias todos son lo buscado.
   for (const q of ['jamón', 'jamón de', 'embutidos']) expect([q, split(all, q)[0]]).toEqual([q, ['Chorizo ibérico', 'Jamón ibérico']]);
   expect(split(all, 'hamburguesa de pollo')).toEqual([['Cheeseburger de pollo', 'Hamburguesa de pollo'], []]);
+});
+
+const inKitchens = (name: string, kitchens: string[]) => kitchens.map((c) => one(name, c)?.join('+') ?? '');
+
+test('«ham» no trae «Pan tumaca»: la «amb» catalana no es el principio de «hamburguesa»', () => {
+  const all = menu('Pan tumaca', 'Pa amb tomàquet', 'Taco ambulante', 'Hamburguesa', 'Amburguesa de buey');
+  for (const q of ['h', 'ham', 'hamb', 'hambu', 'hambur', 'ambur']) expect([q, find(all, q)]).toEqual([q, ['Hamburguesa', 'Amburguesa de buey']]);
+  expect(find(all, 'pa amb tomaquet')).toEqual(['Pan tumaca', 'Pa amb tomàquet']);
+});
+
+test('en inglés manda el plato que va detrás de la hamburguesa', () => {
+  const said: [string, string][] = [['Cheeseburger pizza', 'Pizzas'], ['Smash burger tacos', 'Tacos'], ['Smash tacos', 'Tacos'], ['Burger salad', ''], ['Cheeseburger egg rolls', ''], ['Cheeseburger gyozas', 'Gyozas y dumplings'], ['Burger croquetas', 'Croquetas'], ['Bacon cheeseburger quesadilla', 'Quesadillas'], ['Burger nachos', 'Nachos'], ['Cheeseburger hot dog', ''], ['Smash burger burrito', ''], ['Burger wrap', ''],
+    ['Cheeseburger con nachos', 'Hamburguesas'], ['Burger de croquetas', 'Hamburguesas'], ['Cheeseburger y nachos', 'Hamburguesas'], ['Double smash burger', 'Hamburguesas'], ['Smash burger BBQ', 'Hamburguesas'], ['Pizza cheeseburger', 'Pizzas']];
+  for (const [name, family] of said) expect([name, ...inKitchens(name, ['Bar', 'Americana', 'Hamburguesería'])]).toEqual([name, family, family, family]);
+});
+
+test('una pasta que se dice oriental se trata como los tallarines', () => {
+  for (const name of ['Pasta china', 'Pasta oriental', 'Pasta oriental con gambas']) expect([name, ...inKitchens(name, ['China', 'Japonesa', 'Tailandesa', 'Bar'])]).toEqual([name, '', '', '', '']);
+  for (const name of ['Pasta', 'Pasta con gambas', 'Pasta con mayonesa japonesa']) expect([name, ...inKitchens(name, ['China', 'Bar', 'Italiana'])]).toEqual([name, 'Pasta', 'Pasta', 'Pasta']);
+});
+
+test('familias de nombres extranjeros corrientes', () => {
+  for (const [name, family] of [['Paneer tikka masala', 'Curry'], ['Panang curry', 'Curry'], ['Kimchi ramen', 'Ramen'], ['Ravioli di zucca', 'Pasta'], ['Tortelli di zucca', 'Pasta'], ['Pinsa', 'Pizzas'], ['Pinsa romana', 'Pizzas'], ['Ebi roll', 'Sushi'], ['Tiger roll', 'Sushi'], ['Volcano roll', 'Sushi']] as const) expect([name, ...inKitchens(name, ['Bar', 'Italiana'])]).toEqual([name, family, family]);
+  expect(inKitchens('Quattro formaggi', ['Pizzería', 'Bar'])).toEqual(['Pizzas', '']);
+});
+
+test('una txuleta es un chuletón, no una chuleta; «bacalhau» es bacalao y «negre», negro', () => {
+  const all = menu('Txuleta', 'Chuletón de vaca', 'Chuletas de cordero', 'Bacalhau à brás', 'Bacalao al pil pil', 'Arròs negre', 'Tarta de chocolate negro');
+  expect(find(all, 'txuleta')).toEqual(find(all, 'chuletón'));
+  expect(find(all, 'chuletón').slice(0, 2)).toEqual(['Txuleta', 'Chuletón de vaca']);
+  expect(find(all, 'chuleta')).toEqual(['Chuletas de cordero']);
+  for (const q of ['bacalao', 'bacalhau']) expect(find(all, q)).toEqual(['Bacalhau à brás', 'Bacalao al pil pil']);
+  for (const q of ['negro', 'negre']) expect(find(all, q)).toEqual(['Arròs negre', 'Tarta de chocolate negro']);
+});
+
+test('«Pizza margarita» compite con una «Margarita» a secas; una pizza de anchoas no compite con unas anchoas', () => {
+  const all = dishes(data(...['Margarita', 'Pizza margarita', 'Pizza margarita con búfala', 'Anchoas', 'Pizza de anchoas'].map((n, i) => visit(`R${i}`, { category: 'Pizzería', mains: [plate(n, { a: 9 - i, b: 9 - i })] })))), names = (q: string) => { const { hits, also } = searchDishes(all, q); return [hits.map((d) => d.name), also.map((d) => d.name)]; };
+  for (const q of ['marg', 'margarita', 'margherita']) expect([q, names(q)]).toEqual([q, [['Margarita', 'Pizza margarita', 'Pizza margarita con búfala'], []]]);
+  expect(names('anchoas')).toEqual([['Anchoas'], ['Pizza de anchoas']]);
+  // Una margarita que no es una pizza no la arrastra.
+  const bar = menu('Margarita', 'Pizza margarita');
+  expect(searchDishes(bar, 'margarita').hits.map((d) => d.name)).toEqual(['Margarita']);
+});
+
+test('los platos se preparan una vez, aunque se descargue todo otra vez, y se busca en los de ahora', () => {
+  const names = Array.from({ length: 40 }, (_, i) => `Croquetas de bacalao ${i}`), before = menu(...names), after = menu(...names), split = vi.spyOn(String.prototype, 'matchAll');
+  searchDishes(before, 'croquetas');
+  expect(split.mock.calls.length).toBeGreaterThanOrEqual(40);
+  split.mockClear();
+  const { hits } = searchDishes(after, 'croquetas de bacalao 39');
+  expect(split.mock.calls.length).toBe(0);
+  split.mockRestore();
+  expect(hits[0]).toBe(after[39]);
 });

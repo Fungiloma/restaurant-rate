@@ -13,8 +13,7 @@ Chipirones|Txipirones|Xipirons
 Cocochas|Kokotxas|Kokochas
 Chistorra|Txistorra|Xistorra
 Txangurro|Changurro
-Chuletas|Txuletas
-Chuletón|Txuletón
+Chuletón|Txuletón|Txuleta
 Marmitako|Marmitaco
 Anchoas|Antxoas|Anxoves
 Chorizo|Txorizo|Chourizo|Xoriço

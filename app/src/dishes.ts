@@ -59,14 +59,25 @@ type Item = ReturnType<typeof prepare>;
 /** Un plato se busca por cualquiera de sus grafías: cada una es una forma de `forms`. */
 const prepare = (d: Dish) => {
   const forms = spellings(clean(d.name)).map(({ text, apart }) => {
-    const raw = text.split(' ');
-    return { text: ` ${text}`, apart, said: phrase(words(text)), raw, stems: raw.map(stem), starts: [...new Set([text, core(text)])].flatMap((t) => { const all = t.split(' '), full = words(t); return [{ all, stems: all.map(stem) }, { all: full, stems: full.map(stem), full: true }]; }) };
+    const raw = text.split(' '), said = phrase(words(text));
+    return { text: ` ${text}`, apart, said, /** Lleva algo de comer. */ food: said.trim().split(' ').some((w) => KIND.has(w)), /** Lo que queda sin el nombre de una familia delante. */ own: NAMES.flatMap(({ name, labels }) => (said.length > name.length && said.startsWith(name) ? [{ labels, rest: said.slice(name.length - 1) }] : [])), raw, stems: raw.map(stem), starts: [...new Set([text, core(text)])].flatMap((t) => { const all = t.split(' '), full = words(t); return [{ all, stems: all.map(stem) }, { all: full, stems: full.map(stem), full: true }]; }) };
   });
   return { d, forms, written: plain(d.name).split(' '), raw: forms.flatMap((f) => f.raw), place: plain(d.visit.restaurant).split(' ') };
 };
-/** Se prepara una vez por plato, no en cada letra que se escribe. */
-const ready = new WeakMap<Dish, Item>();
-const read = (d: Dish) => { let it = ready.get(d); if (!it) ready.set(d, it = prepare(d)); return it; };
+/** Solo depende del nombre del plato y del restaurante: se prepara una vez, ni en cada letra que se escribe ni tras cada descarga. */
+const ready = new WeakMap<Dish, Item>(), kept = new Map<string, Item>();
+const read = (d: Dish) => {
+  let it = ready.get(d);
+  if (!it) { const k = `${d.name}\n${d.visit.restaurant}`; it = { ...(kept.get(k) ?? prepare(d)), d }; kept.set(k, it); ready.set(d, it); }
+  return it;
+};
+/** Lo prepara a ratos, cuando la pantalla ya se ve, para que la primera letra no espere. Devuelve cómo pararlo. */
+export function warm(all: Dish[]) {
+  let i = 0, timer: ReturnType<typeof setTimeout>;
+  const go = () => { const end = performance.now() + 8; while (i < all.length && performance.now() < end) read(all[i++]!); if (i < all.length) timer = setTimeout(go); };
+  timer = setTimeout(go, 100);
+  return () => clearTimeout(timer);
+}
 /** `led`: de `hits`, los que empiezan por lo buscado. */
 interface Found { hits: Dish[]; also: Dish[]; led: Dish[] }
 
@@ -108,7 +119,12 @@ function find(list: Item[], { text, family, asked, rest, said: phrased }: Return
   const ranked = seen.map((x) => { const as = x.each.find((f) => !f.sure && f.loose <= best && apart(f.apart)); return as ? { ...x, at: best, full: x.full || as.full } : x; });
   // Si solo se ha escrito el nombre de una familia y no hay ninguno, unas croquetas de jamón no compiten por el mejor jamón.
   const whole = ranked.some((x) => x.full), none = !!family && !rest.length && best > 0 && whole, first = (x: (typeof ranked)[number]) => (x.at === best && !none) || x.exact;
-  return { hits: ranked.filter(first).map((x) => x.d), also: ranked.filter((x) => !first(x) && x.at < 4 && (best > 1 || x.full || !whole)).map((x) => x.d), led: ranked.filter((x) => first(x) && (x.exact || (family && (!rest.length || !family.labels.some((l) => l.includes(' y ')))) || x.forms.some(({ starts }) => starts.some((s) => (s.full ? opens(s, asked) : opens(s, typed) || opens(s, half)))))).map((x) => x.d) };
+  const led = ranked.filter((x) => first(x) && (x.exact || (family && (!rest.length || !family.labels.some((l) => l.includes(' y ')))) || x.forms.some(({ starts }) => starts.some((s) => (s.full ? opens(s, asked) : opens(s, typed) || opens(s, half))))));
+  // Si compite una «Margarita» a secas, «Pizza margarita» también: lo de delante es solo el nombre de su familia. Con un alimento no: «Pizza de anchoas» no compite con unas anchoas.
+  const top = new Set(led), bare = new Map<string, string[]>();
+  for (const { d, forms } of led) if (forms.every((f) => !f.food)) for (const l of d.families) { const all = bare.get(l) ?? []; bare.set(l, all); for (const f of forms) all.push(f.said); }
+  const kin = (x: (typeof ranked)[number]) => first(x) && x.forms.some((f) => f.own.some(({ labels, rest }) => labels.some((l) => x.d.families.includes(l) && bare.get(l)?.some((said) => rest.startsWith(said)))));
+  return { hits: ranked.filter(first).map((x) => x.d), also: ranked.filter((x) => !first(x) && x.at < 4 && (best > 1 || x.full || !whole)).map((x) => x.d), led: ranked.filter((x) => top.has(x) || (bare.size > 0 && kin(x))).map((x) => x.d) };
 }
 /** Si hay platos que empiezan por lo buscado, son los que compiten: «Tacos de solomillo» no le quita el puesto a un solomillo. Si no hay ninguno, todos. */
 const compete = ({ hits, also, led }: Found) => (led.length ? { hits: led, also: [...also, ...hits.filter((d) => !led.includes(d))] } : { hits, also });

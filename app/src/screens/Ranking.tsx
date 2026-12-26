@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
-import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes, type Dish } from '../dishes.ts';
+import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes, warm, type Dish } from '../dishes.ts';
 import { countryName } from '../../shared/countries.ts';
 import { byScore, fmt, groupBy, land, mean, norm, placeKey, places, plural, spot, type Place } from '../lib.ts';
 import { focusOn, link, useBack } from '../router.ts';
@@ -38,6 +38,7 @@ export function Ranking({ data }: { data: GroupData }) {
   const [open, setOpen] = useState<boolean>(saved.open ?? false);
   useEffect(() => history.replaceState({ ...history.state, ranking: { gid: data.group.id, tab, country, q, f, open, family, all } }, ''), [tab, country, q, f, open, family, all]);
   const menu = useMemo(() => (tab === 'dishes' ? dishes(data) : []), [data, tab]);
+  useEffect(() => warm(menu), [menu]);
   // Todo va por restaurante, con la media de sus visitas, y en este orden: países, ciudades, «Mejor» y lista cuadran entre sí.
   const board = useMemo(() => places(data.visits).sort(byScore), [data]);
   // Al volver de una ficha, la familia elegida puede quedar fuera de su fila.
