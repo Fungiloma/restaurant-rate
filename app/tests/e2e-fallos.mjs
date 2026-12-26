@@ -1633,4 +1633,47 @@ await run(async () => {
     await page.waitForSelector('dialog .primary:not([disabled])'); await page.click('text=Dejar en borrador'); await page.waitForSelector('.notice.draft'); assert.equal((await local(page)).draft.visit.restaurant, 'Casa Lola, corregida');
     await page.unrouteAll({ behavior: 'wait' }); await page.context().close();
   });
+
+  await step('seleccionar un texto con el ratón y soltar fuera no cierra la hoja; pulsar fuera, sí', async () => {
+    const { page } = await group('Berta', 'Con ratón', [{ id: 'r1', restaurant: 'Casa Ratón' }]);
+    await page.click('nav >> text=Grupo'); await page.click('text=Gestionar >> nth=0');
+    const { x, y, width, height } = await page.locator('dialog input').first().boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2); await page.mouse.down(); await page.mouse.move(x + 5, 20, { steps: 4 }); await page.mouse.up();
+    assert.equal(await page.locator('dialog[open]').count(), 1);
+    await page.mouse.click(x + 5, 20); await page.waitForSelector('dialog', { state: 'detached' });
+    await page.context().close();
+  });
+
+  await step('un sitio sin nota no lleva puesto, y «Sin subir» sale aunque lo pendiente no sea lo último de ese sitio', async () => {
+    const { page, gid, me } = await group('Olga', 'Sin nota');
+    const save = (id, restaurant, visitedAt, skipped) => call(page, 'PUT', `/groups/${gid}/visits/${id}`, { baseVersion: 0, visit: { id, restaurant, category: 'Bar', city: 'Lugo', country: 'España', visitedAt, diners: [me], mainShared: true, starters: [], mains: [{ id: 'm', name: 'Callos', scores: { [me]: 7 }, skipped }], desserts: [], adjustments: {}, pricePerPerson: null, note: '' } });
+    for (const args of [['sn1', 'Casa Nota', 1_700_000_000_000, []], ['sn2', 'Casa Nota', 1_600_000_000_000, []], ['sn3', 'Casa Muda', 1_650_000_000_000, [me]]]) assert.equal((await save(...args)).status, 201);
+    await page.reload(); await page.waitForSelector('.diary >> text=Casa Muda');
+    await page.click('nav >> text=Ranking'); await page.waitForSelector('.board >> text=Casa Muda');
+    assert.deepEqual(await page.locator('.board li').evaluateAll((all) => all.map((li) => [li.querySelector('strong').textContent, li.querySelector('.pos')?.textContent ?? '', li.className])), [['Casa Nota', '1', 'first'], ['Casa Muda', '', '']]);
+    await page.context().setOffline(true);
+    await page.goto(`${BASE}/visita/${gid}/sn2`); await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa nota'); for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así');
+    await page.waitForSelector('.notice'); await page.click('nav >> text=Sitios');
+    assert.deepEqual(await page.locator('.diary .row').evaluateAll((all) => all.map((r) => [r.querySelector('strong').textContent.toLowerCase(), !!r.querySelector('.tag')])), [['casa nota', true], ['casa muda', false]]);
+    await page.context().close();
+  });
+
+  await step('la invitación de administrar se ofrece a quien ya es miembro, y al importar se dice lo que se borró en la v3', async () => {
+    const { page, gid } = await group('Inés', 'Con mando');
+    let sent = 0;
+    await page.route('**/api/invites/sube', (r) => { if (r.request().method() === 'POST') { sent++; return r.fulfill({ json: { groupId: gid } }); } return r.fulfill({ json: { groupId: gid, groupName: 'Con mando', isPublic: false, person: 'Inés', claimable: [], alreadyMember: true, promotes: true } }); });
+    await page.goto(`${BASE}/unirse/sube`); await page.waitForSelector('text=pasas también a administrarlo'); await a11y(page, 'invitación de administrar');
+    await page.click('text=Administrar el grupo'); await page.waitForURL(`${BASE}/`); assert.equal(sent, 1);
+    await page.route('**/import', (r) => r.fulfill({ json: { people: 0, visits: 0, deleted: ['z1', 'z2'] } }));
+    await page.click('nav >> text=Cuenta'); await page.setInputFiles('input[type=file]', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from('{"people":[],"visits":[]}') });
+    await visibleToast(page, 'No hay nada nuevo. 2 visitas de la copia se borraron en la app anterior y no vuelven');
+    await page.unrouteAll({ behavior: 'wait' }); await page.context().close();
+  });
+
+  await step('la política de privacidad no se sale con el texto al doble y 320 px', async () => {
+    const page = await device();
+    await page.setViewportSize({ width: 320, height: 568 }); await (await page.context().newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 32 } });
+    await page.goto(`${BASE}/privacidad`); await page.waitForSelector('h1'); await a11y(page, 'privacidad al doble');
+    await page.context().close();
+  });
 });

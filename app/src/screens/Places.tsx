@@ -20,7 +20,7 @@ export function Places({ data }: { data: GroupData }) {
         <li key={key} style={zoneStyle(zoneOf(v.country, v.city))}><a className="row" {...link(`/visita/${data.group.id}/${v.id}`)}>
           <span className="row-main"><strong>{v.restaurant}</strong>
             <small>{v.category} · {v.city}</small>
-            <small>{day(v.visitedAt)} · {visits.length > 1 ? `${visits.length} visitas, nota media` : plural(v.diners.length, 'comensal', 'comensales')}{pending.some((p) => p.visit.id === v.id) && <em className="tag">Sin subir</em>}</small></span>
+            <small>{day(v.visitedAt)} · {visits.length > 1 ? `${visits.length} visitas, nota media` : plural(v.diners.length, 'comensal', 'comensales')}{pending.some((p) => visits.some((x) => x.id === p.visit.id)) && <em className="tag">Sin subir</em>}</small></span>
           <Score value={score} />
         </a></li>
       ))}</ul>

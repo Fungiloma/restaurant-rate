@@ -352,8 +352,16 @@ app.post('/api/groups/:gid/import', async (c) => {
   /** Lo que ya hay en este grupo con ese identificador o con el derivado. */
   const mine = <T extends { id: string; group_id: string }>(table: T[], id: string) => table.find((r) => r.group_id === a.group.id && (r.id === id || r.id === derived.get(id)));
 
+  // Las que se borraron en la v3 antes de copiarla: aquí no están ni en la papelera, y un móvil atrasado aún puede tenerlas. Sin la tabla (migración 0003) no se sabe.
+  const { results: erased } = await db.prepare('SELECT id FROM deleted_visits WHERE group_id = ? AND id IN (SELECT value FROM json_each(?))').bind(a.group.id, JSON.stringify(file.visits.map((v) => v.id))).all<{ id: string }>()
+    .catch((e: Error) => { if (/no such table/.test(e.message)) return { results: [] }; throw e; });
   // Lo que ya está se salta sin mirar cómo viene: puede estar estropeado en la copia y arreglado aquí.
-  const trashed = new Set<string>(), fresh = file.visits.filter((v) => { const there = mine(rows, v.id); if (there?.deleted_at) trashed.add(there.id); return !there; });
+  const deleted = new Set<string>(), trashed = new Set<string>(), fresh = file.visits.filter((v) => {
+    const there = mine(rows, v.id), gone = !there && erased.some((r) => r.id === v.id);
+    if (there?.deleted_at) trashed.add(there.id);
+    if (gone) deleted.add(v.id);
+    return !there && !gone;
+  });
   // De quien ya está vale el nombre de aquí. A quien no lo tiene se le trata como si faltara: solo importa si sale en una visita nueva.
   const roster = new Map(file.people.flatMap((p) => { const name = nameSchema.safeParse(p).data?.name ?? mine(people, p.id)?.name; return name ? [[p.id, { id: p.id, name }] as const] : []; }));
   const bad: string[] = [];
@@ -401,7 +409,7 @@ app.post('/api/groups/:gid/import', async (c) => {
   // Si algo no ha entrado y tampoco estaba, es que el grupo ha cambiado desde que se leyó: han eliminado a un comensal o hay otro con ese nombre.
   if (sql.length && !file.check && (await db.batch(sql)).some((r) => !r.meta.changes)
     && await db.prepare('SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (SELECT 1 FROM people WHERE id = j.value) AND NOT EXISTS (SELECT 1 FROM visits WHERE id = j.value) LIMIT 1').bind(JSON.stringify(made)).first()) stop(409, 'El grupo ha cambiado mientras se importaba. Importa otra vez la misma copia y seguirá donde estaba');
-  return c.json({ people: newPeople, visits: newVisits, ...(trashed.size && { trashed: [...trashed] }) });
+  return c.json({ people: newPeople, visits: newVisits, ...(trashed.size && { trashed: [...trashed] }), ...(deleted.size && { deleted: [...deleted] }) });
 });
 
 // ── Invitaciones ────────────────────────────────────────────────────────────
@@ -443,10 +451,10 @@ app.get('/api/invites/:token', async (c) => {
   const db = c.env.DB;
   const i = await findInvite(db, c.req.param('token'));
   const claimable = i.person_id ? [] : (await db.prepare('SELECT id, name FROM people WHERE group_id = ? AND user_id IS NULL AND deleted_at IS NULL').bind(i.group_id).all<{ id: string; name: string }>()).results.sort(byName);
-  const member = c.var.user && await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, c.var.user.id).first();
+  const member = c.var.user && await db.prepare('SELECT role FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, c.var.user.id).first<string>('role');
   // Quien ya la usó puede volver a abrirla desde otro navegador o desde la app instalada.
   if (i.used_at && !member) stop(410, USED);
-  return c.json<InviteInfo>({ groupId: i.group_id, groupName: i.name, isPublic: !!i.is_public, person: i.person, claimable, alreadyMember: !!member });
+  return c.json<InviteInfo>({ groupId: i.group_id, groupName: i.name, isPublic: !!i.is_public, person: i.person, claimable, alreadyMember: !!member, ...(member === 'member' && i.role === 'owner' && !i.used_at && { promotes: true }) });
 });
 
 app.post('/api/invites/:token', async (c) => {
@@ -455,7 +463,17 @@ app.post('/api/invites/:token', async (c) => {
   const i = await findInvite(db, c.req.param('token'));
   const { personId, name = user.name } = parse(nameSchema.partial().extend({ personId: z.string().optional() }), await json(c));
   const now = Date.now();
-  if (await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first()) return c.json({ groupId: i.group_id });
+  const role = await db.prepare('SELECT role FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, user.id).first<string>('role');
+  // La de administrar sube el papel de quien ya es miembro y se gasta. Quien administrara antes sigue haciéndolo, y una de miembro no baja a nadie.
+  if (role === 'member' && i.role === 'owner' && !i.used_at) {
+    if (i.person_id && !await db.prepare('SELECT 1 FROM people WHERE id = ? AND user_id = ?').bind(i.person_id, user.id).first()) stop(409, `Esta invitación es para ${i.person}, y en este grupo eres otra persona`);
+    const [raised] = await db.batch([
+      db.prepare("UPDATE memberships SET role = 'owner' WHERE group_id = ?1 AND user_id = ?2 AND EXISTS (SELECT 1 FROM invites WHERE token_hash = ?3 AND used_at IS NULL)").bind(i.group_id, user.id, i.token_hash),
+      db.prepare('UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').bind(now, i.token_hash),
+    ]);
+    if (!raised!.meta.changes) await findInvite(db, c.req.param('token')); // anulada mientras tanto; en un doble toque ya está hecho
+  }
+  if (role) return c.json({ groupId: i.group_id });
   if (i.used_at) stop(410, USED);
 
   const target = i.person_id ?? personId;
@@ -512,13 +530,13 @@ const history = (db: D1Database, id: string, action: string, userId: string, at:
     SELECT id, version, ?2, ?3, json_object('restaurant', restaurant, 'category', category, 'city', city, 'country', country, 'visitedAt', visited_at, 'score', score, 'data', json(data)), ?4
     FROM visits WHERE id = ?1 AND updated_at = ?4 ON CONFLICT DO NOTHING`).bind(id, action, userId, at);
 
-/** Si esta misma cuenta ya guardó justo esto sobre esa versión y se perdió la respuesta. Lo que haya pasado después no lo convierte en un conflicto. */
+/** En qué versión, si esta misma cuenta ya guardó justo esto sobre esa y se perdió la respuesta. No cuenta que antes hubiera pasado por la papelera, y lo que haya pasado después no lo convierte en un conflicto. */
 async function landed(db: D1Database, v: VisitInput, baseVersion: number, userId: string) {
-  const shot = await db.prepare('SELECT snapshot FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ? AND action IN (\'create\', \'update\')').bind(v.id, baseVersion + 1, userId).first<string>('snapshot');
-  if (!shot) return false;
-  const { data, ...s } = JSON.parse(shot), [restaurant, category, , , visitedAt, , mine] = visitFields(v);
+  const first = await db.prepare("SELECT version, action, user_id, snapshot FROM visit_history WHERE visit_id = ? AND version > ? AND action NOT IN ('delete', 'restore') ORDER BY version LIMIT 1").bind(v.id, baseVersion).first<{ version: number; action: string; user_id: string | null; snapshot: string }>();
+  if (!first || first.action === 'import' || first.user_id !== userId) return 0;
+  const { data, ...s } = JSON.parse(first.snapshot), [restaurant, category, , , visitedAt, , mine] = visitFields(v);
   const shown = await cityNames(db, [v, s]);
-  return sameCity(shown(s), shown(v)) && JSON.stringify([s.restaurant, s.category, s.visitedAt, data]) === JSON.stringify([restaurant, category, visitedAt, JSON.parse(mine as string)]);
+  return sameCity(shown(s), shown(v)) && JSON.stringify([s.restaurant, s.category, s.visitedAt, data]) === JSON.stringify([restaurant, category, visitedAt, JSON.parse(mine as string)]) ? first.version : 0;
 }
 
 /** Desde esa versión solo ha entrado y salido de la papelera: el contenido es el mismo. */
@@ -543,9 +561,10 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
     const shown = await cityNames(db, old ? [v, old] : [v]), answer = (r: VisitRow) => toVisit({ ...r, ...shown(r) }, a.user, a);
     if (old) {
       if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
-      if ((old.deleted_at || old.version !== body.baseVersion + 1) && await landed(db, v, body.baseVersion, a.user.id)) {
-        const still = !old.deleted_at && await untouched(db, v.id, body.baseVersion + 1, old.version);
-        return c.json({ ...answer(old), ...(still ? { still } : { landed: true }), ...(old.deleted_at && { deleted: true }) });
+      const at = old.deleted_at || old.version !== body.baseVersion + 1 ? await landed(db, v, body.baseVersion, a.user.id) : 0;
+      if (at) {
+        const still = !old.deleted_at && await untouched(db, v.id, at, old.version);
+        return c.json({ ...answer(old), ...(still ? { still } : { landed: true, at }), ...(old.deleted_at && { deleted: true }) });
       }
       if (old.deleted_at) stop(410, 'Esta visita está en la papelera');
       // Elegir el nombre con el que ya se ve la ciudad no es un cambio. Escribirla de otra forma, si no está en la lista, sí.

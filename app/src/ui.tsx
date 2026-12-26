@@ -23,13 +23,14 @@ export function Toast() {
   return <div className="toast" role="status" aria-live="polite">{toast ? <span key={toast.id}>{toast.text}</span> : working && <span key="working">{working}</span>}</div>;
 }
 
+/** Se cierra al pulsar fuera, no al soltar fuera lo que se empezó dentro, como seleccionar un texto con el ratón. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const ref = useRef<HTMLDialogElement>(null), outside = useRef(false);
   // Se cierra antes de quitarlo de la página: si no, el navegador no devuelve el foco a lo que lo abrió.
   useLayoutEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
   useBack(onClose, true);
   return (
-    <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onPointerDown={(e) => { outside.current = e.target === ref.current; }} onClick={(e) => { if (e.target === ref.current && outside.current) onClose(); }}>
       <div className="sheet-body">
         <header><h2>{title}</h2><button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar"><Icon name="close" /></button></header>
         {children}

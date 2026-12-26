@@ -31,6 +31,8 @@ test('el puesto va por la media del sitio y solo se celebra el número 1 recién
   expect(standing([a, b], b)).toEqual({ pos: 2, of: 2, visits: 1, fresh: false });
   expect(standing([a, b, again], again)).toEqual({ pos: 1, of: 2, visits: 2, fresh: false });
   expect(standing([none], none)).toBeNull();
+  // Lo que no tiene nota tampoco cuenta en el total.
+  expect(standing([a, b, none], b)).toMatchObject({ pos: 2, of: 2 });
 });
 
 test('las cifras giran cada vez más despacio y la buena solo sale al final', async () => {

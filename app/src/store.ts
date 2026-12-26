@@ -37,16 +37,17 @@ let written = 0;
 const WRITES = 'restaurant-rater:escrituras';
 const lastWrite = () => { try { return `${written} ${localStorage.getItem(WRITES)}`; } catch { return `${written}`; } };
 const countWrite = () => { written++; try { localStorage.setItem(WRITES, crypto.randomUUID()); } catch { /* Lleno o sin acceso. */ } };
-/** AbortSignal.timeout no existe en iOS 15. */
-const timeout = (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Ni AbortSignal.timeout ni AbortSignal.any existen en iOS 15. */
+const timeout = (ms: number, cut?: AbortSignal) => { const c = new AbortController(), stop = () => c.abort(); setTimeout(stop, ms); if (cut?.aborted) stop(); cut?.addEventListener('abort', stop); return c.signal; };
+/** `cut`: para darla por perdida antes de tiempo. */
+export async function api<T>(method: string, path: string, body?: unknown, cut?: AbortSignal): Promise<T> {
   let r: Response, json: any;
   const before = lastWrite();
   pull();
   const user = state.me?.user?.id;
   try {
     // Con mala cobertura una petición puede no responder nunca. Una copia grande tarda más en subir.
-    r = await fetch('/api' + path, { method, signal: timeout(path.endsWith('/import') ? 90_000 : 20_000), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
+    r = await fetch('/api' + path, { method, signal: timeout(path.endsWith('/import') ? 90_000 : 20_000, cut), body: body === undefined ? undefined : JSON.stringify(body), headers: body === undefined ? {} : { 'content-type': 'application/json' } });
     json = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   } catch {
     if (method !== 'GET') countWrite();
@@ -58,7 +59,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   if (method !== 'GET' && (r.ok || r.status >= 500)) countWrite();
   if (!r.ok) throw new ApiError(r.status, json?.error ?? 'El servidor no responde. Inténtalo más tarde.');
   // Lo que se pidió antes de una escritura, de esta pestaña o de otra, puede venir sin ella, y taparía lo que ya se ve: se pide otra vez.
-  else if (method === 'GET' && lastWrite() !== before) return api<T>(method, path);
+  else if (method === 'GET' && lastWrite() !== before) return api<T>(method, path, undefined, cut);
   return json as T;
 }
 
@@ -281,8 +282,14 @@ const content = (v: VisitInput) => JSON.stringify(finished({ ...v, diners: [...v
 export const unchanged = (d: Draft) => !!d.original && !d.price && content(d.visit) === content(d.original);
 /** La visita tiene ya otra versión, pero dice lo mismo que al empezar a editarla: ha pasado por la papelera. */
 export const sameAsBefore = (d: Draft, now: Visit) => !!d.original && content(editDraft(d.gid, now).visit) === content(d.original);
-/** Una visita de una copia no dice lo mismo que la que hay. La copia puede venir estropeada: entonces no se sabe. */
-export const differs = (copy: Visit, now: Visit) => { try { return content(editDraft('', copy).visit) !== content(editDraft('', now).visit); } catch { return false; } };
+/**
+ * Una visita de una copia no dice lo mismo que la que hay. Si no se sabe con seguridad, no: la copia puede venir estropeada, un comensal que no está en el grupo pudo entrar con otro identificador
+ * y la ciudad se enseña con el nombre de la lista, que puede no ser el que tenía. Los espacios de los extremos los quita el servidor.
+ */
+export const differs = (copy: Visit, now: Visit, people: Person[]) => {
+  const said = (v: Visit) => content(JSON.parse(JSON.stringify({ ...editDraft('', v).visit, city: '', country: '' }), (_, x) => (typeof x === 'string' ? x.trim() : x)));
+  try { return copy.diners.every((d) => people.some((p) => p.id === d)) && said(copy) !== said(now); } catch { return false; }
+};
 /** Una visita nueva tal como se abre. La hora en minutos exactos solo la deja el selector de fecha: entonces ya se ha elegido algo. */
 const blank = ({ visit: v, baseVersion, original, kept, price }: Draft) => {
   const fresh = (ps: Plate[], name: string) => ps.length === 1 && ps[0]!.name === name && !Object.keys(ps[0]!.scores).length && !ps[0]!.skipped.length;
@@ -332,8 +339,8 @@ function keepGroup(s: State, forget = false) {
   const { [id]: _, ...rest } = keptGroups(), all = forget || s.gid === s.me!.groups[0]?.id ? rest : { ...rest, [id]: s.gid };
   try { if (Object.keys(all).length) localStorage.setItem(GROUPS, JSON.stringify(all)); else localStorage.removeItem(GROUPS); } catch { /* Sin sitio, se elige otra vez. */ }
 }
-export async function refreshMe() {
-  const me = await api<Me>('GET', '/me');
+export async function refreshMe(cut?: AbortSignal) {
+  const me = await api<Me>('GET', '/me', undefined, cut);
   const known = new Set(me.groups.map((g) => g.id));
   set((s) => {
     // Los datos de un grupo al que ya no se llega se conservan mientras quede algo suyo sin subir: traen los nombres.
@@ -344,8 +351,8 @@ export async function refreshMe() {
     return { me, data: Object.fromEntries(Object.entries(s.data).filter(([id]) => keep.has(id))), gid };
   });
 }
-export async function loadGroup(gid: string) {
-  const d = await api<GroupData>('GET', `/groups/${encodeURIComponent(gid)}`);
+export async function loadGroup(gid: string, cut?: AbortSignal) {
+  const d = await api<GroupData>('GET', `/groups/${encodeURIComponent(gid)}`, undefined, cut);
   set((s) => ({ data: { ...s.data, [gid]: d } }));
   return d;
 }
@@ -389,13 +396,19 @@ const nextPending = () => { pull(); return state.pending.find((p) => !p.error &&
 const sameSave = (a: Pending, b: Pending) => a.key === b.key && a.at === b.at && a.baseVersion === b.baseVersion;
 const transient = (e: unknown) => e instanceof ApiError && (e.status <= 0 || e.status === 408 || e.status === 429 || e.status >= 500);
 
-/** `landed`: ya había entrado en una subida anterior y después ha cambiado; la visita es la de ahora. `deleted`: además está en la papelera. `still`: ya había entrado y sigue igual, aunque haya pasado por la papelera. */
-type Saved = Visit & { mine?: boolean; landed?: boolean; deleted?: boolean; still?: boolean };
+/** `landed`: ya había entrado en una subida anterior, en la versión `at`, y después ha cambiado; la visita es la de ahora. `deleted`: además está en la papelera. `still`: ya había entrado y sigue igual, aunque haya pasado por la papelera. */
+type Saved = Visit & { mine?: boolean; landed?: boolean; at?: number; deleted?: boolean; still?: boolean };
 /** Sube una visita. `all`: el servidor tiene lo último que se guardó y no hay nada más que subir. */
-async function upload(p: Pending): Promise<{ v: Saved; all: boolean }> {
+async function upload(p: Pending, cut?: AbortSignal): Promise<{ v: Saved; all: boolean }> {
   set({ uploading: p.key });
-  const put = (visit: VisitInput) => api<Saved>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion });
-  try { return { v: await put(p.visit), all: true }; } catch (e) {
+  const put = (visit: VisitInput) => api<Saved>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion }, cut);
+  try {
+    const v = await put(p.visit), lost = p.previous?.at(-1);
+    // Lo mismo que ya había: se ha deshecho una edición cuya respuesta se perdió, y que aún podría llegar y taparlo. Se guarda antes, y encima lo de ahora.
+    if (!lost || v.mine === undefined || (v.mine && v.version === p.baseVersion + 1)) return { v, all: true };
+    const now = await put(lost).catch((x: unknown) => { if (transient(x) || (x as ApiError).status === 401) throw x; return v; });
+    return now.version > v.version ? { v: now, all: false } : { v, all: true };
+  } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 409) throw e;
     // El choque puede ser con una subida anterior de este móvil, si se perdió la respuesta. Repetirla lo aclara sin cambiar nada: el servidor
     // solo la acepta si es justo lo que tiene guardado. Es la propia si es la versión siguiente a la de partida (nadie más la ha tocado) y la
@@ -409,9 +422,9 @@ async function upload(p: Pending): Promise<{ v: Saved; all: boolean }> {
 }
 
 /** El servidor la tiene: sale de la cola. */
-function accept(tried: Pending, { v: { mine: _m, still: _s, landed, deleted, ...v }, all }: Awaited<ReturnType<typeof upload>>) {
+function accept(tried: Pending, { v: { mine: _m, still: _s, landed, at = tried.baseVersion + 1, deleted, ...v }, all }: Awaited<ReturnType<typeof upload>>) {
   // Si otra persona la ha cambiado después de entrar la mía, lo que falte por subir parte de la mía: así salta el conflicto.
-  const base = landed ? tried.baseVersion + 1 : v.version, same = (x: { visit: VisitInput; baseVersion: number; by?: Owner }) => x.visit.id === v.id && x.baseVersion === tried.baseVersion && x.by?.id === tried.by?.id;
+  const base = landed ? at : v.version, same = (x: { visit: VisitInput; baseVersion: number; by?: Owner }) => x.visit.id === v.id && x.baseVersion === tried.baseVersion && x.by?.id === tried.by?.id;
   // Si se volvió a editar durante la subida, queda pendiente sobre la versión recién guardada.
   set((s) => {
     const d = s.data[tried.gid], there = d?.visits.find((x) => x.id === v.id);
@@ -426,17 +439,21 @@ function accept(tried: Pending, { v: { mine: _m, still: _s, landed, deleted, ...
   });
 }
 
+/** Corta la pasada en marcha y empieza otra: lo que quedó pedido sin red puede no responder nunca. Una subida cortada pudo entrar; repetirla no duplica. */
+let restart = () => {};
 async function run(): Promise<'done' | 'more' | 'failed'> {
+  const cutter = new AbortController(), cut = cutter.signal;
+  restart = () => cutter.abort();
   away = false;
   set({ syncing: true });
   try {
-    await refreshMe();
+    await refreshMe(cut);
     let session = !!state.me?.user;
     // Cada vuelta retira la visita de la cola, la marca con error o la deja sobre una versión nueva.
     for (let p; session && (p = nextPending());) {
       const tried = p;
       try {
-        accept(tried, await upload(tried));
+        accept(tried, await upload(tried, cut));
       } catch (e) {
         if (!(e instanceof ApiError) || transient(e)) throw e;
         if (e.status === 401) session = false;
@@ -444,15 +461,15 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
       }
     }
     const { gid } = state;
-    await loadGroup(gid);
+    await loadGroup(gid, cut);
     const other = viewed === gid ? undefined : viewed;
     // Si a ese ya no se llega, lo demás está al día: la pantalla que lo enseña lo dice.
-    if (other) await loadGroup(other).catch((e) => { if (transient(e)) throw e; });
+    if (other) await loadGroup(other, cut).catch((e) => { if (transient(e)) throw e; });
     set({ online: !away });
     return state.gid !== gid || (viewed && ![gid, other].includes(viewed)) || (session && nextPending()) ? 'more' : 'done';
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
-    if (e.status === STALE) return 'more';
+    if (e.status === STALE || cut.aborted) return 'more';
     if (transient(e)) set({ online: false });
     return 'failed';
   } finally {
@@ -554,7 +571,7 @@ export async function closeAccount(forget: boolean, told: Unsent = state) {
 export function startSync() {
   void sync();
   addEventListener('storage', (e) => { if (!e.key || e.key.startsWith(KEY)) set({}); });
-  addEventListener('online', () => { away = false; syncNow(); });
+  addEventListener('online', () => { away = false; restart(); syncNow(); });
   addEventListener('offline', () => { away = true; set({ online: false }); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
   void navigator.storage?.persist?.();

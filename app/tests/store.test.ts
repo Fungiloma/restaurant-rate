@@ -1090,3 +1090,32 @@ test('si se va la red mientras termina una descarga, «Sin conexión» se queda 
   fire('offline'); await a.sync();
   expect(a.get().online).toBe(true);
 });
+
+test('de una copia solo se dice que una visita es distinta si se sabe seguro', async () => {
+  const { differs } = await tab(), now = { ...visit('v1', 'Bien'), score: 7, version: 1, createdBy: 'u', canEdit: true } as Visit, people = [person('a')];
+  const says = (change: Partial<Visit>) => differs({ ...now, ...change }, now, people);
+  for (const same of [{}, { note: 'Bien  ' }, { restaurant: ' Casa' }, { mains: [{ ...now.mains[0]!, name: 'Uno ' }] }, { city: 'Lugo capital' },
+    // Entró por su nombre, con otro identificador.
+    { diners: ['x9'], mains: [{ ...now.mains[0]!, dinerId: 'x9', scores: { x9: 7 } }] }]) expect([same, says(same)]).toEqual([same, false]);
+  for (const other of [{ note: 'Mal' }, { restaurant: 'Casa Dos' }, { mains: [{ ...now.mains[0]!, scores: { a: 8 } }] }, { pricePerPerson: 20 }]) expect([other, says(other)]).toEqual([other, true]);
+});
+
+test('al volver la red no se espera a lo que se quedó pedido: se corta y se empieza otra vez, sin duplicar', async () => {
+  const a = await tab();
+  a.startSync(); await until(() => a.get().online && !a.get().syncing && a.get().data.g1);
+  // La subida entra, pero la respuesta no llega nunca; solo termina si se corta.
+  const real = fetch;
+  let stuck = 0;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    const r = await real(path, init);
+    if (init.method === 'PUT' && !stuck++) return new Promise((_ok, no) => init.signal!.addEventListener('abort', () => no(new Error('cortada'))));
+    return r;
+  });
+  a.saveVisit('g1', visit('v1', 'una vez'), 0);
+  await until(() => stuck);
+  const start = Date.now();
+  on.online![0]!({});
+  await until(() => !a.get().pending.length && !a.get().syncing);
+  expect(Date.now() - start).toBeLessThan(2000);
+  expect([a.get().online, saved.size, saved.get('v1')!.version, puts]).toEqual([true, 1, 1, ['una vez', 'una vez']]);
+});

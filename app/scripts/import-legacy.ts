@@ -42,6 +42,11 @@ const nameless = Object.entries(db.people).filter(([, p]) => ![p?.id, p?.name].e
   return `${key}: ${!p ? 'está vacío' : typeof p.id === 'string' && p.id.trim() ? 'no tiene nombre' : `no tiene identificador (${p.name ?? 'ni nombre'})`}. ${seated.length ? `Sale en ${seated.join('; ')}` : 'No sale en ninguna visita'}`;
 });
 if (nameless.length) throw new Error(`Hay ${nameless.length} comensales que no valen. Se corrigen o se quitan en "people" en la copia:\n${nameless.join('\n')}`);
+/** Lo demás de la visita lo mira su esquema; estas dos fechas van tal cual a la base. */
+const odd = (at: unknown) => at !== undefined && at !== null && !['number', 'string'].includes(typeof at);
+const undated = Object.entries(db.people).filter(([, p]) => odd(p?.createdAt)).map(([key, p]) => `${key} (${p.name ?? 'sin nombre'}): createdAt: ${JSON.stringify(p.createdAt)}`)
+  .concat(Object.entries(db.visits).filter(([, v]) => odd(v?.updatedAt)).map(([id, v]) => `${id} (${v.restaurantName ?? 'sin nombre'}): updatedAt: ${JSON.stringify(v.updatedAt)}`));
+if (undated.length) throw new Error(`Hay ${undated.length} fechas que no son ni un número ni un texto. Se corrigen o se quitan en la copia:\n${undated.join('\n')}`);
 
 // ── Visitas: si alguna no vale, se dice cuál y por qué ──
 z.config(z.locales.es());
@@ -83,11 +88,11 @@ const G = 'fundadores', ownIds = [...new Set(o['own-ids']!.split(',').map((x) =>
 const unknownIds = ownIds.filter((id) => !rows.some((r) => r.visit.id === id) && !Object.values(db.people).some((p) => p.id === id));
 if (unknownIds.length) console.log(`En --own-ids hay identificadores que no están en esta copia. No se usan: ${unknownIds.join(', ')}`);
 /** El mismo que les daría «Importar copia» (worker/index.ts). */
-const own = (id: string) => (ownIds.includes(id) ? createHash('sha256').update(`${G}:${id}`).digest('base64url').slice(0, 32) : id);
+const derived = (id: string) => createHash('sha256').update(`${G}:${id}`).digest('base64url').slice(0, 32), own = (id: string) => (ownIds.includes(id) ? derived(id) : id);
 const keys = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, x]) => [own(k), x]));
 const plate = (p: Plate): Plate => ({ ...p, scores: keys(p.scores), skipped: p.skipped.map(own), ...(p.dinerId ? { dinerId: own(p.dinerId) } : {}) });
 /** Con qué identificador venía cada visita. */
-const origin = new Map(rows.map((r) => [own(r.visit.id), r.visit.id])), source = new Map(Object.entries(db.visits).map(([id, v]) => [v?.id ?? id, v]));
+const origin = new Map(rows.map((r) => [own(r.visit.id), r.visit.id])), origins = new Set(origin.values()), source = new Map(Object.entries(db.visits).map(([id, v]) => [v?.id ?? id, v]));
 for (const r of rows) { const v = r.visit; r.visit = { ...v, id: own(v.id), diners: v.diners.map(own), starters: v.starters.map(plate), mains: v.mains.map(plate), desserts: v.desserts.map(plate), adjustments: keys(v.adjustments) }; }
 
 /** Un valor o, con `sql`, una expresión. */
@@ -131,6 +136,11 @@ for (const { visit: v, updatedAt } of rows) {
 }
 // Las que no están en la copia se quitan al final: mientras tanto dicen qué versión toca.
 if (o.replace) sql.push(`DELETE FROM visits WHERE group_id = ${q(G)} AND id NOT IN ${list(rows.map((r) => r.visit.id))};`);
+// Las que borró la v3, para que no vuelvan con la copia de un móvil atrasado. También con el identificador propio que pudieran tener aquí. La tabla es la de `migrations/0003_deleted_visits.sql`.
+const erased = Object.keys(db.deleted_visits ?? {}).filter((id) => !origins.has(id));
+sql.push('CREATE TABLE IF NOT EXISTS deleted_visits (group_id TEXT NOT NULL REFERENCES groups(id), id TEXT NOT NULL, PRIMARY KEY (group_id, id)) WITHOUT ROWID;', `DELETE FROM deleted_visits WHERE group_id = ${q(G)};`);
+for (const id of erased) sql.push(`INSERT OR IGNORE INTO deleted_visits (group_id, id) VALUES (${q(G)}, ${q(id)}), (${q(G)}, ${q(derived(id))});`);
+if (erased.length) console.log(`Visitas borradas en la v3: ${erased.length}. No se copian, y «Importar copia» no las devolverá a este grupo.`);
 /** Tal como está escrito o, si no, sin contar tildes ni mayúsculas. */
 const person = (written: string) => {
   const name = written.trim(), bare = (s: string) => fold(s).normalize('NFD').replace(/\p{M}/gu, ''), exact = people.find((p) => p.name.trim() === name) ?? people.find((p) => fold(p.name) === fold(name)), like = exact ? [exact] : people.filter((p) => bare(p.name) === bare(name));

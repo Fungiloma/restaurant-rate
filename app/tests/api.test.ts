@@ -11,12 +11,12 @@ import { norm } from '../shared/visit.ts';
 let proxy: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
 let db: D1Database;
 const ORIGIN = 'http://localhost';
-const TABLES = ['visit_history', 'visits', 'invites', 'people', 'memberships', 'sessions', 'groups', 'users'];
+const TABLES = ['deleted_visits', 'visit_history', 'visits', 'invites', 'people', 'memberships', 'sessions', 'groups', 'users'];
 
 beforeAll(async () => {
   proxy = await getPlatformProxy({ persist: false });
   db = proxy.env.DB;
-  const sql = ['0001_init', '0002_cities'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8')).join('\n').replace(/--.*$/gm, '');
+  const sql = ['0001_init', '0002_cities', '0003_deleted_visits'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8')).join('\n').replace(/--.*$/gm, '');
   await db.batch(sql.split(';').map((s) => s.trim()).filter(Boolean).map((s) => db.prepare(s)));
 });
 afterAll(() => proxy.dispose());
@@ -1113,4 +1113,86 @@ test('repetir el alta de un comensal que ya entró no falla aunque después le h
   await bea('PATCH', `/api/groups/${gid}/people/${id}`, { name: 'Lucas Uno' });
   await bea('POST', `/api/groups/${gid}/people`, { id: crypto.randomUUID(), name: 'Lucas' });
   expect((await add()).res.status).toBe(201);
+});
+
+test('una edición que ya entró se reconoce al repetirla aunque antes hubiera pasado por la papelera', async () => {
+  const { gid, me } = await newGroup(ana);
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  await db.prepare("UPDATE memberships SET role = 'owner' WHERE group_id = ?").bind(gid).run();
+  const v = visit([me]), mine = { ...v, note: 'Mía' };
+  await save(ana, gid, v);
+  await binned({ gid, v: v as Input, other: bea });
+  // Se edita desde la versión 1 y entra como la 4; se pierde la respuesta y se repite.
+  expect((await save(ana, gid, mine, 1)).body.version).toBe(4);
+  expect(await save(ana, gid, mine, 1)).toMatchObject({ status: 200, body: { note: 'Mía', version: 4, still: true } });
+  await binned({ gid, v: v as Input, other: bea });
+  expect(await save(ana, gid, mine, 1)).toMatchObject({ status: 200, body: { version: 6, still: true } });
+  await save(bea, gid, { ...v, note: 'Ajena' }, 6);
+  expect(await save(ana, gid, mine, 1)).toMatchObject({ status: 200, body: { note: 'Ajena', landed: true, at: 4 } });
+  await bea('DELETE', `/api/groups/${gid}/visits/${v.id}`);
+  expect(await save(ana, gid, mine, 1)).toMatchObject({ status: 200, body: { landed: true, deleted: true } });
+  // Lo que no entró, o lo guardó otra cuenta, sigue chocando.
+  expect((await save(ana, gid, { ...v, note: 'Nunca entró' }, 1)).status).toBe(410);
+  expect((await save(bea, gid, mine, 1)).status).toBe(410);
+});
+
+test('deshacer una edición no se pierde si la primera petición llega más tarde que la que la deshace', async () => {
+  const { gid, me } = await newGroup(ana), v = visit([me]);
+  await save(ana, gid, v);
+  const late: (() => Promise<unknown>)[] = [], disk = new Map<string, string>();
+  vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, x: string) => disk.set(k, x), removeItem: (k: string) => disk.delete(k) });
+  vi.stubGlobal('document', { visibilityState: 'hidden' });
+  let stuck = true;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    const send = () => ana(init.method!, path, init.body ? JSON.parse(init.body as string) : undefined);
+    if (stuck && init.method === 'PUT') { late.push(send); throw new TypeError('sin respuesta'); }
+    const r = await send();
+    return Response.json(r.body, { status: r.status });
+  });
+  vi.resetModules();
+  const phone = await import('../src/store.ts'), row = () => db.prepare("SELECT version, json_extract(data, '$.note') AS note FROM visits WHERE id = ?").bind(v.id).first();
+  await phone.sync();
+  phone.saveVisit(gid, { ...v, note: 'Me equivoqué' }, 1); await phone.sync();
+  stuck = false;
+  phone.saveVisit(gid, v, 1); await phone.sync();
+  expect(phone.get().pending).toEqual([]);
+  for (const send of late) await send();
+  expect(await row()).toEqual({ version: 3, note: 'Bien' });
+  // Guardar sin cambios, sin nada perdido antes, no crea versiones.
+  phone.saveVisit(gid, v, 3); await phone.sync();
+  expect([await row(), phone.get().pending]).toEqual([{ version: 3, note: 'Bien' }, []]);
+});
+
+test('la invitación de administrar sube el papel de quien ya es miembro y se gasta; ninguna lo baja', async () => {
+  const roles = async () => (await db.prepare("SELECT p.id, m.role FROM memberships m JOIN people p ON p.user_id = m.user_id AND p.group_id = m.group_id WHERE m.group_id = 'fundadores' ORDER BY p.id").all()).results.map((r) => `${r.id} ${r.role}`);
+  const again = async (role: string, person: string, name: string) => { await db.prepare('INSERT INTO invites (token_hash, group_id, role, person_id, expires_at) VALUES (?, ?, ?, ?, ?)').bind(await sha256(name), 'fundadores', role, person, Date.now() + 1e6).run(); return name; };
+  const token = await again('owner', 'p2', 'sube');
+  expect((await founder<InviteInfo>('GET', `/api/invites/${token}`)).body).toMatchObject({ alreadyMember: true, promotes: true });
+  // De otra persona no vale, y no se gasta.
+  const other = await again('owner', 'p3', 'ajena');
+  expect(await founder('POST', `/api/invites/${other}`, {})).toMatchObject({ status: 409, body: { error: 'Esta invitación es para p3, y en este grupo eres otra persona' } });
+  expect(await roles()).toEqual(['p1 owner', 'p2 member']);
+  // Un doble toque.
+  expect((await Promise.all([1, 2].map(() => founder('POST', `/api/invites/${token}`, {})))).map((r) => r.status)).toEqual([200, 200]);
+  expect(await roles()).toEqual(['p1 owner', 'p2 owner']);
+  expect((await founder<InviteInfo>('GET', `/api/invites/${token}`)).body.promotes).toBeUndefined();
+  expect((await ana('POST', `/api/invites/${token}`, {})).status).toBe(410);
+  // Una de miembro no baja a quien administra.
+  expect((await owner('POST', `/api/invites/${await again('member', 'p1', 'baja')}`, {})).status).toBe(200);
+  expect(await roles()).toEqual(['p1 owner', 'p2 owner']);
+  expect((await ana('POST', `/api/invites/${other}`, {})).status).toBe(200);
+});
+
+test('una visita que se borró en la v3 no vuelve con una copia atrasada, y se dice; en otro grupo entra', async () => {
+  const people = [{ id: 'p1', name: 'p1' }], visits = ['viva', 'borrada'].map((id) => visit(['p1'], id)), send = (who: Client, gid: string, more = {}) => who('POST', `/api/groups/${gid}/import`, { people, visits, ...more });
+  await db.prepare("INSERT INTO deleted_visits VALUES ('fundadores', 'borrada')").run();
+  expect((await send(owner, 'fundadores', { check: true })).body).toMatchObject({ deleted: ['borrada'] });
+  expect((await send(owner, 'fundadores')).body).toEqual({ people: 0, visits: 1, deleted: ['borrada'] });
+  expect((await owner('GET', '/api/groups/fundadores')).body.visits.map((v: Visit) => v.id)).toEqual(['viva']);
+  expect((await owner('GET', '/api/groups/fundadores/trash')).body).toEqual([]);
+  const { gid } = await newGroup(ana);
+  expect((await send(ana, gid)).body).toMatchObject({ visits: 2 });
+  // Sin la migración aplicada, como antes.
+  await db.prepare('ALTER TABLE deleted_visits RENAME TO aparte').run();
+  try { expect((await send(owner, 'fundadores')).body).toEqual({ people: 0, visits: 1 }); } finally { await db.prepare('ALTER TABLE aparte RENAME TO deleted_visits').run(); }
 });

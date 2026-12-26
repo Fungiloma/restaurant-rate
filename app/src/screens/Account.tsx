@@ -79,7 +79,8 @@ export function Join({ token }: { token: string }) {
     <div className="join">
       <img src="/icons/icon-192.png" alt="" width="72" height="72" />
       <h1>{info.groupName}</h1>
-      {member ? <><p>Ya estás en este grupo.</p><button className="btn primary wide" onClick={enter}>Entrar</button></>
+      {info.promotes ? <><p>Ya estás en este grupo. Con esta invitación pasas también a administrarlo.</p><button className="btn primary wide" disabled={busy} onClick={accept}>Administrar el grupo</button></>
+        : member ? <><p>Ya estás en este grupo.</p><button className="btn primary wide" onClick={enter}>Entrar</button></>
         : !user ? <><p>{info.person ? `Hola, ${info.person}. ` : ''}Te han invitado a puntuar restaurantes en este grupo.</p><SignIn /></>
         : <>{info.claimable.length > 0 && <><p>¿Ya apareces en alguna visita? Elige tu nombre y recuperas tu historial.</p><div className="chips">{info.claimable.map((p) => <button className="chip" key={p.id} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>{p.name}</button>)}</div></>}
           {chosen && chosen === twin && <p className="hint">Hemos elegido a {chosen.name} porque se llama como tú. Si es otra persona, tócalo para quitarlo.</p>}

@@ -12,12 +12,12 @@ type Tab = 'places' | 'dishes' | 'areas';
 const SHORT = 30;
 interface Entry { key: string; title: string; sub: ReactNode; score: number | null; zone: Zone; href?: string; open?: () => void }
 
-/** El color del número 1 y las medallas dependen solo de la posición: si cambia el orden, cambian con él. */
+/** El color del número 1 y las medallas dependen solo de la posición: si cambia el orden, cambian con él. Lo que no tiene nota va al final y sin puesto. */
 const Board = ({ items, plain }: { items: Entry[]; plain?: boolean }) => (
   <ol className="rows board">
     {items.map((it, i) => {
-      const inner = <>{!plain && <span className="pos">{i + 1}</span>}<span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
-      return <li key={it.key} className={i === 0 && !plain ? 'first' : undefined} style={zoneStyle(it.zone)}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <button className="row" onClick={it.open}>{inner}</button>}</li>;
+      const inner = <>{!plain && it.score !== null && <span className="pos">{i + 1}</span>}<span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
+      return <li key={it.key} className={i === 0 && !plain && it.score !== null ? 'first' : undefined} style={zoneStyle(it.zone)}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <button className="row" onClick={it.open}>{inner}</button>}</li>;
     })}
   </ol>
 );

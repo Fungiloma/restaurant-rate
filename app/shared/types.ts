@@ -63,4 +63,4 @@ export type Role = 'owner' | 'member' | 'founder' | 'guest';
 export interface GroupSummary { id: string; name: string; isPublic: boolean; role: Role; alone?: boolean }
 export interface GroupData { group: GroupSummary; people: Person[]; visits: Visit[] }
 export interface Me { user: { id: string; name: string; email: string } | null; groups: GroupSummary[]; devLogin: boolean }
-export interface InviteInfo { groupName: string; isPublic: boolean; person: string | null; claimable: { id: string; name: string }[]; alreadyMember: boolean; groupId: string }
+export interface InviteInfo { groupName: string; isPublic: boolean; person: string | null; claimable: { id: string; name: string }[]; alreadyMember: boolean; groupId: string; /** Ya es miembro y con ella pasa a administrar. */ promotes?: boolean }

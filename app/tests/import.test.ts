@@ -263,3 +263,31 @@ test('una invitación por persona, con la de administrar por delante y el papel 
   expect(() => run(data, '--founders=MARTÍN')).not.toThrow();
   expect(() => run(data, '--founders=màrtin')).toThrow(/Hay varios que se llaman màrtin: Martín, Martin/);
 });
+
+test('las visitas que borró la v3 quedan apuntadas, también al repetir la copia, y no cuentan como visitas', async () => {
+  const listed = async () => (await db.prepare("SELECT id FROM deleted_visits WHERE group_id = 'fundadores' ORDER BY length(id), id").all<{ id: string }>()).results.map((r) => r.id);
+  const copy = (...ids: string[]) => run({ ...legacy(), deleted_visits: Object.fromEntries(ids.map((id) => [id, { deletedAt: 1 }])) }, '--replace', HOME);
+  const [query] = /(?<=```sql\n)[^`]+/.exec(readFileSync(new URL('../README.md', import.meta.url), 'utf8'))!;
+  // Crea la tabla si la migración no se ha aplicado, y la migración vale igual después.
+  await apply("DROP TABLE IF EXISTS deleted_visits;\nDELETE FROM visit_history;\nDELETE FROM visits;\nDELETE FROM invites;\nDELETE FROM memberships;\nDELETE FROM people;\nDELETE FROM groups;\nINSERT INTO groups (id, name, is_public, created_at) VALUES ('fundadores', 'F', 1, 1)");
+  const { out, sql } = copy('x1', 'v2', "raro'");
+  expect(out).toContain('Visitas borradas en la v3: 2. No se copian');
+  await apply(sql);
+  await apply(readFileSync(new URL('../migrations/0003_deleted_visits.sql', import.meta.url), 'utf8').replace(/--.*$/gm, ''));
+  // La que sigue en la copia no está borrada. De cada una, también el identificador que le daría «Importar copia».
+  expect((await listed()).slice(0, 2)).toEqual(['x1', "raro'"]);
+  expect((await listed()).map((id) => id.length)).toEqual([2, 5, 32, 32]);
+  expect((await db.prepare('SELECT count(*) AS n FROM visits WHERE group_id = ?').bind('fundadores').first())).toEqual({ n: 2 });
+  expect(await db.prepare(query).first()).toMatchObject({ visitas_nuevas: 0, visitas_cambiadas: 0 });
+  await apply(copy('x2').sql);
+  expect((await listed()).filter((id) => id.length < 32)).toEqual(['x2']);
+});
+
+test('una fecha que no es ni un número ni un texto dice de qué visita o comensal es', () => {
+  const odd = (person: unknown, visit: unknown) => { const d = legacy({ updatedAt: visit }) as any; d.people.b.createdAt = person; return () => run(d); };
+  for (const bad of [{ '.sv': 'timestamp' }, true, [1]]) {
+    expect(odd(1, bad)).toThrow(/v1 \(Uno\): updatedAt: /);
+    expect(odd(bad, 1)).toThrow(/b \(Bea\): createdAt: /);
+  }
+  for (const good of [5, '5', null, undefined]) expect(odd(good, good)).not.toThrow();
+});
