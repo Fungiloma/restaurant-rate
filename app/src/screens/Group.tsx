@@ -12,7 +12,7 @@ export function Group({ data }: { data: GroupData }) {
   const [share, shareSheet] = useShare('Invitación copiada. Caduca en 14 días.', 'Invitación enviada. Caduca en 14 días.');
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [title, setTitle] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState(false);
+  const [leaving, setLeaving] = useState<'leave' | 'delete' | null>(null);
   const [expelling, setExpelling] = useState<Person | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [busy, run] = useAction();
@@ -27,7 +27,7 @@ export function Group({ data }: { data: GroupData }) {
   const done = () => setEditing((now) => (now === editing ? null : now));
   const used = (id: string) => data.visits.some((v) => v.diners.includes(id));
   const exit = () => run(async () => {
-    await api(owner ? 'DELETE' : 'POST', owner ? base : `${base}/leave`);
+    await api(leaving === 'delete' ? 'DELETE' : 'POST', leaving === 'delete' ? base : `${base}/leave`);
     set(({ me }) => ({ me: me && { ...me, groups: me.groups.filter((g) => g.id !== group.id) } }));
     // Con red lenta puede haberse elegido ya otro grupo.
     if (get().gid === group.id) selectGroup('fundadores'); else syncNow();
@@ -50,7 +50,8 @@ export function Group({ data }: { data: GroupData }) {
       {member && (owner || !group.isPublic) && <div className="actions end">
         {owner && <button className="btn" onClick={() => setTitle(group.name)}>Cambiar nombre</button>}
         {owner && <button className="btn" onClick={() => setRevoking(true)}>Anular invitaciones</button>}
-        {!group.isPublic && <button className="btn danger" onClick={() => setLeaving(true)}>{owner ? 'Borrar grupo' : 'Salir del grupo'}</button>}</div>}
+        {!group.isPublic && (!owner || group.shared) && <button className="btn danger" onClick={() => setLeaving('leave')}>Salir del grupo</button>}
+        {!group.isPublic && owner && <button className="btn danger" onClick={() => setLeaving('delete')}>Borrar grupo</button>}</div>}
 
       {shareSheet}
       {editing && person && <Sheet title={person.name} onClose={() => setEditing(null)}>
@@ -67,7 +68,7 @@ export function Group({ data }: { data: GroupData }) {
           <label>Nombre<input value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} /></label><button className="btn" disabled={busy || !title.trim()}>Guardar</button></form></Sheet>}
       {expelling && <Sheet title={`¿Expulsar a ${expelling.name}?`} onClose={() => setExpelling(null)}><p>Dejará de ser miembro del grupo y no podrá puntuar en él. Sus visitas y notas se conservan. También se anulan las invitaciones que estén sin usar.</p><div className="actions"><button className="btn danger" disabled={busy} onClick={() => run(async () => { await api('POST', `${base}/people/${expelling.id}/expel`); setExpelling((now) => (now === expelling ? null : now)); toast(`${expelling.name} ya no está en el grupo`); changed(expelling.id, { linked: false }); })}>Expulsar</button><button className="btn" onClick={() => setExpelling(null)}>Cancelar</button></div></Sheet>}
       {revoking && <Sheet title="¿Anular las invitaciones?" onClose={() => setRevoking(false)}><p>Los enlaces que se hayan enviado y sigan sin usar dejarán de valer. Quien ya está en el grupo no lo nota.</p><div className="actions"><button className="btn danger" disabled={busy} onClick={() => run(async () => { await api('DELETE', `${base}/invites`); setRevoking(false); toast('Invitaciones anuladas'); })}>Anular</button><button className="btn" onClick={() => setRevoking(false)}>Cancelar</button></div></Sheet>}
-      {leaving && <Sheet title={owner ? `¿Borrar ${group.name}?` : `¿Salir de ${group.name}?`} onClose={() => setLeaving(false)}><p>{owner ? 'Dejará de estar disponible para todos sus miembros.' : 'Tus notas se quedan en el grupo. Para volver necesitarás otra invitación.'}</p><div className="actions"><button className="btn danger" disabled={busy} onClick={exit}>{owner ? 'Borrar grupo' : 'Salir'}</button><button className="btn" onClick={() => setLeaving(false)}>Cancelar</button></div></Sheet>}
+      {leaving && <Sheet title={leaving === 'delete' ? `¿Borrar ${group.name}?` : `¿Salir de ${group.name}?`} onClose={() => setLeaving(null)}><p>{leaving === 'delete' ? 'Dejará de estar disponible para todos sus miembros.' : 'Tus notas se quedan en el grupo. Para volver necesitarás otra invitación.'}</p><div className="actions"><button className="btn danger" disabled={busy} onClick={exit}>{leaving === 'delete' ? 'Borrar grupo' : 'Salir'}</button><button className="btn" onClick={() => setLeaving(null)}>Cancelar</button></div></Sheet>}
     </>
   );
 }

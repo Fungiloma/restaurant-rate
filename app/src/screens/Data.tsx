@@ -27,11 +27,17 @@ export function Data({ data }: { data: GroupData }) {
     if (!Array.isArray(copy?.people) || !Array.isArray(copy.visits)) throw new Error('El archivo no es una copia válida');
     // Una copia grande no cabe en una petición del plan gratuito: va por partes. Antes de guardar la primera se comprueban todas.
     const { people, visits } = copy, parts = visits.length > PART ? Array.from({ length: Math.ceil(visits.length / PART) }, (_, i) => visits.slice(i * PART, (i + 1) * PART)) : [visits];
-    const send = (visits: unknown, check?: boolean) => api<{ visits: number; people: number; trashed?: string[]; deleted?: string[] }>('POST', `${base}/import`, { people, visits, check });
+    let erased: string[] = [];
+    const send = (visits: unknown, check?: boolean) => api<{ visits: number; people: number; trashed?: string[]; deleted?: string[] }>('POST', `${base}/import`, { people, visits, check, erased });
     const r = { visits: 0, people: 0 }, trashed = new Set<string>(), deleted = new Set<string>();
     set({ working: 'Importando. No cierres la app.' });
     try {
-      if (parts.length > 1) for (const p of parts) await send(p, true);
+      if (parts.length > 1) {
+        const gone = new Set<string>(), seats = (of: boolean) => (visits as Visit[]).filter((v) => gone.has(v?.id) === of).flatMap((v) => (Array.isArray(v?.diners) ? v.diners.map(String) : []));
+        for (const p of parts) (await send(p, true)).deleted?.forEach((id) => gone.add(id));
+        // Quien solo sale en visitas que no vuelven, y puede ir en otra parte, tampoco vuelve.
+        const alive = new Set(seats(false)); erased = [...new Set(seats(true))].filter((id) => !alive.has(id));
+      }
       for (const [i, p] of parts.entries()) {
         const done = await send(p).catch((e: Error) => { if (!i) throw e; syncNow(); throw new Error(`Solo ha entrado una parte: al menos ${plural(r.visits, 'visita')}. Importa otra vez la misma copia y seguirá donde estaba.`); });
         r.visits += done.visits; r.people += done.people; done.trashed?.forEach((id) => trashed.add(id)); done.deleted?.forEach((id) => deleted.add(id));

@@ -1168,8 +1168,9 @@ test('la invitación de administrar sube el papel de quien ya es miembro y se ga
   const again = async (role: string, person: string, name: string) => { await db.prepare('INSERT INTO invites (token_hash, group_id, role, person_id, expires_at) VALUES (?, ?, ?, ?, ?)').bind(await sha256(name), 'fundadores', role, person, Date.now() + 1e6).run(); return name; };
   const token = await again('owner', 'p2', 'sube');
   expect((await founder<InviteInfo>('GET', `/api/invites/${token}`)).body).toMatchObject({ alreadyMember: true, promotes: true });
-  // De otra persona no vale, y no se gasta.
-  const other = await again('owner', 'p3', 'ajena');
+  // De otra persona no vale, y no se gasta. Se dice antes de intentarlo.
+  const other = await again('owner', 'p3', 'ajena'), seen = (await founder<InviteInfo>('GET', `/api/invites/${other}`)).body;
+  expect([seen.person, seen.alreadyMember, seen.promotes, seen.foreign]).toEqual(['p3', true, undefined, true]);
   expect(await founder('POST', `/api/invites/${other}`, {})).toMatchObject({ status: 409, body: { error: 'Esta invitación es para p3, y en este grupo eres otra persona' } });
   expect(await roles()).toEqual(['p1 owner', 'p2 member']);
   // Un doble toque.
@@ -1195,4 +1196,30 @@ test('una visita que se borró en la v3 no vuelve con una copia atrasada, y se d
   // Sin la migración aplicada, como antes.
   await db.prepare('ALTER TABLE deleted_visits RENAME TO aparte').run();
   try { expect((await send(owner, 'fundadores')).body).toEqual({ people: 0, visits: 1 }); } finally { await db.prepare('ALTER TABLE aparte RENAME TO deleted_visits').run(); }
+});
+
+test('quien solo sale en visitas borradas en la v3 no vuelve con la copia; quien no sale en ninguna, sí', async () => {
+  await db.prepare("INSERT INTO deleted_visits VALUES ('fundadores', 'borrada')").run();
+  const people = ['solo', 'ambas', 'nunca'].map((id) => ({ id, name: `Persona ${id}` })), dead = visit(['solo', 'ambas'], 'borrada'), live = visit(['ambas'], 'viva'), send = (visits: object[], more = {}) => owner('POST', '/api/groups/fundadores/import', { people, visits, ...more });
+  const there = async () => (await owner<GroupData>('GET', '/api/groups/fundadores')).body.people.map((p) => p.id).filter((id) => !/^p\d$/.test(id)).sort();
+  // Por partes, el móvil dice quién solo sale en las borradas de las demás.
+  expect((await send([live], { erased: ['solo'] })).body).toEqual({ people: 2, visits: 1 });
+  expect(await there()).toEqual(['ambas', 'nunca']);
+  expect((await send([dead, live])).body).toEqual({ people: 0, visits: 0, deleted: ['borrada'] });
+  expect(await there()).toEqual(['ambas', 'nunca']);
+});
+
+test('quien administra puede salir si queda otra persona administrando, y nunca se quedan sin nadie', async () => {
+  const { gid } = await newGroup(ana), leave = (who: Client) => who('POST', `/api/groups/${gid}/leave`), owners = () => db.prepare("SELECT count(*) AS n FROM memberships WHERE group_id = ? AND role = 'owner'").bind(gid).first<number>('n'), group = async () => (await ana<GroupData>('GET', `/api/groups/${gid}`)).body;
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  expect((await group()).group.shared).toBeUndefined();
+  expect((await leave(ana)).status).toBe(400);
+  expect((await group()).people.find((p) => p.isMe)).toBeTruthy();
+  await db.prepare("UPDATE memberships SET role = 'owner' WHERE group_id = ?").bind(gid).run();
+  expect((await group()).group.shared).toBe(true);
+  // Las dos a la vez: sale una.
+  expect((await Promise.all([leave(ana), leave(bea)])).map((r) => r.status).sort()).toEqual([204, 400]);
+  expect(await owners()).toBe(1);
+  const { results } = await db.prepare('SELECT user_id FROM people WHERE group_id = ? AND user_id IS NOT NULL').bind(gid).all();
+  expect(results).toHaveLength(1);
 });

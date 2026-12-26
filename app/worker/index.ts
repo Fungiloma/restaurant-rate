@@ -68,12 +68,13 @@ async function access(db: D1Database, user: User | null, groupId: string) {
   const g = await db.prepare(`
     SELECT g.id, g.name, g.is_public,
       (SELECT role FROM memberships WHERE group_id = g.id AND user_id = ?1) AS role,
-      EXISTS (SELECT 1 FROM memberships m JOIN groups b ON b.id = m.group_id WHERE b.is_public = 1 AND m.user_id = ?1) AS founder
+      EXISTS (SELECT 1 FROM memberships m JOIN groups b ON b.id = m.group_id WHERE b.is_public = 1 AND m.user_id = ?1) AS founder,
+      EXISTS (SELECT 1 FROM memberships WHERE group_id = g.id AND user_id <> ?1 AND role = 'owner') AS shared
     FROM groups g WHERE g.id = ?2 AND g.deleted_at IS NULL`)
-    .bind(user?.id ?? '', groupId).first<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number }>();
+    .bind(user?.id ?? '', groupId).first<{ id: string; name: string; is_public: number; role: 'owner' | 'member' | null; founder: number; shared: number }>();
   const role: Role | null = g?.role ?? (g?.founder ? 'founder' : g?.is_public ? 'guest' : null);
   if (!g || !role) return stop(404, 'Ese grupo no existe o ya no estás en él');
-  const group: GroupSummary = { id: g.id, name: g.name, isPublic: !!g.is_public, role };
+  const group: GroupSummary = { id: g.id, name: g.name, isPublic: !!g.is_public, role, ...(role === 'owner' && !!g.shared && { shared: true }) };
   return { group, member: role === 'owner' || role === 'member', owner: role === 'owner' };
 }
 async function requireMember(db: D1Database, user: User | null, groupId: string) {
@@ -236,12 +237,14 @@ app.delete('/api/groups/:gid', async (c) => {
 app.post('/api/groups/:gid/leave', async (c) => {
   const user = need(c.var.user), gid = c.req.param('gid'), db = c.env.DB;
   const role = await db.prepare('SELECT m.role FROM memberships m JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL WHERE m.group_id = ? AND m.user_id = ?').bind(gid, user.id).first<string>('role');
-  if (role === 'owner') stop(400, 'Administras este grupo: bórralo en lugar de salir');
   // Quien no está ya ha salido. Es la misma respuesta para un grupo ajeno y para uno que no existe.
-  if (role) await db.batch([
-    db.prepare('DELETE FROM memberships WHERE group_id = ? AND user_id = ?').bind(gid, user.id),
-    db.prepare('UPDATE people SET user_id = NULL WHERE group_id = ? AND user_id = ?').bind(gid, user.id),
+  if (!role) return c.body(null, 204);
+  // Quien administra solo sale si queda otra persona administrando. Se mira en la propia escritura: si salen dos a la vez, la segunda se queda.
+  const [left] = await db.batch([
+    db.prepare("DELETE FROM memberships WHERE group_id = ?1 AND user_id = ?2 AND (role = 'member' OR EXISTS (SELECT 1 FROM memberships WHERE group_id = ?1 AND user_id <> ?2 AND role = 'owner'))").bind(gid, user.id),
+    db.prepare('UPDATE people SET user_id = NULL WHERE group_id = ?1 AND user_id = ?2 AND NOT EXISTS (SELECT 1 FROM memberships WHERE group_id = ?1 AND user_id = ?2)').bind(gid, user.id),
   ]);
+  if (!left!.meta.changes && await db.prepare('SELECT 1 FROM memberships WHERE group_id = ? AND user_id = ?').bind(gid, user.id).first()) stop(400, 'Nadie más administra este grupo: bórralo en lugar de salir');
   return c.body(null, 204);
 });
 
@@ -341,6 +344,8 @@ app.post('/api/groups/:gid/import', async (c) => {
     people: z.array(z.looseObject({ id: z.string().min(1).max(64) })).max(500),
     visits: z.array(z.looseObject({ id: z.string().min(1).max(64) })).max(2000),
     check: z.boolean().optional(),
+    /** Comensales que en la copia entera solo salen en visitas borradas en la v3: en una parte suelta no se puede saber. */
+    erased: z.array(z.string()).max(500).optional(),
   }), await c.req.json().catch(() => stop(400, 'El archivo no es una copia válida')));
 
   // Si el identificador ya es de otro grupo, se deriva uno propio y estable: repetir la importación no duplica.
@@ -373,6 +378,8 @@ app.post('/api/groups/:gid/import', async (c) => {
   }
   const here = people.filter((p) => p.group_id === a.group.id);
   const ids = new Map<string, string>();
+  // Quien solo sale en visitas borradas en la v3 se borró con ellas: no vuelve. Quien no sale en ninguna, sí entra.
+  const seats = (of: boolean) => file.visits.filter((v) => deleted.has(v.id) === of).flatMap((v) => (Array.isArray(v.diners) ? v.diners.map(String) : [])), alive = new Set(seats(false)), erasedWith = new Set([...file.erased ?? [], ...seats(true)].filter((id) => !alive.has(id)));
   const now = Date.now(), sql: D1PreparedStatement[] = [], made: string[] = [];
   let newPeople = 0, newVisits = 0;
   // Cada comensal del grupo se empareja una sola vez, primero por identificador: dos que se llaman igual en la copia siguen siendo dos.
@@ -386,7 +393,7 @@ app.post('/api/groups/:gid/import', async (c) => {
   for (const { p, id, match } of incoming.sort((a, b) => Number(hidden.has(a.p.id)) - Number(hidden.has(b.p.id)))) {
     const person = match ?? take((h) => h.deleted_at === null && sameName(h.name, p.name)) ?? take((h) => sameName(h.name, p.name));
     ids.set(p.id, person?.id ?? id);
-    if (person) continue;
+    if (person || erasedWith.has(p.id)) continue;
     sql.push(db.prepare(`INSERT INTO people (id, group_id, name, created_at, deleted_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?5 IS NOT NULL OR ${nobodyNew('?2', '?6', 'SELECT value FROM json_each(?7)')} ON CONFLICT DO NOTHING`).bind(id, a.group.id, p.name, now, hidden.has(p.id) ? now : null, names, newIds));
     made.push(id);
     newPeople++;
@@ -440,10 +447,10 @@ app.delete('/api/groups/:gid/invites', async (c) => {
 const bare = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 const USED = 'Esta invitación ya no vale: ha caducado, se ha anulado o ya se ha usado. Pide otra.';
 async function findInvite(db: D1Database, token: string) {
-  const i = await db.prepare(`SELECT i.token_hash, i.group_id, i.role, i.person_id, i.used_at, g.name, g.is_public, p.name AS person FROM invites i
+  const i = await db.prepare(`SELECT i.token_hash, i.group_id, i.role, i.person_id, i.used_at, g.name, g.is_public, p.name AS person, p.user_id AS person_user FROM invites i
     JOIN groups g ON g.id = i.group_id AND g.deleted_at IS NULL LEFT JOIN people p ON p.id = i.person_id
     WHERE i.token_hash = ? AND i.expires_at > ?`).bind(await sha256(token), Date.now())
-    .first<{ token_hash: string; group_id: string; role: 'owner' | 'member'; person_id: string | null; used_at: number | null; name: string; is_public: number; person: string | null }>();
+    .first<{ token_hash: string; group_id: string; role: 'owner' | 'member'; person_id: string | null; used_at: number | null; name: string; is_public: number; person: string | null; person_user: string | null }>();
   return i ?? stop(410, USED);
 }
 
@@ -454,7 +461,7 @@ app.get('/api/invites/:token', async (c) => {
   const member = c.var.user && await db.prepare('SELECT role FROM memberships WHERE group_id = ? AND user_id = ?').bind(i.group_id, c.var.user.id).first<string>('role');
   // Quien ya la usó puede volver a abrirla desde otro navegador o desde la app instalada.
   if (i.used_at && !member) stop(410, USED);
-  return c.json<InviteInfo>({ groupId: i.group_id, groupName: i.name, isPublic: !!i.is_public, person: i.person, claimable, alreadyMember: !!member, ...(member === 'member' && i.role === 'owner' && !i.used_at && { promotes: true }) });
+  return c.json<InviteInfo>({ groupId: i.group_id, groupName: i.name, isPublic: !!i.is_public, person: i.person, claimable, alreadyMember: !!member, ...(member === 'member' && i.role === 'owner' && !i.used_at && (!i.person_id || i.person_user === c.var.user!.id ? { promotes: true } : { foreign: true })) });
 });
 
 app.post('/api/invites/:token', async (c) => {

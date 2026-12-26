@@ -59,8 +59,8 @@ export interface Visit extends VisitInput {
 }
 export interface Person { id: string; name: string; linked: boolean; isMe: boolean; active: boolean }
 export type Role = 'owner' | 'member' | 'founder' | 'guest';
-/** `alone`: nadie más es miembro, así que se borra con su cuenta. */
-export interface GroupSummary { id: string; name: string; isPublic: boolean; role: Role; alone?: boolean }
+/** `alone`: nadie más es miembro, así que se borra con su cuenta. `shared`: alguien más lo administra, así que puede salir. */
+export interface GroupSummary { id: string; name: string; isPublic: boolean; role: Role; alone?: boolean; shared?: boolean }
 export interface GroupData { group: GroupSummary; people: Person[]; visits: Visit[] }
 export interface Me { user: { id: string; name: string; email: string } | null; groups: GroupSummary[]; devLogin: boolean }
-export interface InviteInfo { groupName: string; isPublic: boolean; person: string | null; claimable: { id: string; name: string }[]; alreadyMember: boolean; groupId: string; /** Ya es miembro y con ella pasa a administrar. */ promotes?: boolean }
+export interface InviteInfo { groupName: string; isPublic: boolean; person: string | null; claimable: { id: string; name: string }[]; alreadyMember: boolean; groupId: string; /** Ya es miembro y con ella pasa a administrar. */ promotes?: boolean; /** La invitación de administrar es de otro comensal: no le vale. */ foreign?: boolean }
