@@ -1087,3 +1087,30 @@ test('las siglas de dos letras se reconocen igual que en la lista del móvil', a
   }
   expect(places((await all()).filter((v) => v.restaurant.startsWith('En ')))).toHaveLength(short.length);
 });
+
+test('lo que ya entró se reconoce aunque después se haya eliminado a alguien de aquella mesa', async () => {
+  const { gid, me } = await newGroup(bea), extra = crypto.randomUUID();
+  await bea('POST', `/api/groups/${gid}/people`, { id: extra, name: 'De paso' });
+  await ana('POST', `/api/invites/${await link(bea, gid)}`, {});
+  for (const bin of [false, true]) {
+    const v = visit([me, extra]);
+    expect((await save(ana, gid, v)).res.status).toBe(201);
+    // Su respuesta se pierde, y mientras tanto otra persona quita a «De paso» de la mesa y lo elimina.
+    expect((await save(bea, gid, visit([me], v.id), 1)).res.status).toBe(200);
+    expect((await bea('DELETE', `/api/groups/${gid}/people/${extra}`)).res.status).toBe(204);
+    if (bin) await bea('DELETE', `/api/groups/${gid}/visits/${v.id}`);
+    const again = await save(ana, gid, v);
+    expect([again.res.status, again.body]).toMatchObject([200, { landed: true, version: bin ? 3 : 2, diners: [me] }]);
+    // Lo que no había entrado sí se rechaza, y a otra persona no se le reconoce.
+    for (const [who, x, base] of [[ana, visit([me, extra]), 0], [ana, { ...v, restaurant: 'Otro' }, 0], [bea, v, 0]] as const) expect((await save(who, gid, x, base)).res.status).toBeGreaterThanOrEqual(400);
+    await bea('POST', `/api/groups/${gid}/people`, { id: extra, name: 'De paso' });
+  }
+});
+
+test('repetir el alta de un comensal que ya entró no falla aunque después le hayan cambiado el nombre y haya otro que se llame así', async () => {
+  const { gid } = await newGroup(bea), id = crypto.randomUUID(), add = () => bea('POST', `/api/groups/${gid}/people`, { id, name: 'Lucas' });
+  await add();
+  await bea('PATCH', `/api/groups/${gid}/people/${id}`, { name: 'Lucas Uno' });
+  await bea('POST', `/api/groups/${gid}/people`, { id: crypto.randomUUID(), name: 'Lucas' });
+  expect((await add()).res.status).toBe(201);
+});

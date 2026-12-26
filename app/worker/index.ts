@@ -249,9 +249,11 @@ app.post('/api/groups/:gid/leave', async (c) => {
 app.post('/api/groups/:gid/people', async (c) => {
   const { group } = await requireMember(c.env.DB, c.var.user, c.req.param('gid'));
   const { name, id } = parse(nameSchema.extend({ id: z.uuid() }), await json(c));
+  // Repetir la misma petición no es un error, aunque después se le haya cambiado el nombre y otro lleve el suyo.
+  if (await c.env.DB.prepare('SELECT 1 FROM people WHERE id = ? AND group_id = ?').bind(id, group.id).first()) return c.json<Person>({ id, name, linked: false, isMe: false, active: true }, 201);
   await withFreeName(c.env.DB, group.id, name, id, async (names) => {
     const r = await c.env.DB.prepare(`INSERT INTO people (id, group_id, name, created_at) SELECT ?1, ?2, ?3, ?4 WHERE ${nobodyNew('?2', '?5', '?1')} ON CONFLICT DO NOTHING`).bind(id, group.id, name, Date.now(), names).run();
-    // Repetir la misma petición no es un error.
+    // La misma petición, a la vez.
     return !!r.meta.changes || !!(await c.env.DB.prepare('SELECT 1 FROM people WHERE id = ?').bind(id).first());
   });
   return c.json<Person>({ id, name, linked: false, isMe: false, active: true }, 201);
@@ -536,7 +538,6 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
 
   // Si otra petición a la vez se ha adelantado, se vuelve a mirar: puede ser esta misma visita, repetida.
   const write = async () => {
-    if (!await db.prepare(`SELECT 1 WHERE ${seated('?1', '?2')}`).bind(JSON.stringify(body.visit), a.group.id).first()) stop(400, 'Hay comensales que no son del grupo');
     const old = await db.prepare('SELECT * FROM visits WHERE id = ?').bind(body.visit.id).first<VisitRow>();
     const v = tidy(body.visit), fields = visitFields(v), now = Date.now();
     const shown = await cityNames(db, old ? [v, old] : [v]), answer = (r: VisitRow) => toVisit({ ...r, ...shown(r) }, a.user, a);
@@ -554,6 +555,10 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
         const mine = await db.prepare('SELECT 1 FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ?').bind(v.id, old.version, a.user.id).first();
         return c.json({ ...answer(old), mine: !!mine });
       }
+    }
+    // Después de reconocer lo que ya entró: a alguien de aquella mesa se le puede haber eliminado más tarde.
+    if (!await db.prepare(`SELECT 1 WHERE ${seated('?1', '?2')}`).bind(JSON.stringify(body.visit), a.group.id).first()) stop(400, 'Hay comensales que no son del grupo');
+    if (old) {
       if (!canEdit(old, a.user, a)) stop(403, 'Solo puede editarla quien la creó o quien administra el grupo');
       if (old.version !== body.baseVersion && !await untouched(db, v.id, body.baseVersion, old.version)) stop(409, 'Esta visita ha cambiado desde que la abriste');
       const [r] = await db.batch([
