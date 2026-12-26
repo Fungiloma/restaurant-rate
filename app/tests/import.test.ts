@@ -223,7 +223,7 @@ INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_a
 test('--replace exige una dirección para las invitaciones, y tiene que valer', () => {
   expect(() => run(legacy(), '--replace')).toThrow(/hace falta --base-url/);
   for (const bad of ['app.example.com', 'ftp://app.example.com']) expect(() => run(legacy(), '--replace', `--base-url=${bad}`)).toThrow(/dirección completa/);
-  expect(run(legacy(), '--replace', `${HOME}/`).out).toMatch(/Ana: https:\/\/app\.example\.com\/unirse\/[\w-]+/);
+  expect(run(legacy(), '--replace', `${HOME}/`).out).toMatch(/Ana \(administra\): https:\/\/app\.example\.com\/unirse\/[\w-]+/);
   expect(run(legacy()).out).toContain('http://localhost:8787/unirse/');
 });
 
@@ -243,4 +243,23 @@ test('avisa de los países que no reconoce, y los escritos de otra forma toman l
   // En una ciudad que no está en la lista se copia como venía: la app lo reconoce al leer.
   const town = at('Aldea Rara', 'Holanda');
   expect(town.out).not.toContain('Países que no'); expect(town.sql).toContain("'Aldea Rara', 'Holanda'");
+});
+
+test('una invitación por persona, con la de administrar por delante y el papel junto a cada enlace', () => {
+  const data = legacy(); Object.assign(data.people, { c: { id: 'c', name: 'Martín', createdAt: 1 } });
+  const invites = (...args: string[]) => {
+    const { out, sql } = run(data, ...args);
+    return [[...sql.matchAll(/INSERT INTO invites .*?'fundadores', '(\w+)', '(\w+)'/g)].map((m) => `${m[2]} ${m[1]}`), [...out.matchAll(/^(.+): http\S+$/gm)].map((m) => m[1])];
+  };
+  const all = [['a owner', 'b member', 'c member'], ['Ana (administra)', 'Bea (miembro)', 'Martín (miembro)']];
+  for (const names of ['Ana,Bea,Martín', 'Bea,Ana,Martín,Bea', 'bea, ana , MARTIN,Martín,Martin,']) {
+    const [ids, links] = invites(`--founders=${names}`);
+    expect([names, ids![0], [...ids!].sort(), [...links!].sort()]).toEqual([names, 'a owner', ...all]);
+  }
+  expect(() => run(data, '--founders=Berta')).toThrow(/No existe Berta/);
+  // Si dos solo se distinguen por la tilde, vale el nombre exacto; sin él no se sabe quién es.
+  Object.assign(data.people, { d: { id: 'd', name: 'Martin', createdAt: 1 } });
+  expect(invites('--founders=Martin,Martín')[0]).toEqual(['a owner', 'd member', 'c member']);
+  expect(() => run(data, '--founders=MARTÍN')).not.toThrow();
+  expect(() => run(data, '--founders=màrtin')).toThrow(/Hay varios que se llaman màrtin: Martín, Martin/);
 });

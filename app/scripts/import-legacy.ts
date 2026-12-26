@@ -131,12 +131,18 @@ for (const { visit: v, updatedAt } of rows) {
 }
 // Las que no están en la copia se quitan al final: mientras tanto dicen qué versión toca.
 if (o.replace) sql.push(`DELETE FROM visits WHERE group_id = ${q(G)} AND id NOT IN ${list(rows.map((r) => r.visit.id))};`);
-const person = (name: string) => people.find((p) => p.name === name) ?? (() => { throw new Error(`No existe ${name}`); })();
-const links: string[] = [];
-for (const [name, role] of [[o.owner, 'owner'], ...o.founders!.split(',').filter(Boolean).map((n) => [n, 'member'])] as [string, string][]) {
+/** Tal como está escrito o, si no, sin contar tildes ni mayúsculas. */
+const person = (written: string) => {
+  const name = written.trim(), bare = (s: string) => fold(s).normalize('NFD').replace(/\p{M}/gu, ''), exact = people.find((p) => p.name.trim() === name) ?? people.find((p) => fold(p.name) === fold(name)), like = exact ? [exact] : people.filter((p) => bare(p.name) === bare(name));
+  if (like.length !== 1) throw new Error(like.length ? `Hay varios que se llaman ${name}: ${like.map((p) => p.name).join(', ')}` : `No existe ${name}`);
+  return like[0]!;
+};
+// Una por persona. La de administrar va la primera y no se repite como miembro: entrar con esa dejaría el grupo sin nadie que lo administre.
+const owner = person(o.owner), invited = new Set([owner, ...o.founders!.split(',').filter((n) => n.trim()).map(person)]), links: string[] = [];
+for (const p of invited) {
   const token = randomBytes(32).toString('base64url');
-  sql.push(insert('invites', { token_hash: createHash('sha256').update(token).digest('base64url'), group_id: G, role, person_id: person(name).id, expires_at: now + 60 * 86_400_000 }));
-  links.push(`${name}: ${new URL(`/unirse/${token}`, base).href}`);
+  sql.push(insert('invites', { token_hash: createHash('sha256').update(token).digest('base64url'), group_id: G, role: p === owner ? 'owner' : 'member', person_id: p.id, expires_at: now + 60 * 86_400_000 }));
+  links.push(`${p.name} (${p === owner ? 'administra' : 'miembro'}): ${new URL(`/unirse/${token}`, base).href}`);
 }
 writeFileSync(output, sql.join('\n') + '\n', { mode: 0o600 });
 console.log(`${rows.length} visitas y ${Object.keys(db.people).length} personas; ${drift.length} notas cambian.\nInvitaciones de fundador (personales, un uso, 60 días):\n${links.join('\n')}`);
