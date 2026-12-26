@@ -47,8 +47,8 @@ export const byScore = <T extends { score: number | null }>(a: T, b: T) => (b.sc
 
 /** Puesto del sitio en su grupo, que va por la media de sus visitas. `fresh`: es el número 1 gracias a esta visita. Sin nota no hay puesto. */
 export function standing(visits: Visit[], visit: Visit) {
-  const key = placeKey(visit), all = places(visits).filter((p) => p.score !== null).sort(byScore), at = all.findIndex((p) => p.key === key), place = all[at];
-  if (!place) return null;
+  const key = placeKey(visit), all = places(visits).sort(byScore), at = all.findIndex((p) => p.key === key), place = all[at];
+  if (!place || place.score === null) return null;
   const before = places(visits.filter((v) => v.id !== visit.id)).sort(byScore)[0];
   return { pos: at + 1, of: all.length, visits: place.visits.length, fresh: at === 0 && all.length > 1 && before?.key !== key };
 }
