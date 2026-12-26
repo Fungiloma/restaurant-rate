@@ -19,6 +19,8 @@ const prepare = (sql: string, args: any[] = []): any => ({
   run: async () => prepare(sql, args).exec(),
 });
 const DB = { prepare, batch: async (all: ReturnType<typeof prepare>[]) => { lite.exec('BEGIN'); try { const r = all.map((s) => s.exec()); lite.exec('COMMIT'); return r; } catch (e) { lite.exec('ROLLBACK'); throw e; } } } as unknown as D1Database;
+lite.exec(`INSERT INTO users VALUES ('u', 's', 'ana@example.com', 'Ana', 1); INSERT INTO sessions VALUES ('${await sha256('ana')}', 'u', ${Date.now() + 200 * 86_400_000});
+  INSERT INTO groups (id, name, is_public, created_at) VALUES ('g', 'Grupo', 0, 1); INSERT INTO memberships VALUES ('g', 'u', 'owner', 1); INSERT INTO people (id, group_id, name, user_id, created_at) VALUES ('p', 'g', 'Ana', 'u', 1)`);
 const ORIGIN = 'http://localhost', gid = 'g', me = 'p';
 const ana = async <T = any>(method: string, path: string, body?: unknown) => {
   const r = await app.request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie: '__Host-session=ana' }, body: body === undefined ? undefined : JSON.stringify(body) }, { DB });
@@ -26,8 +28,6 @@ const ana = async <T = any>(method: string, path: string, body?: unknown) => {
 };
 
 test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en cualquier orden: queda siempre lo último que se guardó', async () => {
-  lite.exec(`INSERT INTO users VALUES ('u', 's', 'ana@example.com', 'Ana', 1); INSERT INTO sessions VALUES ('${await sha256('ana')}', 'u', ${Date.now() + 200 * 86_400_000});
-    INSERT INTO groups (id, name, is_public, created_at) VALUES ('g', 'Grupo', 0, 1); INSERT INTO memberships VALUES ('g', 'u', 'owner', 1); INSERT INTO people (id, group_id, name, user_id, created_at) VALUES ('p', 'g', 'Ana', 'u', 1)`);
   let seed = 11;
   const r = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * n); };
   vi.stubGlobal('document', { visibilityState: 'hidden' });
@@ -81,4 +81,29 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
     expect([n, seq, 'tras llegar lo perdido', await note()]).toEqual([n, seq, 'tras llegar lo perdido', last]);
     lite.exec('DELETE FROM visit_history; DELETE FROM visits');
   }
+});
+
+test('si lo deshecho lo sube otra cuenta con la suya, lo que perdió la primera tampoco vuelve', async () => {
+  lite.exec(`INSERT INTO users VALUES ('u2', 's2', 'bea@example.com', 'Bea', 1); INSERT INTO sessions VALUES ('${await sha256('bea')}', 'u2', ${Date.now() + 200 * 86_400_000}); INSERT INTO memberships VALUES ('g', 'u2', 'owner', 1)`);
+  const disk = new Map<string, string>(), late: (() => Promise<unknown>)[] = [];
+  vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, x: string) => disk.set(k, x), removeItem: (k: string) => disk.delete(k) });
+  let who = 'ana', stuck = false;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    const cookie = `__Host-session=${who}`, send = async () => app.request(ORIGIN + path, { method: init.method!, headers: { origin: ORIGIN, cookie }, body: init.body as string }, { DB });
+    if (stuck && init.method === 'PUT') { late.push(send); throw new TypeError('sin respuesta'); }
+    return send();
+  });
+  vi.resetModules();
+  const phone = await import('../src/store.ts'), v: VisitInput = { id: 'compartida', restaurant: 'Casa', category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1, diners: [me], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Arroz', dinerId: me, scores: { [me]: 8 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: 30, note: 'A' };
+  await ana('PUT', `/api/groups/g/visits/${v.id}`, { visit: v, baseVersion: 0 });
+  phone.set({ gid }); await phone.sync();
+  stuck = true;
+  phone.saveVisit(gid, { ...v, note: 'B' }, 1); await phone.sync();
+  phone.saveVisit(gid, v, 1); await phone.sync();
+  stuck = false; who = 'bea';
+  await phone.sync();
+  await phone.claimPending(phone.get().pending[0]!);
+  expect(phone.get().pending).toEqual([]);
+  for (const send of late) await send();
+  expect((await ana<{ visits: Visit[] }>('GET', '/api/groups/g')).body.visits.map((x) => x.note)).toEqual(['A']);
 });

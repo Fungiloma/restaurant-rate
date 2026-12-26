@@ -508,7 +508,13 @@ export async function claimPending(p: Pending, force = false) {
   const now = force ? (await loadGroup(p.gid)).visits.find((v) => v.id === p.visit.id) : undefined;
   if (force && !now) throw new Error('La visita está en la papelera. Restáurala antes.');
   const { previous: _, ...rest } = p;
-  accept(p, await upload({ ...rest, baseVersion: now?.version ?? p.baseVersion }));
+  if (now) accept(p, await upload({ ...rest, baseVersion: now.version }));
+  else {
+    // Lo que perdió quien la guardó también podría llegar después: si ha habido que subirlo antes, falta lo de ahora.
+    const first = await upload(p);
+    accept(p, first);
+    if (!first.all) { const again = { ...rest, baseVersion: first.v.version }; accept(again, await upload(again)); }
+  }
   await sync();
 }
 /** El borrador lo dejó otra cuenta, o no se sabe cuál, y quien está ahora ha dicho que sigue con la suya. Antes se comprueba que podrá guardarlo. */
