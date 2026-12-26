@@ -48,12 +48,15 @@ const WRITINGS = new RegExp(`\\b(${[...FORMS.keys()].sort((a, b) => b.length - a
 const plural = (form: string) => form + (/([lndz]|[^e]r)$/.test(form) ? 'es' : 's');
 /** Con la grafía más usual: lo que decide la familia. */
 export const usual = (text: string) => text.replace(WRITINGS, (_, form: string, many?: string) => { const [first] = FORMS.get(form)!; return form === first ? form + (many ?? '') : many ? plural(first!) : first!; });
+const MOST = 64;
 /** El texto y las demás formas de escribirlo. `apart`: la que separa lo que ahí va junto («cheese cake»); cada trozo suelto no es una palabra de ese plato. */
 export const spellings = (text: string) => {
   let all = [{ text: '', apart: '' }], at = 0;
   for (const m of text.matchAll(WRITINGS)) {
     const [is, form, many] = m, before = text.slice(at, m.index);
-    all = all.flatMap((x) => FORMS.get(form!)!.map((f) => ({ text: x.text + before + (f === form ? is : many ? plural(f) : f), apart: f !== form && f.includes(' ') ? f : x.apart })));
+    const ways = [form!, ...FORMS.get(form!)!.filter((f) => f !== form)], add = (x: (typeof all)[number], f: string) => ({ text: x.text + before + (f === form ? is : many ? plural(f) : f), apart: f !== form && f.includes(' ') ? f : x.apart });
+    // En un nombre con muchas, no todas las combinaciones, que se multiplican: cada grafía sale al menos una vez, y el nombre tal cual, el primero.
+    all = all.length * ways.length <= MOST ? all.flatMap((x) => ways.map((f) => add(x, f))) : Array.from({ length: Math.max(all.length, ways.length) }, (_, i) => add(all[i % all.length]!, ways[i % ways.length]!));
     at = m.index + is.length;
   }
   return all.map((x) => ({ ...x, text: x.text + text.slice(at) }));

@@ -599,3 +599,11 @@ test('la tortilla de la casa o de la abuela es de patata donde lo es la tortilla
   for (const n of ['Tortilla de la casa', 'Tortilla de la abuela', 'Tortilla de la abuela con jamón']) for (const kind of CATEGORIES) expect([n, kind, one(n, kind)]).toEqual([n, kind, one('Tortilla con jamón', kind)]);
   expect([one('Tortilla de la casa'), one('Tortilla de la casa', 'Mexicana'), one('Tortilla de la casa', 'Francesa')]).toEqual([['Tortilla de patata'], [], []]);
 });
+
+test('un nombre largo con muchos platos se busca al momento, por cualquier grafía de cada uno', () => {
+  const long = 'Mezze de hummus, tabulé, falafel, baba ganoush, labneh, kibbeh, halloumi, tajín, cuscús, kebab y musaka';
+  const all = menu(long, Array(15).fill('siu mai').join(' '), 'Yuca'), start = performance.now();
+  for (const q of [long, 'hummus', 'houmous', 'tabbouleh', 'felafel', 'baba ganush', 'labne', 'kibe', 'halumi', 'tagine', 'cous cous', 'kebap', 'moussaka']) expect([q, find(all, q)]).toEqual([q, [long]]);
+  for (const q of ['siu mai', 'shumai', 'shao mai']) expect(find(all, q)).toHaveLength(1);
+  expect(performance.now() - start).toBeLessThan(2000);
+});
