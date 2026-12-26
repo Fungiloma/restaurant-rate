@@ -34,7 +34,7 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
   /** Lo que ha salido del móvil y aún no ha llegado. */
   let late: (() => Promise<unknown>)[] = [], net: 'ok' | 'mixed' | 'down' = 'ok';
   /** La primera secuencia va dictada: «B» se queda por el camino y llega entre las dos peticiones con las que se deshace «C», que no llegó a salir. */
-  const nets: (typeof net)[] = ['mixed', 'down', 'mixed'], plan = [0, 5, 4];
+  const nets: ('mixed' | 'down')[] = ['mixed', 'down', 'mixed'], plan = [0, 5, 4];
   const arrive = async () => { if (late.length) await late.splice(r(late.length), 1)[0]!(); };
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const send = () => ana(init.method!, path, init.body ? JSON.parse(init.body as string) : undefined);
@@ -72,7 +72,7 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
       net = nets.shift() ?? (r(2) ? 'mixed' : 'down');
       if (now.note !== c || phone.get().pending.length) phone.saveVisit(gid, { ...now, note: c }, version);
       await phone.sync();
-      if (!r(3)) await arrive();
+      if (!plan.length && !r(3)) await arrive();
     }
     const last = [...seq].reverse().find((c) => /[ABC]/.test(c)) ?? 'A';
     net = 'ok'; await phone.sync();
