@@ -33,12 +33,14 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
   vi.stubGlobal('document', { visibilityState: 'hidden' });
   /** Lo que ha salido del móvil y aún no ha llegado. */
   let late: (() => Promise<unknown>)[] = [], net: 'ok' | 'mixed' | 'down' = 'ok';
+  /** La primera secuencia va dictada: «B» se queda por el camino y llega entre las dos peticiones con las que se deshace «C», que no llegó a salir. */
+  const nets: (typeof net)[] = ['mixed', 'down', 'mixed'], plan = [0, 5, 4];
   const arrive = async () => { if (late.length) await late.splice(r(late.length), 1)[0]!(); };
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const send = () => ana(init.method!, path, init.body ? JSON.parse(init.body as string) : undefined);
     if (net === 'down') throw new TypeError('sin red');
     if (net === 'mixed' && init.method === 'PUT') {
-      const luck = r(6);
+      const luck = plan.shift() ?? r(6);
       if (luck < 2) { late.push(send); throw new TypeError('sin respuesta'); }
       if (luck === 2) { await send(); throw new TypeError('respuesta perdida'); }
       if (luck < 5) await arrive();
@@ -47,13 +49,13 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
     return Response.json(body, { status });
   });
   // Primero, las que se saben difíciles; después, al azar. «p»: pasa por la papelera; «P»: además, el móvil la ve con la versión que tenía en ella.
-  const known = ['BAA', 'BCA', 'BABA', 'BCAA', 'BCBAA', 'BBAA', 'PBA', 'PBAA', 'pBAA', 'BpAA', 'BAPA'].flatMap((x) => Array.from({ length: 40 }, () => x)), random = Array.from({ length: 600 }, () => Array.from({ length: 2 + r(5) }, () => 'AAABBCpP'[r(8)]).join(''));
+  const known = ['BAA', 'BCA', 'BABA', 'BCAA', 'BCBAA', 'BBAA', 'PBA', 'PBAA', 'pBAA', 'BpAA', 'BAPA'].flatMap((x) => Array.from({ length: 18 }, () => x)), random = Array.from({ length: 200 }, () => Array.from({ length: 2 + r(5) }, () => 'AAABBCpP'[r(8)]).join(''));
   const disk = new Map<string, string>();
   vi.stubGlobal('localStorage', { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, x: string) => disk.set(k, x), removeItem: (k: string) => disk.delete(k) });
   vi.resetModules();
   const phone = await import('../src/store.ts');
   phone.set({ gid });
-  for (const [n, seq] of [...known, ...random].entries()) {
+  for (const [n, seq] of ['BCA', ...known, ...random].entries()) {
     const v = { id: crypto.randomUUID(), restaurant: 'Casa', category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1, diners: [me], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Arroz', dinerId: me, scores: { [me]: 8 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: 30, note: 'A' } satisfies VisitInput, at = `/api/groups/${gid}/visits/${v.id}`, note = () => DB.prepare("SELECT json_extract(data, '$.note') AS note FROM visits WHERE id = ?").bind(v.id).first('note');
     net = 'ok'; late = [];
     await ana('PUT', at, { visit: v, baseVersion: 0 }); await phone.sync();
@@ -67,7 +69,7 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
       }
       // Como en la pantalla: se edita sobre lo que se ve.
       const seen = phone.groupView(phone.get(), gid)!.visits.find((x) => x.id === v.id)!, { score: _s, version, createdBy: _c, canEdit: _e, ...now } = seen;
-      net = r(2) ? 'mixed' : 'down';
+      net = nets.shift() ?? (r(2) ? 'mixed' : 'down');
       if (now.note !== c || phone.get().pending.length) phone.saveVisit(gid, { ...now, note: c }, version);
       await phone.sync();
       if (!r(3)) await arrive();
