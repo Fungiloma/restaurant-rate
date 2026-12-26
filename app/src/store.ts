@@ -281,6 +281,8 @@ const content = (v: VisitInput) => JSON.stringify(finished({ ...v, diners: [...v
 export const unchanged = (d: Draft) => !!d.original && !d.price && content(d.visit) === content(d.original);
 /** La visita tiene ya otra versión, pero dice lo mismo que al empezar a editarla: ha pasado por la papelera. */
 export const sameAsBefore = (d: Draft, now: Visit) => !!d.original && content(editDraft(d.gid, now).visit) === content(d.original);
+/** Una visita de una copia no dice lo mismo que la que hay. La copia puede venir estropeada: entonces no se sabe. */
+export const differs = (copy: Visit, now: Visit) => { try { return content(editDraft('', copy).visit) !== content(editDraft('', now).visit); } catch { return false; } };
 /** Una visita nueva tal como se abre. La hora en minutos exactos solo la deja el selector de fecha: entonces ya se ha elegido algo. */
 const blank = ({ visit: v, baseVersion, original, kept, price }: Draft) => {
   const fresh = (ps: Plate[], name: string) => ps.length === 1 && ps[0]!.name === name && !Object.keys(ps[0]!.scores).length && !ps[0]!.skipped.length;
@@ -358,6 +360,8 @@ export async function addPerson(gid: string, person: { id: string; name: string 
 let running: Promise<boolean> | null = null;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let wait = 0;
+/** Se ha ido la red después de empezar la pasada en marcha: que termine una descarga no dice que haya vuelto. */
+let away = false;
 /** El grupo de la visita o del borrador que se está viendo, si no es el elegido: también hay que tenerlo al día. */
 let viewed: string | undefined;
 export function viewGroup(gid?: string) {
@@ -423,6 +427,7 @@ function accept(tried: Pending, { v: { mine: _m, still: _s, landed, deleted, ...
 }
 
 async function run(): Promise<'done' | 'more' | 'failed'> {
+  away = false;
   set({ syncing: true });
   try {
     await refreshMe();
@@ -443,7 +448,7 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
     const other = viewed === gid ? undefined : viewed;
     // Si a ese ya no se llega, lo demás está al día: la pantalla que lo enseña lo dice.
     if (other) await loadGroup(other).catch((e) => { if (transient(e)) throw e; });
-    set({ online: true });
+    set({ online: !away });
     return state.gid !== gid || (viewed && ![gid, other].includes(viewed)) || (session && nextPending()) ? 'more' : 'done';
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
@@ -549,8 +554,8 @@ export async function closeAccount(forget: boolean, told: Unsent = state) {
 export function startSync() {
   void sync();
   addEventListener('storage', (e) => { if (!e.key || e.key.startsWith(KEY)) set({}); });
-  addEventListener('online', syncNow);
-  addEventListener('offline', () => set({ online: false }));
+  addEventListener('online', () => { away = false; syncNow(); });
+  addEventListener('offline', () => { away = true; set({ online: false }); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
   void navigator.storage?.persist?.();
 }

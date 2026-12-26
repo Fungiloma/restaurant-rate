@@ -1332,6 +1332,10 @@ await run(async () => {
     await page.click('nav >> text=Cuenta');
     for (const text of ['null', '{"people":[],"visits":null}', '[null]', 'no es json']) { await page.waitForSelector('.toast span', { state: 'detached' }); await send(text); await visibleToast(page, 'El archivo no es una copia válida'); }
     await send(JSON.stringify({ people, visits })); await visibleToast(page, 'Ya lo tenías todo');
+    // En la copia hay algo más nuevo: no se cambia nada, y se dice.
+    const newer = visits.map((v, i) => (i ? v : { ...v, note: 'De la copia', version: v.version + 1 }));
+    await send(JSON.stringify({ people, visits: newer })); await visibleToast(page, 'No hay nada nuevo. 1 visita de la copia es distinta y no se ha cambiado');
+    assert.deepEqual((await call(page, 'GET', `/groups/${gid}`)).body.visits, visits);
     await call(page, 'DELETE', `/groups/${gid}/visits/${visits[0].id}`);
     await send(JSON.stringify({ people, visits })); await visibleToast(page, 'No hay nada nuevo. 1 visita de la copia está en la papelera');
     await call(page, 'DELETE', `/groups/${gid}/visits/${visits[1].id}`);
@@ -1606,6 +1610,11 @@ await run(async () => {
       if (button === 'Cerrar sesión') { await login(page, name); await page.waitForFunction(() => globalThis.stored().me?.user && !globalThis.stored().pending.length); assert.equal((await local(page)).draft.visit.restaurant, 'Casa Empezada'); }
       await page.context().close();
     }
+  });
+
+  await step('con un nombre de grupo largo, «Salir» no se estrecha', async () => {
+    const { page } = await group('Celia', 'La cuadrilla de los jueves que nunca se pone de acuerdo'); await plus(page); await page.waitForSelector('.where');
+    const { width, height } = await page.locator('[aria-label=Salir]').boundingBox(); assert.deepEqual([width, height], [44, 44]); await a11y(page, 'grupo de nombre largo'); await page.context().close();
   });
 
   await step('la papelera enseña las que no caben de una vez', async () => {

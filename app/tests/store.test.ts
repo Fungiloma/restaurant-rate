@@ -1071,3 +1071,22 @@ test('la respuesta de una subida se ve si no hay nada posterior, también si la 
   const gone = (version: number) => vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { if (init.method === 'GET' && path !== '/api/me') throw new TypeError('sin red'); return reply(200, init.method === 'PUT' ? { ...at('primera', version), landed: true, deleted: true } : { user, groups: [{ id: 'g1', name: 'g1', isPublic: true, role: 'member' }], devLogin: false }); });
   for (const [version, left] of [[6, [['nueva', 6]]], [7, []]] as const) { gone(version); await a.sync(); a.saveVisit('g1', visit('v1', 'primera'), 4); await a.sync(); expect([version, seen()[0]]).toEqual([version, left]); }
 });
+
+test('si se va la red mientras termina una descarga, «Sin conexión» se queda hasta que vuelva', async () => {
+  const a = await tab(), fire = (e: string) => on[e]!.forEach((f) => f({}));
+  a.startSync(); await until(() => a.get().me && !a.get().syncing);
+  for (const match of ['/api/me', '/groups/g1']) {
+    const release = holding(match), done = a.sync();
+    await until(() => a.get().syncing);
+    fire('offline'); release(); await done;
+    expect([match, a.get().online]).toEqual([match, false]);
+    fire('online'); await until(() => a.get().online && !a.get().syncing);
+  }
+  // Se va y vuelve durante la misma descarga.
+  const release = holding('/groups/g1'), done = a.sync();
+  fire('offline'); fire('online'); release(); await done;
+  expect(a.get().online).toBe(true);
+  // Si el navegador no avisa de que ha vuelto, basta con que la siguiente funcione.
+  fire('offline'); await a.sync();
+  expect(a.get().online).toBe(true);
+});

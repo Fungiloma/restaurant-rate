@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
 import { TRASH_PAGE } from '../../shared/visit.ts';
 import { fmtDate, plural } from '../lib.ts';
-import { api, OFFLINE, set, sync, syncNow, toast, useAction, withVisit, wrote } from '../store.ts';
+import { api, differs, OFFLINE, set, sync, syncNow, toast, useAction, withVisit, wrote } from '../store.ts';
 import { download, Score, Sheet } from '../ui.tsx';
 
 /** Visitas por petición al importar: cada una puede gastar 10 ms de CPU y validar 100 los agota. */
@@ -38,8 +38,11 @@ export function Data({ data }: { data: GroupData }) {
       }
     } finally { set({ working: null }); }
     syncNow();
-    const bin = trashed.size ? `${plural(trashed.size, 'visita')} de la copia ${trashed.size === 1 ? 'está' : 'están'} en la papelera` : '';
-    toast(r.visits || r.people ? `Añadido: ${plural(r.visits, 'visita')} y ${plural(r.people, 'comensal', 'comensales')}${bin && `. ${bin}`}` : bin ? `No hay nada nuevo. ${bin}` : 'Ya lo tenías todo');
+    // De una copia de la v3 no se sabe aquí: sus visitas tienen otra forma.
+    const changed = (visits as Visit[]).filter((v) => { const now = data.visits.find((x) => x.id === v?.id); return now && !('restaurantName' in v) && differs(v, now); }).length;
+    const notes = [trashed.size && `${plural(trashed.size, 'visita')} de la copia ${trashed.size === 1 ? 'está' : 'están'} en la papelera`, changed && `${plural(changed, 'visita')} de la copia ${changed === 1 ? 'es distinta y no se ha' : 'son distintas y no se han'} cambiado`].filter(Boolean);
+    const news = r.visits || r.people ? `Añadido: ${plural(r.visits, 'visita')} y ${plural(r.people, 'comensal', 'comensales')}` : notes.length ? 'No hay nada nuevo' : 'Ya lo tenías todo';
+    toast([news, ...notes].join('. '));
   });
   return (
     <section className="block"><h2>Datos de {group.name}</h2><div className="actions">

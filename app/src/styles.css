@@ -40,7 +40,7 @@ main { max-width: 680px; margin: 0 auto; padding: max(16px, env(safe-area-inset-
 .switcher { min-width: 0; } .switcher span { overflow: hidden; text-overflow: ellipsis; }
 .switcher .icon { width: 18px; } @media (max-width: 400px) { .title h1 { font-size: min(1.875rem, 11.5vw); } .switcher { font-size: .9375rem; padding: 0 8px 0 13px; } }
 .topbar { display: flex; align-items: center; justify-content: space-between; margin: 0 -10px 4px; min-height: 44px; }
-.icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
+.icon-btn { flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
 .where { font-weight: 600; color: var(--soft); padding-right: 10px; }
 /* Nombres largos sin espacios: se parten en lugar de ensanchar la pantalla o montarse sobre la nota. */
 .where, .btn, .chip, .crumb, .sheet h2, .plate h3, .plain li > span, .pick > span, .notice span, .toast span, .count, .editing, .join h1, .reveal-name, .reveal-line { min-width: 0; overflow-wrap: anywhere; }
