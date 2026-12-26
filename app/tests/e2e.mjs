@@ -121,7 +121,7 @@ await run(async () => {
     await ana.context().setOffline(false);
     await ana.waitForSelector('text=Esta visita ha cambiado desde que la abriste');
     await a11y(ana, 'conflicto');
-    await ana.click('text=Guardar la mía');
+    await ana.click('text=Ver qué hacer'); await ana.click('text=Guardar la mía');
     await ana.waitForSelector('main .notice', { state: 'detached' });
     const { visits } = await (await fetch(`${BASE}/api/groups/fundadores`)).json();
     assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').note, 'Versión A');

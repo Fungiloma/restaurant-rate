@@ -124,7 +124,7 @@ label { display: block; font-weight: 600; font-size: .9375rem; } label :is(input
 .chip:has(.icon) { padding: 0 8px; }
 .chip.small { min-height: 36px; padding: 0 12px; font-size: .8125rem; }
 .notice { display: block; width: 100%; padding: 12px 16px; border-radius: 16px; background: var(--sunk); margin-bottom: 14px; font-size: .9375rem; text-align: left; } .notice.bad { border: 1px solid var(--bad); } .notice .btn { background: var(--card); border: 1.5px solid var(--soft); } .notice.draft { display: flex; justify-content: space-between; gap: 12px; background: var(--gold); color: var(--on-gold); min-height: 46px; }
-.notice[hidden] { display: none; } .notice.standing { position: fixed; inset: auto 0 calc(var(--foot) + 10px); z-index: 1; width: fit-content; max-width: min(100% - 32px, 480px); margin: auto; padding: 8px 16px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 6px 18px #3a2a1033; font-size: .875rem; text-align: center; pointer-events: none; }
+.notice[hidden] { display: none; } .notice.standing { position: fixed; inset: auto 0 calc(var(--foot) + 10px); z-index: 1; width: fit-content; max-width: min(100% - 32px, 480px); margin: auto; padding: 8px 16px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 6px 18px #3a2a1033; font-size: .875rem; text-align: center; pointer-events: none; } .notice.standing .text-btn { pointer-events: auto; padding: 0 8px; } .solved { display: flow-root; margin-bottom: 14px; }
 
 /* Detalle */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 20px; color: var(--soft); } .hero h1 { font-size: min(2.5rem, 13vw); line-height: 1; font-weight: 800; letter-spacing: -.045em; color: var(--ink); text-wrap: balance; }

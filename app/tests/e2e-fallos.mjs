@@ -52,6 +52,8 @@ const split = (page) => page.evaluate(() => {
 });
 
 /** Los botones de un aviso se distinguen de él y se leen, en claro y en oscuro (WCAG AA: 3:1 el borde y 4,5:1 el texto). */
+/** El aviso que ha llegado con la pantalla ya abierta va por encima: se pide verlo. */
+const late = (page) => page.click('.standing .text-btn');
 const noticeButtons = async (page, count, where) => {
   for (const colorScheme of ['dark', 'light']) {
     await page.emulateMedia({ colorScheme });
@@ -241,6 +243,7 @@ await run(async () => {
     assert.equal((await call(other, 'DELETE', `/groups/${gone.id}`)).status, 204);
     await other.context().close();
     await ana.context().setOffline(false);
+    await ana.waitForSelector('text=Hay visitas que no se han podido subir'); await late(ana);
     await ana.waitForSelector('.notice.bad >> text=Casa Huérfana'); await noticeButtons(ana, 1, 'portada');
     await ana.click('.notice.bad >> text=Casa Huérfana');
     await ana.waitForSelector('text=Ese grupo no existe o ya no estás en él');
@@ -261,7 +264,7 @@ await run(async () => {
     assert.equal((await local(ana)).draft, null);
     // Quedó guardado así con una versión anterior, que además borraba los datos del grupo.
     await ana.evaluate((visit) => globalThis.storeOld((s) => Object.assign(s, { data: {}, pending: [{ gid: 'fuera', baseVersion: 0, visit }], draft: { gid: 'fuera', baseVersion: 0, step: 0, visit: { ...visit, id: 'otro' } } })), copy.visits[0]);
-    await ana.reload();
+    await ana.reload(); await late(ana);
     await ana.click('.notice.bad >> text=Casa Huérfana');
     await ana.waitForSelector('text=Comensal 1');
     await ana.click('text=Descartar mis cambios'); await ana.click('dialog >> text=/^Descartar$/');
@@ -414,7 +417,7 @@ await run(async () => {
     await ana.click('text=Guardar así'); await seen(ana);
     assert.equal((await call(elsewhere, 'DELETE', `/groups/${g.id}/people/${id}`)).status, 204);
     await ana.context().setOffline(false);
-    await ana.waitForSelector('text=Hay comensales que no son del grupo');
+    await ana.waitForSelector('text=Hay comensales que no son del grupo'); await late(ana);
     await ana.waitForSelector('.hero >> text=Comensal eliminado');
     const [file] = await Promise.all([ana.waitForEvent('download'), ana.click('text=Descargar copia')]);
     const copy = JSON.parse(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8'));
@@ -439,7 +442,7 @@ await run(async () => {
     const { id } = (await local(ana)).pending[0].visit;
     await call(elsewhere, 'DELETE', `/groups/${g.id}/visits/${id}`);
     await ana.context().setOffline(false);
-    await ana.waitForSelector('text=Esta visita está en la papelera');
+    await ana.waitForSelector('text=Esta visita está en la papelera'); await late(ana);
     await call(elsewhere, 'POST', `/groups/${g.id}/visits/${id}/restore`);
     await ana.click('text=Reintentar');
     await ana.waitForSelector('main .notice', { state: 'detached' });
@@ -556,7 +559,7 @@ await run(async () => {
       for (let i = 0; i < 2; i++) await page.click(`.chip >> nth=${i}`);
       for (let i = 0; i < 5; i++) await next(page);
       await page.click('text=Guardar así'); await page.waitForSelector('.reveal strong'); await look('nota');
-      await page.click('text=Ver el detalle'); await page.waitForSelector('text=Reintentar'); await look('rechazada');
+      await page.click('text=Ver el detalle'); await look('rechazada sola'); await late(page); await page.waitForSelector('text=Reintentar'); await look('rechazada');
       await page.click('nav >> text=Sitios'); await page.waitForSelector('.notice.bad'); await look('aviso rechazada');
       const joiner = await device(); await joiner.setViewportSize({ width, height: 640 });
       await login(joiner, W(39, 'M') + (width === 320 ? 1 : 2), new URL(url).pathname); await joiner.waitForSelector('text=Unirme como');
@@ -997,7 +1000,7 @@ await run(async () => {
     await page.route('**/visits/*', (r) => r.abort()); await plus(page); await fill(page, 'Casa Privada'); await finish(page, 'Iria'); await seen(page);
     await page.waitForFunction(() => globalThis.stored().pending.length === 1);
     await plus(page); await fill(page, 'Casa a Medias'); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador'); await page.waitForSelector('.notice.draft');
-    await page.context().clearCookies(); await page.unroute('**/visits/*'); await login(page, 'Tomás'); await page.waitForSelector('text=que no se guardaron con tu cuenta');
+    await page.context().clearCookies(); await page.unroute('**/visits/*'); await login(page, 'Tomás'); await page.waitForSelector('text=que no se guardaron con tu cuenta'); await late(page);
     await page.click('.notice >> text=Casa Privada'); await page.waitForSelector('text=Con la tuya no se puede.'); await a11y(page, 'ficha ajena de otro grupo');
     assert.equal(await page.locator('text=Subir con mi cuenta').count(), 0); assert.equal(await page.locator('text=Descargar copia').count(), 1);
     await page.click('[aria-label=Volver]'); await page.click('.notice.draft'); await page.waitForSelector('text=Con la tuya no se puede guardar'); await a11y(page, 'borrador ajeno de otro grupo');
@@ -1295,19 +1298,20 @@ await run(async () => {
     const { page, gid } = await group('Uxía', 'Descartes', [{ id: 'd1', restaurant: 'Casa Subida' }]);
     await page.context().setOffline(true);
     await plus(page); await fill(page, 'Casa Local'); await finish(page, 'Uxía'); await seen(page);
-    await a11y(page, 'sin subir'); await noticeButtons(page, 1, 'sin-subir');
-    await page.click('.notice >> text=Descartar'); await page.waitForSelector('text=¿Descartar tus cambios?'); await page.click('text=Conservar'); assert.equal((await local(page)).pending.length, 1);
-    await page.click('.notice >> text=Descartar'); await page.click('dialog >> text=/^Descartar$/'); await page.waitForSelector('.diary'); assert.equal(await page.locator('text=Casa Local').count(), 0); assert.equal((await local(page)).pending.length, 0);
+    // «Descartar» sale donde se acaba de pulsar para cerrar la nota: antes de ese rato sería un doble toque.
+    await a11y(page, 'sin subir'); await page.waitForTimeout(450);
+    await page.click('.actions.end >> text=Descartar'); await page.waitForSelector('text=¿Descartar tus cambios?'); await page.click('text=Conservar'); assert.equal((await local(page)).pending.length, 1);
+    await page.click('.actions.end >> text=Descartar'); await page.click('dialog >> text=/^Descartar$/'); await page.waitForSelector('.diary'); assert.equal(await page.locator('text=Casa Local').count(), 0); assert.equal((await local(page)).pending.length, 0);
     // Una edición: vuelve a verse lo del servidor.
     await page.click('text=Casa Subida'); await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa Cambiada'); for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así');
-    await page.waitForSelector('h1 >> text=Casa Cambiada'); await page.click('.notice >> text=Descartar'); await page.click('dialog >> text=/^Descartar$/'); await page.waitForSelector('h1 >> text=Casa Subida'); assert.equal(await page.locator('.notice').count(), 0);
-    // La subida empieza con la pregunta ya abierta: el botón se apaga, y al terminar la pregunta se quita.
+    await page.waitForSelector('h1 >> text=Casa Cambiada'); await page.click('.actions.end >> text=Descartar'); await page.click('dialog >> text=/^Descartar$/'); await page.waitForSelector('h1 >> text=Casa Subida'); assert.equal(await page.locator('.notice').count(), 0);
+    // La subida empieza con la pregunta ya abierta: el botón se apaga, y al terminar lo dice y la pregunta no se quita de debajo del dedo.
     let free; const gate = new Promise((ok) => { free = ok; });
     await page.route('**/visits/*', async (r) => { await gate; await r.continue(); });
     await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa Buena'); for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así');
-    await page.waitForSelector('h1 >> text=Casa Buena'); await page.click('.notice >> text=Descartar'); await page.waitForSelector('dialog .danger:not([disabled])');
+    await page.waitForSelector('h1 >> text=Casa Buena'); await page.click('.actions.end >> text=Descartar'); await page.waitForSelector('dialog .danger:not([disabled])');
     await page.context().setOffline(false); await page.waitForSelector('dialog .danger[disabled]'); assert.equal((await local(page)).pending.length, 1); free();
-    await page.waitForSelector('dialog', { state: 'detached' }); await page.waitForSelector('.notice', { state: 'detached' });
+    await page.waitForSelector('dialog >> text=Ya se han subido'); assert.equal(await page.locator('dialog .danger').isDisabled(), true); await page.click('dialog >> .actions >> text=Cerrar'); await page.waitForSelector('.notice', { state: 'detached' });
     assert.deepEqual((await server(page, gid)).map((v) => v.restaurant), ['Casa Buena']);
     await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
   });
@@ -1317,11 +1321,12 @@ await run(async () => {
     await page.context().setOffline(true);
     await plus(page); await fill(page, 'Casa Media'); await finish(page, 'Wanda'); await seen(page);
     // Sin edición a medias no se menciona.
-    await page.click('.notice >> text=Descartar'); await page.waitForSelector('text=¿Descartar tus cambios?'); assert.equal(await page.locator(warns).count(), 0); await page.click('text=Conservar');
+    await page.waitForTimeout(450);
+    await page.click('.actions.end >> text=Descartar'); await page.waitForSelector('text=¿Descartar tus cambios?'); assert.equal(await page.locator(warns).count(), 0); await page.click('text=Conservar');
     await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa a Medias'); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador');
-    await page.click('.row >> text=Casa Media'); await page.click('.notice >> text=Descartar'); await page.waitForSelector(warns); await a11y(page, 'descartar con edición');
+    await page.click('.row >> text=Casa Media'); await page.click('.actions.end >> text=Descartar'); await page.waitForSelector(warns); await a11y(page, 'descartar con edición');
     await page.click('text=Conservar'); assert.equal((await local(page)).draft.visit.restaurant, 'Casa a Medias');
-    await page.click('.notice >> text=Descartar'); await page.click('dialog >> text=/^Descartar$/'); await page.waitForSelector('.diary');
+    await page.click('.actions.end >> text=Descartar'); await page.click('dialog >> text=/^Descartar$/'); await page.waitForSelector('.diary');
     assert.deepEqual([await page.locator('.notice.draft').count(), (await local(page)).draft, (await local(page)).pending], [0, null, []]);
     await page.context().setOffline(false); await page.context().close();
   });
@@ -1584,6 +1589,33 @@ await run(async () => {
     for (const p of [page, other, fresh, guest2]) { await p.unrouteAll({ behavior: 'ignoreErrors' }); await p.context().close(); }
   });
 
+  await step('la ficha y la lista no se mueven cuando un aviso llega o se va solo: subida, rechazo y su arreglo', async () => {
+    const { page, gid } = await group('Nerea', 'Sin saltos', [{ id: 'n1', restaurant: 'Casa Repetida' }, { id: 'n2', restaurant: 'Casa Repetida' }]);
+    // Dónde está todo lo que se puede pulsar, menos lo del propio aviso y el último botón, que cambia de nombre sin moverse.
+    const spots = () => page.$$eval('main :is(a, button)', (all) => all.filter((e) => !e.closest('.notice')).map((e) => { const { left, top } = e.getBoundingClientRect(); return [Math.round(left), Math.round(top + scrollY)]; }));
+    const edit = async (name) => { await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', name); for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así'); await page.waitForSelector(`h1 >> text=${name}`); };
+    const settled = () => page.waitForFunction(() => { const { pending, draft } = globalThis.stored(); return !draft && !pending.length; });
+    await page.click('.row >> text=Casa Repetida');
+    let h = await hold(page, 'PUT', '**/visits/*'); await edit('Casa repetida'); await h.waiting(); await page.waitForSelector('text=Guardada en este móvil'); let at = await spots();
+    h.free(); await settled(); await page.waitForSelector('main .notice', { state: 'detached' }); assert.deepEqual(await spots(), at); await page.unrouteAll({ behavior: 'wait' });
+    // Un rechazo que llega con la ficha a la vista.
+    let no; const gate = new Promise((ok) => { no = ok; });
+    await page.route('**/visits/*', async (r) => { if (r.request().method() !== 'PUT') return r.continue(); await gate; return r.fulfill({ status: 409, json: { error: 'Esta visita ha cambiado desde que la abriste' } }); });
+    await edit('Casa Repetida'); await page.waitForSelector('text=Guardada en este móvil'); at = await spots();
+    no(); await page.waitForSelector('text=No se ha podido subir. Esta visita ha cambiado'); assert.deepEqual(await spots(), at); await a11y(page, 'rechazo sobre la ficha');
+    await late(page); await page.waitForSelector('.notice.bad >> text=Guardar la mía'); at = (await spots()).slice(0, -1); await page.unrouteAll({ behavior: 'wait' });
+    await page.click('text=Guardar la mía'); await settled(); await page.waitForSelector('text=No queda nada sin subir'); assert.deepEqual((await spots()).slice(0, at.length), at); await a11y(page, 'hueco del aviso');
+    // En la lista, también donde «Sin subir» no cabe en la misma línea.
+    await page.setViewportSize({ width: 320, height: 700 }); h = await hold(page, 'PUT', '**/visits/*'); await edit('Casa Segunda'); await h.waiting(); await page.click('nav >> text=Sitios'); await page.waitForSelector('.tag >> text=Sin subir'); at = await spots();
+    h.free(); await settled(); await page.waitForSelector('.tag >> text=Sin subir', { state: 'hidden' }); assert.deepEqual(await spots(), at); await page.unrouteAll({ behavior: 'wait' }); await page.click('.row >> text=Casa Segunda');
+    // Y si la rechazan.
+    h = await hold(page, 'PUT', '**/visits/*'); await edit('Casa Tercera'); await h.waiting(); await page.click('nav >> text=Sitios'); await page.waitForSelector('text=Subiendo visitas'); at = await spots();
+    await call(page, 'DELETE', `/groups/${gid}/visits/${(await local(page)).pending[0].visit.id}`); h.free();
+    await page.waitForSelector('text=Hay visitas que no se han podido subir.'); assert.deepEqual(await spots(), at); await a11y(page, 'rechazo sobre la lista'); await shot(page, 'rechazo-lista');
+    await late(page); await page.click('.notice.bad >> text=Casa Tercera'); await page.waitForSelector('text=Esta visita está en la papelera');
+    await page.unrouteAll({ behavior: 'wait' }); await page.context().close();
+  });
+
   await step('al empezar y al acabar una subida, o al irse y volver la red, la lista no se mueve', async () => {
     const { page } = await group('Marga', 'Quieta', [{ id: 'm1', restaurant: 'Casa Quieta' }]), top = () => page.$eval('.diary .row:has-text("Casa Quieta")', (e) => Math.round(e.getBoundingClientRect().top + scrollY));
     const h = await hold(page, 'PUT', '**/visits/*');
@@ -1664,6 +1696,13 @@ await run(async () => {
     await page.route('**/api/invites/sube', (r) => { if (r.request().method() === 'POST') { sent++; return r.fulfill({ json: { groupId: gid } }); } return r.fulfill({ json: { groupId: gid, groupName: 'Con mando', isPublic: false, person: 'Inés', claimable: [], alreadyMember: true, promotes: true } }); });
     await page.goto(`${BASE}/unirse/sube`); await page.waitForSelector('text=pasas también a administrarlo'); await a11y(page, 'invitación de administrar');
     await page.click('text=Administrar el grupo'); await page.waitForURL(`${BASE}/`); assert.equal(sent, 1);
+    // La de otro comensal lo dice antes, y no ofrece administrar.
+    await page.route('**/api/invites/ajena', (r) => r.fulfill({ json: { groupId: gid, groupName: 'Con mando', isPublic: false, person: 'Otra', claimable: [], alreadyMember: true, foreign: true } }));
+    await page.goto(`${BASE}/unirse/ajena`); await page.waitForSelector('text=es de Otra, y aquí eres otra persona'); assert.equal(await page.locator('text=Administrar el grupo').count(), 0); await a11y(page, 'invitación ajena'); await page.click('text="Entrar"'); await page.waitForURL(`${BASE}/`);
+    // Sin nadie más administrando solo se puede borrar el grupo.
+    await page.click('nav >> text=Grupo'); await page.waitForSelector('text=Borrar grupo'); assert.equal(await page.locator('text=Salir del grupo').count(), 0);
+    await page.route(`**/api/groups/${gid}`, async (r) => { const d = await (await r.fetch()).json(); return r.fulfill({ json: { ...d, group: { ...d.group, shared: true } } }); });
+    await page.reload(); await page.click('text=Salir del grupo'); await page.waitForSelector('text=¿Salir de Con mando?'); await a11y(page, 'salir quien administra'); await page.click('text=Cancelar'); assert.equal(await page.locator('text=Borrar grupo').count(), 1);
     await page.route('**/import', (r) => r.fulfill({ json: { people: 0, visits: 0, deleted: ['z1', 'z2'] } }));
     await page.click('nav >> text=Cuenta'); await page.setInputFiles('input[type=file]', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from('{"people":[],"visits":[]}') });
     await visibleToast(page, 'No hay nada nuevo. 2 visitas de la copia se borraron en la app anterior y no vuelven');
