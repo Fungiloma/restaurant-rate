@@ -25,7 +25,7 @@ const SAID: [RegExp, string][] = [
   [/\b(setas|espinacas)\b/g, 'hongos'],
 ];
 /** Dónde empieza la guarnición, que no cambia el plato. */
-const GARNISH = / (?:con|sobre|en (?:su )?(?:salsa|tinta|escabeche)|rellen[oa]s? de|acompanad[oa]s?)(?: |$)/;
+const GARNISH = / (?:con|with|amb|sobre|en (?:su )?(?:salsa|tinta|escabeche)|rellen[oa]s? de|acompanad[oa]s?)(?: |$)/;
 /** Lugares y maneras que pueden ir tras el «de» de un núcleo que engaña. */
 const KNOWN = set(`casa temporada siempre toda dia chef mama autor lujo calidad primera bellota cebo recebo pata bodega jabugo guijuelo trevelez teruel dehesa huelva extremadura salamanca leon burgos avila segovia soria galicia asturias cantabria santander bilbao navarra aragon madrid barcelona valencia sevilla cadiz malaga cordoba granada andalucia mallorca menorca ibiza canarias reserva espana italia japon mexico argentina santiago belem vic parma boda cumpleanos campeonato diseno diez escandalo muerte vicio cine rechupete`);
 const MEXICAN = /\b(mexican[oa]s?|tex mex|baja|ensenada|pastor|pibil|cochinita|carnitas?|birria|quesabirria|barbacoa|suadero|tinga|carne asada|achiote|arrachera|chipotle|jalapenos?|habanero|guacamole|pico de gallo|mole|huitlacoche|nopal(es)?|chicharron|gobernador|dorad[oa]s|res|lengua|totopos)\b/;
@@ -36,7 +36,7 @@ function madeOf(text: string, all = false, fine?: Set<string>) {
   for (const w of text.split(' ')) {
     if (/^(el|las?|los|le|su|mi|nuestr[oa]|tres|cuatro|buen[oa]?)$/.test(w)) { article = true; continue; }
     const kind = KIND.get(stem(w)), of = prev === 'de';
-    if (kind && !fine?.has(stem(w)) && (all || of || (!/^(a|al|alla|y|e|i|o|en|estilo)$/.test(prev) && ([...MEAT, ...SEA, 'dessert', 'fake'].includes(kind))))) kinds.push(kind);
+    if (kind && !fine?.has(stem(w)) && (all || of || (!/^(a|all?|all[aeo]|ai|agli|l|ao|aux?|y|e|i|and|o|en|with|amb|estilo)$/.test(prev) && ([...MEAT, ...SEA, 'dessert', 'fake'].includes(kind))))) kinds.push(kind);
     odd ||= of && !article && !kind && !fine?.has(stem(w)) && !KNOWN.has(stem(w)) && !MEXICAN.test(w) && !/^\d+$/.test(w);
     article = w === 'del'; prev = /^(del?|di|of)$/.test(w) ? 'de' : w;
   }
@@ -71,7 +71,7 @@ const CHEESES = 'quesos?|queixo|idiazabal|cabrales|payoyo|manchego|roquefort|gor
 const GRILL = 'Chuletón y carnes a la brasa';
 export const CURED = 'Jamón y embutidos';
 /** Lo cocinado no es de curados: «Jamón asado», «Chorizo a la sidra», «Ibéricos a la brasa». */
-const HOT = /\b(asad|cocid|brasead|glasead|frit|rebozad|empanad|estofad|guisad|confitad|caramelizad|mechad|rellen|hervid|prensad|batid|hilad|ahumad|rustid|hojaldrad|barnizad|saltead|gratinad|hornead|rosad|encurtid)[oa]s?\b|\b(york|praga|glase|caliente|a (fuego|los|baja)|al (?!corte|estilo)\w+|a la|en (?!lonchas|virutas)\w+|dulce|navideno|de (cordero|ciervo|jabali|jabato|corzo|cabra|cabrito|oveja|ternera|conejo|toro|res))\b|^jamon (y )?(queso|huevos?)\b|con (huevos?|pina|patatas|endivias|guisantes|habas|salsa de ciruelas)\b/;
+const HOT = /\b(asad|cocid|brasead|glasead|frit|rebozad|empanad|estofad|guisad|confitad|caramelizad|mechad|rellen|hervid|prensad|batid|hilad|ahumad|rustid|hojaldrad|barnizad|saltead|gratinad|hornead|rosad|encurtid)[oa]s?\b|\b(york|praga|glase|caliente|a (fuego|los|baja)|al (?!corte|estilo)\w+|a la|alla|en (?!lonchas|virutas)\w+|dulce|navideno|de (cordero|ciervo|jabali|jabato|corzo|cabra|cabrito|oveja|ternera|conejo|toro|res))\b|^jamon (y )?(queso|huevos?)\b|con (huevos?|pina|patatas|endivias|guisantes|habas|salsa de ciruelas)\b/;
 const SAUSAGE = /\b(criollos?|parriller[oa]s?|brasa|parrilla|plancha|horno|sidra|vino|infierno|lentejas|garbanzos)\b/;
 const hot = (text: string) => HOT.test(text) || SAUSAGE.test(text);
 /** Lo que se dice del plato mismo, antes de lo que lleva al lado: «Solomillo curado» y «Rabas de pulpo», pero no «Solomillo al queso curado» ni «Calamares rellenos de gambas». */

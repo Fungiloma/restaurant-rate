@@ -16,13 +16,13 @@ export const set = (text: string) => new Set(text.split(/\s+/).map(stem));
  */
 const SAME = `
   chipiron, txipiron, xipiron | cococha, kokotxa, kokocha, cocotxa | pincho, pintxo, pinxo | chistorra, txistorra, xistorra | txangurro, changurro, xangurro | chuleta, txuleta | chuleton, txuleton | marmitako, marmitaco | anchoa, antxoa, anxova | anchoas, antxoas, anxoves | chorizo, txorizo, chourizo, xorico
-  | bacalao, bakailao, bacalla, bacallau | quisquilla, kiskilla | perrechico, perretxiko, perretxico | chicharro, txitxarro | txaka, chaka, chatka | piperrada, piperade, piperada | porrusalda, purrusalda | goxua, goshua | pantxineta, panchineta | krabarroka, kabrarroka, cabrarroca
+  | bacalao, bakalao, bakailao, bacalla, bacallau | quisquilla, kiskilla | perrechico, perretxiko, perretxico | chicharro, txitxarro | txaka, chaka, chatka | piperrada, piperade, piperada | porrusalda, purrusalda | goxua, goshua | pantxineta, panchineta | krabarroka, kabrarroka, cabrarroca
   | txantxigorri, chanchigorri | txakoli, chacoli | gernika, guernica | ajoarriero, ajo arriero | pil pil, pilpil | ajoblanco, ajo blanco | sanjacobo, san jacobo | ropa vieja, ropavieja | bienmesabe, bien me sabe | albondiga, almondiga
   | alioli, allioli, ali oli, all i oli | all i pebre, allipebre, all pebre | butifarra, botifarra | sobrasada, sobrassada | longaniza, llonganissa | escalivada, escalibada | calcot, calsot | romesco, romescu | trinxat, trinchat | fricando, fricandeau | ensaimada, ensaymada | xuixo, chuixo, xuxo | churro, xurro
   | rovellon, robellon | tumbet, tombet | rossejat, rosejat | esgarraet, esgarrat | senyoret, senoret, senorito | a banda, abanda | pan tumaca, pantumaca, pan tumaka, pa amb tomaquet | patatas, patates | bravas, braves | gambas, gambes | sepia, sipia
-  | pulpo, polbo | mejillon, mexillon | queso, queixo | jamon, xamon | pimiento, pemento | navaja, navalla | a la gallega, a galega | gallega, galega | gallego, galego | yogur, yogurt, yoghurt, iogurt | mazapan, marzipan
+  | pulpo, polbo, polpo | mejillon, mexillon | queso, queixo | jamon, xamon | pimiento, pemento | navaja, navalla | a la gallega, a galega | gallega, galega | gallego, galego | yogur, yogurt, yoghurt, iogurt | mazapan, marzipan
   | tartar, tartare | entrecot, entrecote, entrecotte, entrecott | cheesecake, cheese cake | hot dog, hotdog | cheeseburger, cheese burger, cheeseburguer, cheese burguer | smash burger, smashburger, smash burguer, smashburguer | burger, burguer | brownie, browni | bacon, beicon | sandwich, sanguche, sanduche | whisky, whiskey, wiski
-  | roast beef, roastbeef, rosbif | bistec, bistek, biftec | bbq, barbecue, barbeque | rib eye, ribeye | t bone, tbone | coleslaw, cole slaw | milkshake, milk shake | popcorn, pop corn | corn dog, corndog | cupcake, cup cake | plum cake, plumcake | donut, doughnut | bagel, beigel | muffin, mufin | pudin, pudding, puding, budin
+  | roast beef, roastbeef, rosbif | bistec, bistek, biftec | bbq, barbecue, barbeque, barbacoa | rib eye, ribeye | t bone, tbone | coleslaw, cole slaw | milkshake, milk shake | popcorn, pop corn | corn dog, corndog | cupcake, cup cake | plum cake, plumcake | donut, doughnut | bagel, beigel | muffin, mufin | pudin, pudding, puding, budin
   | fish and chips, fish chips, fish n chips | mac and cheese, mac cheese, mac n cheese | surf and turf, surf turf | ensalada cesar, caesar salad, cesar salad, ensalada caesar | cesar, caesar | benedict, benedictine, benedictino, benedictina | banoffee, banoffi | toffee, toffe, tofe | cheddar, chedar | ketchup, catsup | poke bowl, pokebowl
   | stroganoff, strogonoff, stroganov, strogonov, stroganof, strogonof | goulash, gulash, gulasch, goulasch | frankfurt, francfort | currywurst, curry wurst | pretzel, bretzel, brezel | borsch, borscht, borsh | strudel, estrudel | chucrut, choucroute
   | crepe, crep, crepa | creme brulee, crema brulee, creme brule, crema brule | croissant, cruasan, croisant, cruasant, croasan | cordon bleu, cordonbleu, cordon blue | bechamel, besamel | foie gras, foiegras, fuagras | ratatouille, ratatuille | vichyssoise, vichysoise, vichissoise, vichisoise | fondue, fondu | raclette, raclet
@@ -46,8 +46,8 @@ const SAME = `
 const FORMS = new Map(SAME.flatMap((group) => group.map((form) => [form, group] as const)));
 const WRITINGS = new RegExp(`\\b(${[...FORMS.keys()].sort((a, b) => b.length - a.length).join('|')})(e?s)?\\b`, 'g');
 const plural = (form: string) => form + (/([lndz]|[^e]r)$/.test(form) ? 'es' : 's');
-/** Con la grafía más usual: lo que decide la familia. */
-export const usual = (text: string) => text.replace(WRITINGS, (_, form: string, many?: string) => { const [first] = FORMS.get(form)!; return form === first ? form + (many ?? '') : many ? plural(first!) : first!; });
+/** Con la grafía más usual: lo que decide la familia. «Barbacoa» se queda: en una mexicana es una carne y no una salsa. */
+export const usual = (text: string) => text.replace(WRITINGS, (_, form: string, many?: string) => { const [first] = FORMS.get(form)!; return form === first || form === 'barbacoa' ? form + (many ?? '') : many ? plural(first!) : first!; });
 const MOST = 64;
 /** El texto y las demás formas de escribirlo. `apart`: la que separa lo que ahí va junto («cheese cake»); cada trozo suelto no es una palabra de ese plato. */
 export const spellings = (text: string) => {
