@@ -1119,3 +1119,14 @@ test('al volver la red no se espera a lo que se quedó pedido: se corta y se emp
   expect(Date.now() - start).toBeLessThan(2000);
   expect([a.get().online, saved.size, saved.get('v1')!.version, puts]).toEqual([true, 1, 1, ['una vez', 'una vez']]);
 });
+
+test('un aviso dura según lo largo que sea', async () => {
+  const a = await tab();
+  vi.useFakeTimers();
+  a.toast('Corto'); vi.advanceTimersByTime(4100);
+  expect(a.get().toast).toBeNull();
+  a.toast('x'.repeat(200)); vi.advanceTimersByTime(9000);
+  expect(a.get().toast).not.toBeNull();
+  vi.advanceTimersByTime(9000);
+  expect(a.get().toast).toBeNull();
+});

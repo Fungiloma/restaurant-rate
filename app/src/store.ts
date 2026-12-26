@@ -203,10 +203,11 @@ export function set(change: Partial<State> | ((s: State) => Partial<State>)) {
   if (state.toast?.text === FULL && allSaved()) state = { ...state, toast: null };
   listeners.forEach((f) => f());
 }
+/** Un aviso largo dura más: hay que poder leerlo. */
 export function toast(text: string) {
   const id = Date.now();
   set({ toast: { text, id } });
-  setTimeout(() => { if (state.toast?.id === id) set({ toast: null }); }, 4000);
+  setTimeout(() => { if (state.toast?.id === id) set({ toast: null }); }, Math.max(4000, text.length * 65));
 }
 /**
  * Ejecuta una acción y muestra su error, si lo hay. Los del navegador están en inglés y no dicen nada a quien usa la app.
@@ -403,11 +404,14 @@ async function upload(p: Pending, cut?: AbortSignal): Promise<{ v: Saved; all: b
   set({ uploading: p.key });
   const put = (visit: VisitInput) => api<Saved>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion }, cut);
   try {
-    const v = await put(p.visit), lost = p.previous?.at(-1);
+    const v = await put(p.visit);
     // Lo mismo que ya había: se ha deshecho una edición cuya respuesta se perdió, y que aún podría llegar y taparlo. Se guarda antes, y encima lo de ahora.
-    if (!lost || v.mine === undefined || (v.mine && v.version === p.baseVersion + 1)) return { v, all: true };
-    const now = await put(lost).catch((x: unknown) => { if (transient(x) || (x as ApiError).status === 401) throw x; return v; });
-    return now.version > v.version ? { v: now, all: false } : { v, all: true };
+    // Se prueba con todas: las que son iguales a lo de ahora no cambian nada, y otra puede haber llegado mientras tanto. Si ninguna entra, es que ya no puede.
+    if (v.mine !== undefined) for (const lost of [...p.previous ?? []].reverse()) {
+      const now = await put(lost).catch((x: unknown) => { if (transient(x) || (x as ApiError).status === 401) throw x; return v; });
+      if (now.version > v.version) return { v: now, all: false };
+    }
+    return { v, all: true };
   } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 409) throw e;
     // El choque puede ser con una subida anterior de este móvil, si se perdió la respuesta. Repetirla lo aclara sin cambiar nada: el servidor
