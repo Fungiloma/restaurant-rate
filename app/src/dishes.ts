@@ -2,7 +2,7 @@ import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { plateScore } from '../shared/scoring.ts';
 import { byScore, mean, norm, placeKey } from './lib.ts';
 import { clean, core, type Course, CURED, FAMILIES, familiesOf, plain, RICE } from './families.ts';
-import { spell, stem as root } from './foods.ts';
+import { spell, spellings, stem as root } from './foods.ts';
 import { proper, WRITTEN } from './typos.ts';
 
 export interface Dish { key: string; name: string; score: number; visit: Visit; families: string[]; /** Visitas de las que es la media. */ visits: number }
@@ -38,7 +38,7 @@ export function familiesIn(all: Dish[]) {
 /** Una familia guardada con el nombre que tenía antes. */
 export const currentFamily = (label: string) => (label === 'Arroces' ? RICE : label === 'Jamón y cecina' ? CURED : label);
 
-/** Al buscar, una misma forma también para las grafías que en el nombre del plato no hace falta juntar. */
+/** Al buscar, también lo que se escribe mal al empezar una palabra. */
 const stem = (w: string) => root(spell(w));
 const EMPTY = 'a al con da de del di e el en la las los o por su un una unas unos y'.split(' ');
 /** Las palabras que dicen algo; si no hay ninguna, todas. */
@@ -47,48 +47,72 @@ const phrase = (ws: string[]) => ` ${ws.map(stem).join(' ')} `;
 
 /** Lo que nombra una familia entera: su propio nombre, que es el de su botón, cada uno de los dos si tiene dos («Jamón y embutidos») y estos otros. Lo más concreto («paella», «solomillo») no está: se busca tal cual. */
 const NAMES = [['jamon y cecina', CURED], ...[...new Set(FAMILIES.map(({ label }) => label)), 'Carbonara', 'Curry'].flatMap((l) => [...new Set([l, ...l.split(' y ')])].map((name) => [name, l])),
-  ['cecina', CURED], ['charcuteria', CURED], ['burger', 'Hamburguesas'], ['🍔', 'Hamburguesas'], ['cheesecake', 'Tarta de queso'], ['tarta', 'Otras tartas', 'Tarta de queso'], ['pastel', 'Otras tartas', 'Tarta de queso'], ['tortilla española', 'Tortilla de patata'], ['bravas', 'Patatas bravas'], ['ribs', 'Costillas'], ['wings', 'Alitas']].map(([name, ...labels]) => ({ name: phrase(words(clean(name!))), labels }));
+  ['cecina', CURED], ['charcuteria', CURED], ['burger', 'Hamburguesas'], ['🍔', 'Hamburguesas'], ['cheesecake', 'Tarta de queso'], ['tarta', 'Otras tartas', 'Tarta de queso'], ['pastel', 'Otras tartas', 'Tarta de queso'], ['tortilla española', 'Tortilla de patata'], ['bravas', 'Patatas bravas'], ['ribs', 'Costillas'], ['wings', 'Alitas']].flatMap(([name, ...labels]) => {
+  const is = phrase(words(clean(name!)));
+  // «Gambes» también, pero no si es el principio de otro: «gamb» aún se está escribiendo.
+  return spellings(clean(name!)).map(({ text }) => phrase(words(text))).filter((n) => n === is || !is.startsWith(n.trimEnd())).map((name) => ({ name, labels }));
+});
 
 type Item = ReturnType<typeof prepare>;
-const prepare = (d: Dish) => { const written = plain(d.name).split(' '), text = clean(d.name), raw = text.split(' '); return { d, text: ` ${text}`, said: phrase(words(text)), written, raw, starts: [...new Set([text, core(text)])].flatMap((t) => { const all = t.split(' '), full = words(t); return [{ all, stems: all.map(stem) }, { all: full, stems: full.map(stem), full: true }]; }), stems: raw.map(stem), place: plain(d.visit.restaurant).split(' ') }; };
+/** Un plato se busca por cualquiera de sus grafías: cada una es una forma de `forms`. */
+const prepare = (d: Dish) => {
+  const forms = spellings(clean(d.name)).map(({ text, apart }) => {
+    const raw = text.split(' ');
+    return { text: ` ${text}`, apart, said: phrase(words(text)), raw, stems: raw.map(stem), starts: [...new Set([text, core(text)])].flatMap((t) => { const all = t.split(' '), full = words(t); return [{ all, stems: all.map(stem) }, { all: full, stems: full.map(stem), full: true }]; }) };
+  });
+  return { d, forms, written: plain(d.name).split(' '), raw: forms.flatMap((f) => f.raw), place: plain(d.visit.restaurant).split(' ') };
+};
 /** Se prepara una vez por plato, no en cada letra que se escribe. */
 const ready = new WeakMap<Dish, Item>();
 const read = (d: Dish) => { let it = ready.get(d); if (!it) ready.set(d, it = prepare(d)); return it; };
 /** `led`: de `hits`, los que empiezan por lo buscado. */
 interface Found { hits: Dish[]; also: Dish[]; led: Dish[] }
 
-const prepared = (q: string) => ({ q, x: stem(q), partial: spell(q) });
+const prepared = (q: string) => ({ q, x: stem(q), partial: spell(q), con: false });
 /** Lo que se pregunta, preparado una vez para todos los platos. */
 const ask = (text: string) => {
   const head = phrase(words(core(text))), family = NAMES.find(({ name }) => head.startsWith(name));
-  const asked = words(text).map(prepared);
+  // «Con cebolla» no es la cebolla de «sin cebolla».
+  const having = / con (.+?)(?= sin |$)/.exec(text)?.[1]!.split(' ') ?? [], asked = words(text).map((q) => ({ ...prepared(q), con: having.includes(q) }));
   return { text, family, asked, said: phrase(words(text)), rest: asked.filter(({ q, x }) => !family?.name.includes(` ${x} `) && !(family && EMPTY.includes(q))) };
 };
-type Asked = ReturnType<typeof ask>['asked'][number];
+type Asked = ReturnType<typeof prepared>;
+const NONE = 9, MISS = { at: NONE, loose: NONE, apart: '', exact: false, full: false, sure: true };
 function find(list: Item[], { text, family, asked, rest, said: phrased }: ReturnType<typeof ask>): Found {
   /** Empieza por lo escrito, palabra a palabra y con la última quizá a medias, contando o no las que no dicen nada («solomillo d»). */
-  const opens = ({ all, stems }: Item['starts'][number], typed: Asked[]) => typed.every(({ q, x, partial }, i) => all[i] !== undefined && (all[i]!.startsWith(q) || stems[i] === x || stems[i]!.startsWith(partial)));
+  const opens = ({ all, stems }: Item['forms'][number]['starts'][number], typed: Asked[]) => typed.every(({ q, x, partial }, i) => all[i] !== undefined && (all[i]!.startsWith(q) || stems[i] === x || stems[i]!.startsWith(partial)));
   const typed = text.split(' ').map(prepared), half = typed.length > 1 && EMPTY.some((w) => w.startsWith(typed.at(-1)!.q)) ? typed.slice(0, -1) : typed;
-  const ranked = list.map(({ d, text: name, said, raw, stems, starts }) => {
-    // «cone» no es «con», ni «verd» es «verde», ni «pat» el singular de «patés», ni «smashe» es «smash»: aún se está escribiendo.
-    const cut = (q: string, w: string) => w === `${q}e` || q === `${w}e` || (w === `${q}es` && !/[aeiou][nlrdzsj]$/.test(q)) || (w !== q && EMPTY.includes(w));
-    const whole = ({ x, partial }: Asked) => stems.some((w, i) => (w === x && !cut(partial, spell(raw[i]!))) || (x === 'maki' && w.endsWith(x)));
-    const begun = (a: Asked) => whole(a) || raw.some((w, i) => w.startsWith(a.q) || stems[i]!.startsWith(a.partial));
-    const of = family?.labels.some((l) => d.families.includes(l)), written = name.includes(` ${text}`), all = asked.every(begun);
-    // Con la familia abierta, lo de fuera tiene que llevarlo escrito seguido: «Tarta de zanahoria con crema de queso» no es «tarta de queso».
-    const order = [of && rest.every(whole), family ? said.includes(phrased) : asked.every(whole), of && rest.every(begun), written || (!family && all), all];
-    return { d, at: order.indexOf(true), exact: said === phrased, full: asked.every(whole), starts };
-  }).filter((x) => x.at >= 0), best = Math.min(...ranked.map((x) => x.at));
+  // «cone» no es «con», ni «verd» es «verde», ni «pat» el singular de «patés», ni «smashe» es «smash»: aún se está escribiendo.
+  const cut = (q: string, w: string) => w === `${q}e` || q === `${w}e` || (w === `${q}es` && !/[aeiou][nlrdzsj]$/.test(q)) || (w !== q && EMPTY.includes(w));
+  const seen = list.map(({ d, forms }) => {
+    const of = family?.labels.some((l) => d.families.includes(l)), each = forms.map(({ text: name, apart, said, raw, stems, starts }) => {
+      const whole = ({ x, partial, con }: Asked) => stems.some((w, i) => ((w === x && !cut(partial, spell(raw[i]!))) || (x === 'maki' && w.endsWith(x))) && !(con && raw[i - 1] === 'sin'));
+      const begun = (a: Asked) => raw.some((w, i) => (w.startsWith(a.q) || stems[i]!.startsWith(a.partial)) && !(a.con && raw[i - 1] === 'sin')) || whole(a);
+      const written = name.includes(` ${text}`), all = asked.every(begun);
+      if (!of && !written && !all) return MISS;
+      const full = asked.every(whole);
+      // Con la familia abierta, lo de fuera tiene que llevarlo escrito seguido: «Tarta de zanahoria con crema de queso» no es «tarta de queso».
+      const rank = (sure: boolean) => { const at = [of && sure && rest.every(whole), family ? said.includes(phrased) : sure && full, of && rest.every(begun), written || (!family && all), all].indexOf(true); return at < 0 ? NONE : at; };
+      const sure = !apart || text.includes(apart), at = rank(sure);
+      return { at, loose: sure ? at : rank(true), apart, exact: said === phrased, full, sure };
+    });
+    return { d, forms, each, at: Math.min(...each.map((f) => f.at)), exact: each.some((f) => f.exact), full: each.some((f) => f.sure && f.full) };
+  }).filter((x) => x.at < NONE), best = Math.min(...seen.map((x) => x.at));
+  // «Cheese» es una palabra entera de «Cheese cake». Si hay uno escrito así vale también para «Cheesecake»; si no, dejaría fuera «Cheeseburger».
+  const known = new Map<string, boolean>(), apart = (part: string) => { let is = known.get(part); if (is === undefined) known.set(part, is = seen.some((x) => x.at === best && x.forms.some((f) => !f.apart && f.text.includes(` ${part}`)))); return is; };
+  const ranked = seen.map((x) => { const as = x.each.find((f) => !f.sure && f.loose <= best && apart(f.apart)); return as ? { ...x, at: best, full: x.full || as.full } : x; });
   // Si solo se ha escrito el nombre de una familia y no hay ninguno, unas croquetas de jamón no compiten por el mejor jamón.
   const none = !!family && !rest.length && best > 0 && ranked.some((x) => x.full), first = (x: (typeof ranked)[number]) => (x.at === best && !none) || x.exact;
-  return { hits: ranked.filter(first).map((x) => x.d), also: ranked.filter((x) => !first(x) && x.at < 4 && (best > 1 || x.full)).map((x) => x.d), led: ranked.filter((x) => first(x) && (x.exact || family || x.starts.some((s) => (s.full ? opens(s, asked) : opens(s, typed) || opens(s, half))))).map((x) => x.d) };
+  return { hits: ranked.filter(first).map((x) => x.d), also: ranked.filter((x) => !first(x) && x.at < 4 && (best > 1 || x.full)).map((x) => x.d), led: ranked.filter((x) => first(x) && (x.exact || family || x.forms.some(({ starts }) => starts.some((s) => (s.full ? opens(s, asked) : opens(s, typed) || opens(s, half)))))).map((x) => x.d) };
 }
 /** Si hay platos que empiezan por lo buscado, son los que compiten: «Tacos de solomillo» no le quita el puesto a un solomillo. Si no hay ninguno, todos. */
 const compete = ({ hits, also, led }: Found) => (led.length ? { hits: led, also: [...also, ...hits.filter((d) => !led.includes(d))] } : { hits, also });
 /** Dice algo del plato: ni «ración» ni lo que se queda en «brocheta de» o en «de» lo dicen. */
 const says = (ws: string[]) => !ws.every((w) => EMPTY.includes(w) || /^(medi[oa]|racion(es)?|porcion(es)?|trozos?|tapas?|platos?|\d+)$/.test(w)) && !(EMPTY.includes(ws.at(-1)!) && words(core(`${ws.join(' ')} x`)).length === 1);
+/** Cuánto se pide, que no es parte del plato. Lo demás de `LEAD` sí lo es al buscar: «tres leches», «aros de cebolla» o «brocheta de pollo» son otra cosa sin su primera palabra. */
+const AMOUNT = /^((\d+|una?s?|dos|tres|cuatro) )?((medi[oa]|1 2|racion(es)?|porcion(es)?|trozos?|tapas?)( de)? |platos? de )+(?=\S)/;
 /** Sin resultados se prueba sin cantidades («ración de croquetas») y sin el «de» a medio escribir («pizza d»), si aún queda algo. */
-const tries = (text: string) => { const cut = text.lastIndexOf(' '); return [...new Set([text, core(text), ...(EMPTY.some((w) => w.startsWith(text.slice(cut + 1))) ? [text.slice(0, Math.max(0, cut))] : [])])].filter((t) => t && (t === text || !t.split(' ').every((w) => EMPTY.includes(w)))).map(ask); };
+const tries = (text: string) => { const cut = text.lastIndexOf(' '); return [...new Set([text, text.replace(AMOUNT, ''), ...(EMPTY.some((w) => w.startsWith(text.slice(cut + 1))) ? [text.slice(0, Math.max(0, cut))] : [])])].filter((t) => t && (t === text || !t.split(' ').every((w) => EMPTY.includes(w)))).map(ask); };
 function seek(list: Item[], asks: ReturnType<typeof tries>): Found | null {
   for (const t of asks) { const found = find(list, t); if (found?.hits.length || found?.also.length) return found; }
   return null;

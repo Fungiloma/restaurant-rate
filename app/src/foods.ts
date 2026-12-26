@@ -2,15 +2,62 @@
 /** «Lasagna» y «lasagne» son lasaña, y «gnocchi», ñoquis: aquí, sin tilde ni eñe, «lasana» y «noqui». Vale a medio escribir desde que no puede ser otra palabra. */
 const italian = (w: string) => w.replace(/^lass?agn?(?=[aei]|$)/, 'lasan').replace(/^lasan[ae]s?$/, 'lasana').replace(/^(gno(c+h?|k|qu?)i?|nocchi?|nochi|noki)s?$/, 'noqui');
 /** «Kroketas», «crocketas», «cocretas», «hamburgesa», «guiozas», «lassaña», «wantun»: también vale para una palabra a medio escribir. */
-export const spell = (w: string) => w.replace(/^([ck]ro(qu|ck|k)|cocr)(?=e|$)/, 'croqu').replace(/^h?a[mn]b(?=u|$)/, 'hamb').replace(/^hamburge(?!r)/, 'hamburgue').replace(/^(gu?i|gy)o(?=[sz]|$)/, 'gyo').replace(/^gyos/, 'gyoz').replace(/^lass+(?=a|$)/, 'las').replace(/^w[ao]n(?=t|$)/, 'won').replace(/^wont[au]/, 'wonto').replace(/^(lass?ag|gno|noc|nok).*$/, italian)
-  // Las dos grafías de un mismo plato: «entrecot» y «entrecôte», «margarita», «cuscús», «musaka», «cruasán», «tajín», «crep» y «pincho».
-  .replace(/^entrecot+e?(?=s?$)/, 'entrecot').replace(/^margh?e(?=r|$)/, 'marga').replace(/^margh$/, 'marg').replace(/^cous(?=c|$)(co?)?u?/, (_, c) => `cus${c ? c[1] ? 'cu' : 'c' : ''}`).replace(/^m(o?u)ss?a(?=k|$)/, 'musa').replace(/^crois+/, 'cruas').replace(/^croi$/, 'crua').replace(/^(cruasan)t/, '$1').replace(/^ta[gj]i(n|$)e?(?=s?$)/, 'taji$1').replace(/^crepe(?=s?$)/, 'crep').replace(/^pintx/, 'pinch');
+export const spell = (w: string) => w.replace(/^([ck]ro(qu|ck|k)|cocr)(?=e|$)/, 'croqu').replace(/^h?a[mn]b(?=u|$)/, 'hamb').replace(/^hamburge(?!r)/, 'hamburgue').replace(/^(gu?i|gy)o(?=[sz]|$)/, 'gyo').replace(/^gyos/, 'gyoz').replace(/^lass+(?=a|$)/, 'las').replace(/^w[ao]n(?=t|$)/, 'won').replace(/^wont[au]/, 'wonto').replace(/^(lass?ag|gno|noc|nok).*$/, italian);
 /** Una misma forma para singular y plural, y para las grafías más corrientes. */
 export const stem = (w: string) => {
   const x = italian(w).replace(/^macarr?ones$/, 'macarron').replace(/^e?spar?gh?u?ett?i/, 'espagueti').replace(/^txul/, 'chul').replace(/^arros$/, 'arroz').replace(/^nigu/, 'nig').replace(/^papas?$/, 'patata').replace(/^papp/, 'pap').replace(/^([ck]ro(qu|ck|k)|cocr)et[ae]?s?$/, 'croqueta').replace(/^burgu/, 'burg').replace(/^h?a[mn]burgu?es/, 'hamburgues').replace(/^(gu?i|gy)o[sz]a/, 'gyoza').replace(/^lass+a/, 'lasa').replace(/^w[ao]nt[aou]n/, 'wonton').replace(/^pha[dt]$/, 'pad').replace(/makis?$/, 'maki');
   return x.length > 3 ? x.replace(/s$/, '').replace(/^(...+)e$/, '$1').replace(/c$/, 'z') : x;
 };
 export const set = (text: string) => new Set(text.split(/\s+/).map(stem));
+
+/**
+ * Los nombres que se escriben bien de varias maneras, para que se encuentren entre sí al buscar (`spellings`) y vayan a la misma familia (`usual`). Un grupo entre barras, sin tildes y en singular si el plural es regular.
+ * La primera grafía es la que conoce `src/families.ts`. No son erratas (esas, en `src/typos.ts`) ni traducciones, y no basta con que dos cosas se parezcan: «macarrones» y «macarons» son dos platos.
+ */
+const SAME = `
+  chipiron, txipiron, xipiron | cococha, kokotxa, kokocha, cocotxa | pincho, pintxo, pinxo | chistorra, txistorra, xistorra | txangurro, changurro, xangurro | chuleta, txuleta | chuleton, txuleton | marmitako, marmitaco | anchoa, antxoa, anxova | anchoas, antxoas, anxoves | chorizo, txorizo, chourizo, xorico
+  | bacalao, bakailao, bacalla, bacallau | quisquilla, kiskilla | perrechico, perretxiko, perretxico | chicharro, txitxarro | txaka, chaka, chatka | piperrada, piperade, piperada | porrusalda, purrusalda | goxua, goshua | pantxineta, panchineta | krabarroka, kabrarroka, cabrarroca
+  | txantxigorri, chanchigorri | txakoli, chacoli | gernika, guernica | ajoarriero, ajo arriero | pil pil, pilpil | ajoblanco, ajo blanco | sanjacobo, san jacobo | ropa vieja, ropavieja | bienmesabe, bien me sabe | albondiga, almondiga
+  | alioli, allioli, ali oli, all i oli | all i pebre, allipebre, all pebre | butifarra, botifarra | sobrasada, sobrassada | longaniza, llonganissa | escalivada, escalibada | calcot, calsot | romesco, romescu | trinxat, trinchat | fricando, fricandeau | ensaimada, ensaymada | xuixo, chuixo, xuxo | churro, xurro
+  | rovellon, robellon | tumbet, tombet | rossejat, rosejat | esgarraet, esgarrat | senyoret, senoret, senorito | a banda, abanda | pan tumaca, pantumaca, pan tumaka, pa amb tomaquet | patatas, patates | bravas, braves | gambas, gambes | sepia, sipia
+  | pulpo, polbo | mejillon, mexillon | queso, queixo | jamon, xamon | pimiento, pemento | navaja, navalla | a la gallega, a galega | gallega, galega | gallego, galego | yogur, yogurt, yoghurt, iogurt | mazapan, marzipan
+  | tartar, tartare | entrecot, entrecote, entrecotte, entrecott | cheesecake, cheese cake | hot dog, hotdog | cheeseburger, cheese burger, cheeseburguer, cheese burguer | smash burger, smashburger, smash burguer, smashburguer | burger, burguer | brownie, browni | bacon, beicon | sandwich, sanguche, sanduche | whisky, whiskey, wiski
+  | roast beef, roastbeef, rosbif | bistec, bistek, biftec | bbq, barbecue, barbeque | rib eye, ribeye | t bone, tbone | coleslaw, cole slaw | milkshake, milk shake | popcorn, pop corn | corn dog, corndog | cupcake, cup cake | plum cake, plumcake | donut, doughnut | bagel, beigel | muffin, mufin | pudin, pudding, puding, budin
+  | fish and chips, fish chips, fish n chips | mac and cheese, mac cheese, mac n cheese | surf and turf, surf turf | ensalada cesar, caesar salad, cesar salad, ensalada caesar | cesar, caesar | benedict, benedictine, benedictino, benedictina | banoffee, banoffi | toffee, toffe, tofe | cheddar, chedar | ketchup, catsup | poke bowl, pokebowl
+  | stroganoff, strogonoff, stroganov, strogonov, stroganof, strogonof | goulash, gulash, gulasch, goulasch | frankfurt, francfort | currywurst, curry wurst | pretzel, bretzel, brezel | borsch, borscht, borsh | strudel, estrudel | chucrut, choucroute
+  | crepe, crep, crepa | creme brulee, crema brulee, creme brule, crema brule | croissant, cruasan, croisant, cruasant, croasan | cordon bleu, cordonbleu, cordon blue | bechamel, besamel | foie gras, foiegras, fuagras | ratatouille, ratatuille | vichyssoise, vichysoise, vichissoise, vichisoise | fondue, fondu | raclette, raclet
+  | souffle, soufle, sufle | profiterol, profiterole | coulant, culant, coulan | chateaubriand, chateaubrian, chatobrian | gratin, graten | papillote, papillot | bullabesa, bouillabaisse | bourguignon, bourguignonne, bourguignone, borgonona | croque monsieur, croquemonsieur, croc monsieur | croque madame, croquemadame
+  | tarta tatin, tarte tatin | meuniere, menier, meunier, munier | milhoja, mil hoja, mille feuille, millefeuille | gofre, gaufre | chantilly, chantilli | vinagreta, vinaigrette | champinon, champignon | brioche, briox | cassoulet, casulet
+  | panna cotta, pannacotta, panacotta, pana cotta, pannacota, panacota, pana cota, panna cota | tiramisu, tirami su | margarita, margherita, margerita, marguerita | espagueti, spaghetti, spaguetti, spagueti, spagetti | canelones, cannelloni, caneloni, canneloni, canelons, canalones | canelon, canalon | pappardelle, papardelle, pappardele, papardele
+  | tagliatelle, tagliatele, tagliattelle, tallatelle, tagliatelli | fettuccine, fettucine, fetuccine, fettuccini, fettucini, fetuccini, fetuchini, fettuchini | linguine, linguini | orecchiette, orechiette | rigatoni, rigattoni | bucatini, bucattini | fusilli, fusili | farfalle, farfale | tortellini, tortelini
+  | noqui, gnocchi | bolonesa, bolognesa, bolognese | parmesano, parmigiano | parmigiana, parmesana, parmegiana | napolitana, napoletana | arrabbiata, arrabiata, arrabiatta, arrabbiatta | amatriciana, matriciana | puttanesca, putanesca | capricciosa, caprichosa, capriciosa | diavola, diabola | cacio e pepe, cacio pepe | aglio e olio, aglio olio | frutti di mare, fruti di mare | funghi, fungi
+  | focaccia, focacha, focacia, foccacia | carpaccio, carpacho, carpacio | mozzarella, mozarela, mozarella, mozzarela | pepperoni, peperoni | prosciutto, prosciuto | panceta, pancetta | salami, salame | mortadela, mortadella | bresaola, bressaola | ossobuco, osobuco, osso buco, ossobucco | vitello tonnato, vitello tonato, vitel tonne, vitel tone | saltimbocca, saltimboca
+  | arancini, arancino, arancine | cannoli, cannolo, canoli | calzone, calzon | bruschetta, bruscheta, brusqueta, brusketa | minestrone, minestron | panettone, panetone, paneton | stracciatella, straciatella, estracciatella, estraciatella | cappuccino, capuchino, capuccino, cappucino | affogato, afogato | semifreddo, semifredo | zabaione, zabaglione, sabayon
+  | nigiri, niguiri | sashimi, sasimi | futomaki, futo maki | hosomaki, hoso maki | uramaki, ura maki | onigiri, oniguiri | shiitake, shitake, siitake | tempura, tenpura | teriyaki, teriyaqui | yakisoba, yaki soba | yakitori, yaki tori | okonomiyaki, okonomi yaki | takoyaki, tako yaki | tonkatsu, ton katsu | karaage, kara age, karague | dorayaki, dora yaki | donburi, domburi
+  | kimchi, kimchee, gimchi, kim chi | bibimbap, bibimbab, bi bim bap | tteokbokki, tteokboki, topokki, tokbokki | gyoza, guioza | wonton, wantan | dim sum, dimsum, dim sun | siu mai, siumai, shumai, shu mai, shaomai, shao mai, siomai, sui mai | har gow, hargow, har gao, hargao, ha kao, hakao, har kao, ha gao | xiao long bao, xiaolongbao, xiaolong bao | jiaozi, jiao zi | chow mein, chowmein | chop suey, chopsuey, chop suei, chop sui
+  | kung pao, kungpao, gong bao, gongbao | mapo tofu, ma po tofu, mapo doufu | pekin, peking | szechuan, sichuan, sechuan, szechwan | hoisin, hoi sin | satay, sate, satai | tom yum, tom yam, tomyum, tomyam | tom kha, tom ka, tomkha | banh mi, bahn mi, banhmi | sriracha, siracha
+  | curry, curri | tikka, tika | masala, massala | tandoori, tandori, tanduri | naan, nan | samosa, somosa, samusa | biryani, biriyani, biriani, briyani | vindaloo, vindalu | korma, kurma | paneer, panir | chapati, chapatti | dal, dahl, daal, dhal
+  | cuscus, couscous, cous cous, cus cus, cuzcuz | kebab, kebap | doner, donner | shawarma, shawerma, shwarma, shoarma, sawarma, chawarma, xauarma | falafel, felafel | hummus, humus, houmous, humous | musaka, moussaka, mousaka, mussaka | tajine, tajin, tagine, tagin, tayin | tabule, tabbouleh, tabouleh, taboule, tabuleh
+  | baba ganoush, babaganoush, baba ganush, babaganush, baba ghanoush, baba ganuj | tahini, tahina, tahine, tahin | labneh, labne | kibbeh, kibbe, kibe | baklava, baclava | lahmacun, lahmajun, lahmayun | halloumi, haloumi, halumi | zaatar, za atar | pastela, bastela | borek, burek | tzatziki, tzatsiki, tsatsiki, tsatziki, zaziki | souvlaki, suvlaki | gyro, yiro | dolmade, dolma
+  | shakshuka, shakshouka, chakchouka, chakchuka | kofta, kefta, kofte, kafta | bulgur, burgul | fattoush, fatoush, fatush | muhammara, muhamara
+  | ceviche, cebiche, seviche, sebiche | picana, picanha | quinoa, quinua, kinoa | feijoada, feixoada | pozole, posole | huitlacoche, cuitlacoche | tamal, tamale | chimichurri, chimi churri, tximitxurri | choripan, chori pan | salchipapa, salchi papa | aguachile, agua chile | chili con carne, chile con carne, chilli con carne | chili, chilli | tex mex, texmex
+  | tres leches, 3 leches | tres delicias, 3 delicias | tres chocolates, 3 chocolates | tres quesos, 3 quesos | cuatro quesos, 4 quesos | cinco quesos, 5 quesos | cuatro estaciones, 4 estaciones
+`.split('|').map((group) => group.split(',').map((form) => form.trim()));
+const FORMS = new Map(SAME.flatMap((group) => group.map((form) => [form, group] as const)));
+const WRITINGS = new RegExp(`\\b(${[...FORMS.keys()].sort((a, b) => b.length - a.length).join('|')})(e?s)?\\b`, 'g');
+const plural = (form: string) => form + (/([lndz]|[^e]r)$/.test(form) ? 'es' : 's');
+/** Con la grafía más usual: lo que decide la familia. */
+export const usual = (text: string) => text.replace(WRITINGS, (_, form: string, many?: string) => { const [first] = FORMS.get(form)!; return form === first ? form + (many ?? '') : many ? plural(first!) : first!; });
+/** El texto y las demás formas de escribirlo. `apart`: la que separa lo que ahí va junto («cheese cake»); cada trozo suelto no es una palabra de ese plato. */
+export const spellings = (text: string) => {
+  let all = [{ text: '', apart: '' }], at = 0;
+  for (const m of text.matchAll(WRITINGS)) {
+    const [is, form, many] = m, before = text.slice(at, m.index);
+    all = all.flatMap((x) => FORMS.get(form!)!.map((f) => ({ text: x.text + before + (f === form ? is : many ? plural(f) : f), apart: f !== form && f.includes(' ') ? f : x.apart })));
+    at = m.index + is.length;
+  }
+  return all.map((x) => ({ ...x, text: x.text + text.slice(at) }));
+};
 
 export type Kind = 'beast' | 'bird' | 'fish' | 'seafood' | 'veg' | 'root' | 'legume' | 'cheese' | 'grain' | 'fruit' | 'sweet' | 'dessert' | 'fake';
 /** Los alimentos por clases. `fake`: lo que imita a otra cosa, o que ni siquiera se come. */
