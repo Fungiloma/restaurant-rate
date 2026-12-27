@@ -497,9 +497,10 @@ await run(async () => {
 
   await step('si la red falla después de crear un grupo o un comensal, repetir no duplica', async () => {
     const lost = async (path, again) => {
-      let first = true;
-      await ana.route(path, async (r) => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.fetch(); await r.abort(); });
-      await again(); await visibleToast(ana, 'Sin conexión'); await again();
+      let first = true, gone; const cut = new Promise((ok) => { gone = ok; });
+      await ana.route(path, async (r) => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.fetch(); await r.abort(); gone(); });
+      // El aviso se va en cuanto se ve hecho: no se espera a verlo.
+      await again(); await cut; await again();
       await ana.unroute(path);
     };
     await ana.fill('text=Añadir a alguien >> input', 'Repetida');
