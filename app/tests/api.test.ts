@@ -1223,3 +1223,55 @@ test('quien administra puede salir si queda otra persona administrando, y nunca 
   const { results } = await db.prepare('SELECT user_id FROM people WHERE group_id = ? AND user_id IS NOT NULL').bind(gid).all();
   expect(results).toHaveLength(1);
 });
+
+test('lo que coincide con el borrado de su propia cuenta responde que no hay sesión, y no un error', async () => {
+  const token = await link(ana, (await newGroup(ana)).gid), forP3 = await invite('member', 'p3');
+  const writes: ((who: Client) => ReturnType<Client>)[] = [
+    (who) => who('POST', '/api/groups', { name: 'Otro' }),
+    (who) => who('POST', `/api/invites/${token}`, {}),
+    (who) => who('POST', `/api/invites/${forP3}`, {}),
+  ];
+  for (const write of writes) {
+    const who = await login('Fugaz');
+    expect(await amid(() => who('DELETE', '/api/me'), () => write(who))).toMatchObject({ status: 401, body: { error: 'Inicia sesión para continuar' } });
+  }
+  // Con visitas: guardar, cambiar, borrar e importar.
+  const v = visit(['p1']);
+  for (const write of [
+    (who: Client) => save(who, 'fundadores', visit(['p1'])), (who: Client) => save(who, 'fundadores', { ...v, note: 'Otra' }, 1), (who: Client) => who('DELETE', `/api/groups/fundadores/visits/${v.id}`),
+    (who: Client) => who('POST', '/api/groups/fundadores/import', { people: [{ id: 'p1', name: 'p1' }], visits: [visit(['p1'])] }),
+  ]) {
+    const who = await login('Fugaz');
+    await db.batch(['visit_history', 'visits'].map((t) => db.prepare(`DELETE FROM ${t}`)));
+    await db.prepare("INSERT INTO memberships (group_id, user_id, role, created_at) SELECT 'fundadores', id, 'member', 1 FROM users WHERE name = 'Fugaz'").run();
+    await save(who, 'fundadores', v);
+    expect((await amid(() => who('DELETE', '/api/me'), () => write(who))).status).toBe(401);
+    expect((await db.prepare('SELECT count(*) AS n FROM visits').first('n'))).toBe(1);
+  }
+  expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
+});
+
+test('dos invitaciones distintas del mismo grupo aceptadas a la vez por la misma cuenta se dan por hechas', async () => {
+  const a = await invite('member', 'p3');
+  await db.prepare("INSERT INTO people (id, group_id, name, created_at) VALUES ('p4', 'fundadores', 'p4', 1)").run();
+  const c = await invite('member', 'p4');
+  expect(await amid(() => bea('POST', `/api/invites/${a}`, {}), () => bea('POST', `/api/invites/${c}`, {}))).toMatchObject({ status: 200, body: { groupId: 'fundadores' } });
+  expect(await db.prepare("SELECT group_concat(id) AS ids FROM people WHERE group_id = 'fundadores' AND user_id = (SELECT id FROM users WHERE name = 'Bea')").first('ids')).toBe('p3');
+  // La otra no se gasta.
+  expect(await db.prepare("SELECT used_at FROM invites WHERE person_id = 'p4'").first('used_at')).toBe(null);
+});
+
+test('un choque de claves que no es ninguno de esos sigue siendo un error inesperado', async () => {
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {}), real = db;
+  for (const text of ['FOREIGN KEY constraint failed', 'UNIQUE constraint failed: people.group_id, people.user_id', 'UNIQUE constraint failed: visits.id']) {
+    db = new Proxy(real, { get: (t, k) => (k === 'batch' ? async () => { throw new Error(text); } : (t as any)[k].bind(t)) });
+    try { expect((await ana('POST', '/api/groups', { name: 'Otro' })).status).toBe(500); } finally { db = real; }
+  }
+  expect(quiet).toHaveBeenCalledTimes(3); quiet.mockRestore();
+});
+
+test('el grupo público no se deja, como en la pantalla', async () => {
+  for (const who of [owner, founder]) expect(await who('POST', '/api/groups/fundadores/leave')).toMatchObject({ status: 403 });
+  expect(await db.prepare("SELECT count(*) AS n FROM memberships WHERE group_id = 'fundadores'").first('n')).toBe(2);
+  expect((await ana('POST', '/api/groups/fundadores/leave')).status).toBe(204);
+});

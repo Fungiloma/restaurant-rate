@@ -11,7 +11,7 @@ import { tidy, TRASH_PAGE } from '../shared/visit.ts';
 import { currentUser, devLogin, devLoginEnabled, finishGoogle, randomToken, sha256, signOut, startGoogle, type User } from './auth.ts';
 
 export interface App {
-  Bindings: { DB: D1Database; ASSETS?: Fetcher; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; DEV_LOGIN?: string };
+  Bindings: { DB: D1Database; ASSETS?: Fetcher; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; DEV_LOGIN?: string; /** Es la repetición de una petición que ha chocado con otra. */ again?: boolean };
   Variables: { user: User | null };
 }
 
@@ -39,8 +39,12 @@ interface VisitRow { id: string; group_id: string; restaurant: string; category:
 
 const app = new Hono<App>();
 
-app.onError((err, c) => {
+/** Otra petición a la vez ha borrado la cuenta de quien escribe, o ya la ha unido al grupo con otra invitación. */
+const CROSSED = /FOREIGN KEY constraint failed|UNIQUE constraint failed: people\.group_id, people\.user_id/;
+app.onError(async (err, c) => {
   if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  // No se ha escrito nada: se repite una vez, y ya responde según lo que hay ahora. Si vuelve a chocar, es que era otra cosa.
+  if (CROSSED.test(err.message) && c.req.method !== 'GET' && !c.env.again) return app.fetch(new Request(c.req.url, { method: c.req.method, headers: c.req.raw.headers, body: await c.req.text() }), { ...c.env, again: true });
   console.error(err);
   return c.json({ error: 'Error inesperado' }, 500);
 });
@@ -236,9 +240,10 @@ app.delete('/api/groups/:gid', async (c) => {
 
 app.post('/api/groups/:gid/leave', async (c) => {
   const user = need(c.var.user), gid = c.req.param('gid'), db = c.env.DB;
-  const role = await db.prepare('SELECT m.role FROM memberships m JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL WHERE m.group_id = ? AND m.user_id = ?').bind(gid, user.id).first<string>('role');
+  const here = await db.prepare('SELECT g.is_public FROM memberships m JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL WHERE m.group_id = ? AND m.user_id = ?').bind(gid, user.id).first<{ is_public: number }>();
   // Quien no está ya ha salido. Es la misma respuesta para un grupo ajeno y para uno que no existe.
-  if (!role) return c.body(null, 204);
+  if (!here) return c.body(null, 204);
+  if (here.is_public) stop(403, 'De este grupo no se puede salir');
   // Quien administra solo sale si queda otra persona administrando. Se mira en la propia escritura: si salen dos a la vez, la segunda se queda.
   const [left] = await db.batch([
     db.prepare("DELETE FROM memberships WHERE group_id = ?1 AND user_id = ?2 AND (role = 'member' OR EXISTS (SELECT 1 FROM memberships WHERE group_id = ?1 AND user_id <> ?2 AND role = 'owner'))").bind(gid, user.id),
