@@ -340,6 +340,8 @@ function keepGroup(s: State, forget = false) {
   const { [id]: _, ...rest } = keptGroups(), all = forget || s.gid === s.me!.groups[0]?.id ? rest : { ...rest, [id]: s.gid };
   try { if (Object.keys(all).length) localStorage.setItem(GROUPS, JSON.stringify(all)); else localStorage.removeItem(GROUPS); } catch { /* Sin sitio, se elige otra vez. */ }
 }
+/** La cuenta con la que esta pestaña eligió su grupo. Al leer lo de otra puede cambiar la de `state` sin que aquí se haya mirado cuál le toca. */
+let account = state.me?.user?.id;
 export async function refreshMe(cut?: AbortSignal) {
   const me = await api<Me>('GET', '/me', undefined, cut);
   const known = new Set(me.groups.map((g) => g.id));
@@ -348,7 +350,8 @@ export async function refreshMe(cut?: AbortSignal) {
     const keep = new Set([...known, ...s.pending.map((p) => p.gid), ...(s.draft ? [s.draft.gid] : [])]);
     const old = s.me?.user?.id, now = me.user?.id;
     if (old !== now) keepGroup(s);
-    const gid = [old !== now && now && keptGroups()[now], s.gid, me.groups[0]?.id].find((id) => id && known.has(id)) || 'fundadores';
+    const gid = [(old !== now || !account) && now && keptGroups()[now], s.gid, me.groups[0]?.id].find((id) => id && known.has(id)) || 'fundadores';
+    account = now;
     return { me, data: Object.fromEntries(Object.entries(s.data).filter(([id]) => keep.has(id))), gid };
   });
 }
@@ -580,7 +583,12 @@ export async function closeAccount(forget: boolean, told: Unsent = state) {
 
 export function startSync() {
   void sync();
-  addEventListener('storage', (e) => { if (!e.key || e.key.startsWith(KEY)) set({}); });
+  addEventListener('storage', (e) => {
+    if (e.key && !e.key.startsWith(KEY)) return;
+    set({});
+    // En otra pestaña se ha entrado, cerrado la sesión, borrado la cuenta o salido del grupo elegido aquí: se pasa a uno que se pueda ver. Lo que ya se estuviera descargando pudo salir antes.
+    if ((state.me?.user && !account) || !state.me?.groups.some((g) => g.id === state.gid)) void Promise.resolve(running).then(syncNow);
+  });
   addEventListener('online', () => { away = false; restart(); syncNow(); });
   addEventListener('offline', () => { away = true; set({ online: false }); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });

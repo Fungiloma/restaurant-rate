@@ -10,7 +10,7 @@ export function Group({ data }: { data: GroupData }) {
   // Repetir tras un fallo de red envía el mismo identificador: no se crea dos veces.
   const [adding, setAdding] = useState({ id: '', name: '' });
   const [share, shareSheet] = useShare('Invitación copiada. Caduca en 14 días.', 'Invitación enviada. Caduca en 14 días.');
-  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; name: string; active: boolean } | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<'leave' | 'delete' | null>(null);
   const [expelling, setExpelling] = useState<Person | null>(null);
@@ -25,6 +25,8 @@ export function Group({ data }: { data: GroupData }) {
   const person = editing && people.find((p) => p.id === editing.id);
   /** Al llegar la respuesta puede haberse abierto ya la ficha de otra persona, o haberse escrito algo más en esta. */
   const done = () => setEditing((now) => (now === editing ? null : now));
+  /** Ocultar a alguien o volver a mostrarlo. Se pide lo que decía el botón al abrir la ficha: si se pierde la respuesta, repetirlo no lo deshace aunque ya esté hecho. */
+  const show = (p: Person, active: boolean) => run(async () => { await api('PUT', `${base}/people/${p.id}/active`, { active }); changed(p.id, { active }); setEditing((now) => (now === editing && now?.name === p.name ? null : now?.id === p.id ? { ...now, active } : now)); });
   const used = (id: string) => data.visits.some((v) => v.diners.includes(id));
   const exit = () => run(async () => {
     await api(leaving === 'delete' ? 'DELETE' : 'POST', leaving === 'delete' ? base : `${base}/leave`);
@@ -43,7 +45,7 @@ export function Group({ data }: { data: GroupData }) {
           <label>Añadir a alguien<input value={adding.name} maxLength={60} placeholder="Nombre" onChange={(e) => setAdding({ id: crypto.randomUUID(), name: e.target.value })} /></label><button className="btn" disabled={busy || !adding.name.trim()}>Añadir</button></form>}
         <ul className="plain">{people.filter((p) => p.active || owner).map((p) => (
           <li key={p.id} data-off={!p.active}><span>{p.name}{p.isMe && <span className="tag">Tú</span>}{!p.active && <span className="tag">Oculto</span>}</span>
-            {owner ? <button className="text-btn" onClick={() => setEditing({ id: p.id, name: p.name })}>Gestionar<span className="sr"> a {p.name}</span></button> : <small>{p.linked ? 'Con cuenta' : ''}</small>}</li>
+            {owner ? <button className="text-btn" onClick={() => setEditing({ id: p.id, name: p.name, active: p.active })}>Gestionar<span className="sr"> a {p.name}</span></button> : <small>{p.linked ? 'Con cuenta' : ''}</small>}</li>
         ))}</ul>
       </section>
 
@@ -56,10 +58,10 @@ export function Group({ data }: { data: GroupData }) {
       {shareSheet}
       {editing && person && <Sheet title={person.name} onClose={() => setEditing(null)}>
         <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', `${base}/people/${editing.id}`, { name: editing.name }); changed(person.id, { name: editing.name.trim() }); done(); }); }}>
-          <label>Nombre<input value={editing.name} maxLength={60} onChange={(e) => setEditing({ id: editing.id, name: e.target.value })} /></label><button className="btn" disabled={busy || !editing.name.trim()}>Guardar</button></form>
+          <label>Nombre<input value={editing.name} maxLength={60} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></label><button className="btn" disabled={busy || !editing.name.trim()}>Guardar</button></form>
         <div className="actions">
-          {!person.linked && person.active && <button className="btn primary" disabled={busy} onClick={() => { void invite(person.id); setEditing(null); }}>Invitar a crear su cuenta</button>}
-          <button className="btn" disabled={busy} onClick={() => run(async () => { await api('PUT', `${base}/people/${person.id}/active`, { active: !person.active }); changed(person.id, { active: !person.active }); if (editing.name === person.name) done(); })}>{person.active ? 'Ocultar al elegir mesa' : 'Volver a mostrar'}</button>
+          {!person.linked && editing.active && <button className="btn primary" disabled={busy} onClick={() => { void invite(person.id); setEditing(null); }}>Invitar a crear su cuenta</button>}
+          <button className="btn" disabled={busy} onClick={() => show(person, !editing.active)}>{editing.active ? 'Ocultar al elegir mesa' : 'Volver a mostrar'}</button>
           {person.linked && !person.isMe && <button className="btn danger" onClick={() => { setExpelling(person); setEditing(null); }}>Expulsar del grupo</button>}
           {!person.linked && !used(person.id) && <button className="btn danger" disabled={busy} onClick={() => run(async () => { await api('DELETE', `${base}/people/${person.id}`); wrote(group.id, ({ people }) => ({ people: people.filter((p) => p.id !== person.id) })); done(); })}>Eliminar</button>}
         </div><p className="hint">Sus notas se conservan siempre.</p></Sheet>}

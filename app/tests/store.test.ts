@@ -1123,6 +1123,21 @@ test('al volver la red no se espera a lo que se quedó pedido: se corta y se emp
   expect([a.get().online, saved.size, saved.get('v1')!.version, puts]).toEqual([true, 1, 1, ['una vez', 'una vez']]);
 });
 
+test('si en otra pestaña se cierra la sesión o se sale del grupo que se está viendo, esta pasa al público, y al volver a entrar, a su grupo', async () => {
+  const a = await tab(), b = await tab(), me = user;
+  a.set({ gid: 'g2' }); b.set({ gid: 'g2' });
+  b.startSync(); await a.sync(); await b.sync();
+  const told = () => on.storage!.forEach((f) => f({ key: KEY })), view = () => [b.get().gid, Object.keys(b.get().data)];
+  told(); expect(view()).toEqual(['g2', expect.arrayContaining(['g2'])]);
+  user = null; groups = ['fundadores']; a.clearLocal(); told();
+  await until(() => !!b.get().data.fundadores); expect(view()).toEqual(['fundadores', ['fundadores']]);
+  user = me; groups = ['fundadores', 'g2']; await a.sync(); told();
+  await until(() => b.get().gid === 'g2'); await b.sync(); expect(view()).toEqual(['g2', expect.arrayContaining(['g2'])]);
+  // Salir del grupo: la otra lo quita de la lista antes de volver a descargarla.
+  groups = ['fundadores']; a.set(({ me }) => ({ me: { ...me!, groups: me!.groups.filter((g) => g.id !== 'g2') } })); told();
+  await until(() => b.get().gid === 'fundadores'); await b.sync(); expect(view()).toEqual(['fundadores', ['fundadores']]);
+});
+
 test('un aviso dura según lo largo que sea', async () => {
   const a = await tab();
   vi.useFakeTimers();

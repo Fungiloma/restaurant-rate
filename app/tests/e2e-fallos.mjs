@@ -1422,6 +1422,12 @@ await run(async () => {
     await lose(page, true, sheet('Dos', '/^Eliminar$/')); await page.click('dialog >> text=/^Eliminar$/'); await remove('Dos').waitFor({ state: 'detached' }); await page.waitForSelector('dialog', { state: 'detached' });
     const expel = (name) => async () => { await sheet(name, 'Expulsar del grupo')(); await page.click('dialog >> text="Expulsar"'); };
     await lose(page, false, expel('Irene')); await page.click('dialog [aria-label=Cerrar]'); await sheet('Irene', 'Ocultar')();
+    // Ocultar llega, y el botón sigue pidiendo ocultar: repetirlo no lo deshace. Al revés, igual.
+    const active = async () => (await call(page, 'GET', `/groups/${gid}`)).body.people.find((p) => p.name === 'Jacobo').active;
+    await lose(page, false, sheet('Jacobo', 'Ocultar')); await page.waitForSelector('li:has-text("Jacobo") >> text=Oculto'); await page.click('dialog >> text=Ocultar al elegir mesa'); await page.waitForSelector('dialog', { state: 'detached' }); assert.equal(await active(), false);
+    await lose(page, false, sheet('Jacobo', 'Volver a mostrar')); await page.waitForSelector('li:has-text("Jacobo") >> text=Oculto', { state: 'detached' }); await page.click('dialog >> text=Volver a mostrar'); await page.waitForSelector('dialog', { state: 'detached' }); assert.equal(await active(), true);
+    // Con el nombre a medias la ficha sigue abierta, y el botón pasa a lo contrario.
+    await page.click('li:has-text("Jacobo") >> text=Gestionar'); await page.fill('dialog input', 'Jacob'); await page.click('dialog >> text=Ocultar al elegir mesa'); await page.waitForSelector('dialog >> text=Volver a mostrar'); assert.equal(await page.inputValue('dialog input'), 'Jacob'); await page.click('dialog >> text=Volver a mostrar'); await page.waitForSelector('dialog >> text=Ocultar al elegir mesa'); assert.equal(await active(), true); await page.click('dialog [aria-label=Cerrar]');
     await lose(page, true, expel('Jacobo')); await page.click('dialog >> text="Expulsar"'); await visibleToast(page, 'Jacobo ya no está en el grupo');
     // Renombrar el grupo, a uno mismo, borrar una visita y ocultar: basta con que se vea lo que hay.
     await lose(page, false, async () => { await page.click('text=Cambiar nombre'); await page.fill('dialog input', 'Encontradas'); await page.click('dialog >> text=Guardar'); }); await page.click('dialog [aria-label=Cerrar]'); await page.waitForSelector('.switcher >> text=Encontradas');
@@ -1630,6 +1636,49 @@ await run(async () => {
   /** Lo que se lee en los avisos, sin los huecos. */
   const said = (page) => page.$$eval('main .notice', (all) => all.filter((e) => !e.hidden).map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean));
   const saysUntil = (page, text, on = true) => page.waitForFunction(([text, on]) => [...document.querySelectorAll('main .notice')].some((e) => !e.hidden && e.innerText.replace(/\s+/g, ' ').includes(text)) === on, [text, on], { timeout: 8000 }).catch(async () => assert.fail(`«${text}» ${on}: ${JSON.stringify(await said(page))}`));
+
+  await step('en ninguna pantalla se mueve nada cuando aparece o se va un aviso que va por encima', async () => {
+    const { page, gid } = await group('Quique', 'Sin baile', [{ id: 'q1', restaurant: 'Casa Baile', starters: [['Croquetas', 8]] }]), net = page.context();
+    const check = async (where) => {
+      const at = await still(page); assert.ok(at.length, where);
+      await net.setOffline(true); await saysUntil(page, 'Sin conexión. Ves'); assert.deepEqual(await still(page), at, `${where}, sin red`);
+      await net.setOffline(false); await saysUntil(page, 'Sin conexión. Ves', false); assert.deepEqual(await still(page), at, `${where}, otra vez con red`);
+    };
+    await page.waitForSelector('.row'); await check('sitios');
+    await page.click('nav >> text=Ranking'); await check('ranking'); await page.click('.filter-btn'); await check('ranking con filtros'); await page.click('text="Platos"'); await page.waitForSelector('.board .row'); await check('platos'); await page.click('text=GeoRanking'); await check('países'); await page.click('.board .row'); await check('ciudades');
+    await page.click('nav >> text=Grupo'); await check('grupo'); await page.click('nav >> text=Cuenta'); await check('cuenta');
+    // Una visita que rechaza el servidor mientras se mira el ranking: el aviso trae un botón.
+    let free; const no = new Promise((ok) => { free = ok; });
+    await page.route('**/visits/*', async (r) => { if (r.request().method() !== 'PUT') return r.continue(); await no; return r.fulfill({ status: 400, json: { error: 'No vale' } }); });
+    await page.goto(`${BASE}/visita/${gid}/Sin baile-q1`); await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa Baila'); for (let i = 0; i < 6; i++) await next(page); await page.waitForSelector('h1 >> text=Casa Baila');
+    await page.click('[aria-label=Volver]'); await page.click('nav >> text=Ranking'); await saysUntil(page, 'Subiendo visitas'); const at = await still(page); free(); await saysUntil(page, 'no se han podido subir'); assert.deepEqual(await still(page), at);
+    await page.unrouteAll({ behavior: 'wait' }); await net.close();
+  });
+
+  await step('con dos ventanas, cerrar la sesión, borrar la cuenta o salir del grupo en una lleva a la otra al grupo público', async () => {
+    const { page, gid } = await group('Rosa', 'Dos ventanas', [{ id: 'r1', restaurant: 'Casa Ventana' }]), { url } = (await call(page, 'POST', `/groups/${gid}/invites`, {})).body, zoe = await device();
+    await login(zoe, 'Zoe', new URL(url).pathname); await zoe.click('text=Unirme como Zoe'); await zoe.waitForSelector('text=Casa Ventana');
+    const other = await zoe.context().newPage(), here = (p, name) => p.waitForSelector(`.switcher >> text=${name}`);
+    await other.goto(BASE); await here(other, 'Dos ventanas'); await other.waitForSelector('text=Casa Ventana');
+    await zoe.click('nav >> text=Grupo'); await zoe.click('text=Salir del grupo'); await zoe.click('dialog >> text="Salir"'); await here(zoe, 'Constitución'); await here(other, 'Constitución'); await other.waitForSelector('.diary');
+    await login(page, 'Rosa'); const two = await page.context().newPage(); await here(page, 'Dos ventanas'); await two.goto(`${BASE}/ranking`); await two.waitForSelector('text=Casa Ventana');
+    await page.click('nav >> text=Cuenta'); await page.click('text=Cerrar sesión'); await page.waitForSelector('text=Constitución'); await here(two, 'Constitución'); await two.waitForSelector('.rank-top'); assert.equal((await local(two)).me.user, null);
+    // Al volver a entrar, las dos recuperan el suyo.
+    await login(page, 'Rosa'); await here(page, 'Dos ventanas'); await here(two, 'Dos ventanas'); await two.waitForSelector('text=Casa Ventana');
+    await page.click('nav >> text=Cuenta'); await page.click('text=Borrar cuenta'); await page.click('dialog >> .danger'); await here(two, 'Constitución'); await two.waitForSelector('.rank-top');
+    await Promise.all([zoe, page].map((p) => p.context().close()));
+  });
+
+  await step('el tipo automático de un plato es el elegido en otra visita al mismo sitio, y no se guarda en esta', async () => {
+    const { page, gid } = await group('Saúl', 'Tipos', [{ id: 's1', restaurant: 'Casa Tipo', starters: [['La Bomba', 8]] }]);
+    const [v] = await server(page, gid), { score: _s, version, createdBy: _c, canEdit: _e, ...rest } = v;
+    assert.equal((await call(page, 'PUT', `/groups/${gid}/visits/${v.id}`, { visit: { ...rest, starters: rest.starters.map((p) => ({ ...p, family: 'Croquetas' })) }, baseVersion: version })).status, 200);
+    await sync(page); await plus(page); await page.fill('text=Nombre >> input', 'Casa Tipo'); await page.press('text=Nombre >> input', 'Tab'); await next(page); await page.click('.chip >> text=Saúl'); await next(page);
+    const type = page.locator('.plate-type select').first(), shown = () => type.evaluate((e) => e.selectedOptions[0].textContent);
+    assert.equal(await shown(), 'Ninguno (automático)'); await page.fill('.plate-name', 'La bomba'); assert.equal(await shown(), 'Croquetas (automático)');
+    await type.selectOption('Tacos'); assert.equal(await type.locator('option').first().textContent(), 'Croquetas (automático)'); await type.selectOption(''); assert.equal(await shown(), 'Croquetas (automático)');
+    assert.ok(!('family' in (await local(page)).draft.visit.starters[0])); await page.context().close();
+  });
 
   await step('al volver a entrar con la sesión caducada no se sigue pidiendo que se inicie', async () => {
     const { page } = await group('Celia', 'De Celia');
