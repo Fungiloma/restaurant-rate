@@ -196,6 +196,24 @@ test('borrar la cuenta conserva las visitas y traspasa el grupo', async () => {
   expect((await founder('GET', `/api/groups/${solo.gid}`)).status).toBe(404);
 });
 
+test('el grupo público no se queda sin quien lo administre, tampoco si se borran dos cuentas a la vez', async () => {
+  const everything = async () => JSON.stringify((await db.batch(TABLES.map((t) => db.prepare(`SELECT * FROM ${t}`)))).map((r) => r.results));
+  const { gid } = await newGroup(owner);
+  await save(owner, 'fundadores', visit(['p1']));
+  const before = await everything();
+  // Hay otro miembro, pero no administra.
+  expect(await owner('DELETE', '/api/me')).toMatchObject({ status: 409, body: { error: expect.stringContaining('nadie más administra') } });
+  expect(await everything()).toBe(before);
+  expect((await owner<Me>('GET', '/api/me')).body.user).not.toBeNull();
+  await db.prepare("UPDATE memberships SET role = 'owner' WHERE group_id = 'fundadores'").run();
+  // La otra persona se borra justo antes de que escriba esta, o las dos a la vez: siempre queda una.
+  expect((await amid(() => founder('DELETE', '/api/me'), () => owner('DELETE', '/api/me'))).status).toBe(409);
+  await ana('POST', `/api/invites/${await invite('owner', 'p3')}`, {});
+  expect((await Promise.all([owner('DELETE', '/api/me'), ana('DELETE', '/api/me')])).map((r) => r.status).sort()).toEqual([204, 409]);
+  expect(await db.prepare("SELECT count(*) AS n FROM memberships WHERE group_id = 'fundadores' AND role = 'owner'").first('n')).toBe(1);
+  expect((await db.prepare('SELECT deleted_at IS NULL AS live FROM groups WHERE id = ?').bind(gid).first('live'))).toBe((await owner<Me>('GET', '/api/me')).body.user ? 1 : 0);
+});
+
 test('el acceso de desarrollo no existe fuera de local', async () => {
   const at = (url: string, env: object) => app.request(url, {}, { DB: db, ...env });
   expect((await at('https://app.example/auth/dev', { DEV_LOGIN: '1' })).status).toBe(404);

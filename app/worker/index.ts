@@ -174,7 +174,10 @@ app.delete('/api/me', async (c) => {
   const db = c.env.DB;
   const now = Date.now();
   await db.batch([
-    // Un grupo no se queda sin administrador: hereda el miembro más antiguo. Si no queda nadie, va a la papelera.
+    // El público no lo hereda nadie: si no lo administra otra persona, esto falla y con ello el lote entero. Se mira en la propia escritura, por si se borran dos cuentas a la vez.
+    db.prepare(`UPDATE memberships SET role = NULL WHERE user_id = ?1 AND role = 'owner' AND group_id IN (SELECT id FROM groups WHERE is_public = 1)
+      AND NOT EXISTS (SELECT 1 FROM memberships x WHERE x.group_id = memberships.group_id AND x.role = 'owner' AND x.user_id <> ?1)`).bind(user.id),
+    // Un grupo privado no se queda sin administrador: hereda el miembro más antiguo. Si no queda nadie, va a la papelera.
     db.prepare(`UPDATE memberships SET role = 'owner' WHERE (group_id, user_id) IN (
       SELECT o.group_id, (SELECT m.user_id FROM memberships m WHERE m.group_id = o.group_id AND m.user_id <> ?1 ORDER BY m.created_at LIMIT 1)
       FROM memberships o WHERE o.user_id = ?1 AND o.role = 'owner'
@@ -187,7 +190,7 @@ app.delete('/api/me', async (c) => {
     db.prepare('DELETE FROM memberships WHERE user_id = ?').bind(user.id),
     db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
     db.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
-  ]);
+  ]).catch((e: Error) => { throw /NOT NULL constraint failed: memberships\.role/.test(e.message) ? new HTTPException(409, { message: 'No se ha borrado nada: nadie más administra el ranking de los fundadores. Podrás borrar tu cuenta cuando también lo administre otra persona' }) : e; });
   await signOut(c);
   return c.body(null, 204);
 });
