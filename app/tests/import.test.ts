@@ -217,7 +217,22 @@ INSERT INTO visits (id, group_id, restaurant, category, city, country, visited_a
   // Lo que se quitó de la copia se avisa y no impide seguir.
   const { sql, out } = run(mixed, '--own-ids=a,nada');
   expect(out).toContain('no están en esta copia. No se usan: nada\n');
-  expect(sql).toBe(sql.replaceAll('nada', ''));
+  // Solo sale en la opción que da el mensaje, que es la primera línea.
+  expect(sql.split('\n').slice(1).join('\n')).not.toContain('nada');
+  // Aparece otro que choca cuando ya se había pasado alguno: la opción los trae todos, y añadida tal cual a lo que ya había vale.
+  await apply(clean); await apply(theirs);
+  const before = ['--own-ids=a,nada', '--own-ids=v1'], why = await apply(run(mixed, ...before).sql).then(() => '', (e: Error) => e.message), [ids] = /^--own-ids=[\w,-]+$/m.exec(why)!;
+  expect(ids.slice(10).split(',').sort()).toEqual(['a', 'b', 'nada', 'v1', 'v2']);
+  await apply(run(mixed, ...before, ids).sql);
+  expect(await all("SELECT group_id, count(*) AS n FROM visits GROUP BY 1 ORDER BY 1")).toEqual([{ group_id: 'ajeno', n: 2 }, { group_id: 'fundadores', n: 2 }]);
+});
+
+test('las listas repetidas se juntan y lo que solo puede ir una vez se dice, en vez de valer lo último', () => {
+  const invited = (...args: string[]) => run(legacy(), ...args).out.match(/^.+(?= \((administra|miembro)\))/gm);
+  expect(invited('--founders=Bea', '--founders=Ana')).toEqual(['Ana', 'Bea']);
+  for (const [name, x] of [['owner', 'Bea'], ['name', 'Otro'], ['fix', 'x.json'], ['base-url', 'https://b.example.com']]) expect(() => run(legacy(), `--${name}=${x}`, `--${name}=${x}`)).toThrow(new RegExp(`Solo puede ir una vez: --${name}\n`));
+  // «--own-ids=a, b»: lo de después del espacio también se perdía.
+  expect(() => run(legacy(), '--own-ids=a,', 'b')).toThrow(/Sobran argumentos: b\./);
 });
 
 test('--replace exige una dirección para las invitaciones, y tiene que valer', () => {

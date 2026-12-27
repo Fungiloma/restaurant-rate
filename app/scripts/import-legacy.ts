@@ -3,6 +3,7 @@
 // --replace vuelve a copiar todo sobre un grupo que ya existe: cambia sus visitas por las de la copia y conserva cuentas, miembros y los demás grupos. Exige --base-url, que es a donde llevan las invitaciones.
 // --accept-changes sigue aunque cambie alguna nota, por ejemplo por «No probó» en un principal individual o por los ajustes de alguien que ya no está en la mesa, que aquí no cuentan. Antes las enseña.
 // Lo que se ha creado o cambiado en la app nueva se pierde: antes de aplicarlo, la consulta del README dice cuánto es. Si algún comensal o visita choca con otro grupo, el SQL se para antes de tocar nada y los nombra todos.
+// Las listas (--founders, --own-ids) se pueden repetir y se juntan; las demás opciones con valor, solo una vez.
 // --own-ids es la salida: a esos comensales y visitas se les da otro identificador, siempre el mismo y el que les daría «Importar copia». Hay que repetirlo en cada copia posterior.
 // --fix corrige datos de una visita: { "<id>": { "city": "…" } }. Se aplica antes de recorrer y validar la visita, y de comparar las notas. Las ciudades que están en la lista toman solas su nombre.
 // La salida contiene datos personales e invitaciones: no se sube al repositorio.
@@ -17,7 +18,15 @@ import { breakdown } from '../shared/scoring.ts';
 import { plateSchema, visitSchema, type Plate } from '../shared/types.ts';
 import { CATEGORIES } from '../shared/visit.ts';
 
-const { values: o, positionals: [input, output] } = parseArgs({ allowPositionals: true, options: { owner: { type: 'string' }, name: { type: 'string', default: 'Constitución' }, founders: { type: 'string', default: '' }, replace: { type: 'boolean', default: false }, 'accept-changes': { type: 'boolean', default: false }, fix: { type: 'string' }, 'own-ids': { type: 'string', default: '' }, 'base-url': { type: 'string' } } });
+const text = { type: 'string', multiple: true } as const, flag = { type: 'boolean', default: false } as const;
+const { values, positionals: [input, output, ...extra] } = parseArgs({ allowPositionals: true, options: { owner: text, name: text, founders: text, replace: flag, 'accept-changes': flag, fix: text, 'own-ids': text, 'base-url': text } });
+// Un espacio detrás de una coma parte la lista en dos.
+if (extra.length) throw new Error(`Sobran argumentos: ${extra.join(' ')}. Si son de una lista, va sin espacios o entre comillas`);
+const twice = (['owner', 'name', 'fix', 'base-url'] as const).filter((k) => (values[k]?.length ?? 0) > 1);
+if (twice.length) throw new Error(`Solo puede ir una vez: ${twice.map((k) => `--${k}`).join(', ')}`);
+/** Las listas, si se repiten, se juntan. */
+const all = (xs: string[] = []) => xs.flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
+const o = { ...values, owner: values.owner?.[0], name: values.name?.[0] ?? 'Constitución', fix: values.fix?.[0], 'base-url': values['base-url']?.[0], founders: all(values.founders), 'own-ids': [...new Set(all(values['own-ids']))] };
 if (!input || !output || !o.owner) throw new Error('Faltan argumentos');
 if (o.replace && !o['base-url']) throw new Error('Con --replace hace falta --base-url: sin ella, las invitaciones llevarían a localhost');
 const base = URL.canParse(o['base-url'] ?? 'http://localhost:8787') ? new URL(o['base-url'] ?? 'http://localhost:8787') : null;
@@ -84,7 +93,7 @@ const undead = rows.filter((r) => Object.hasOwn(db.deleted_visits ?? {}, r.visit
 if (undead.length) console.log(`Visitas que la v3 da por borradas y siguen en la copia: ${undead.length}. Se copian. Si alguna sobra, se quita de "visits" en la copia y se repite el script, o se borra después en la app:\n${undead.join('\n')}`);
 
 // ── Identificadores propios para lo que choca con otro grupo ──
-const G = 'fundadores', ownIds = [...new Set(o['own-ids']!.split(',').map((x) => x.trim()).filter(Boolean))];
+const G = 'fundadores', ownIds = o['own-ids'];
 const unknownIds = ownIds.filter((id) => !rows.some((r) => r.visit.id === id) && !Object.values(db.people).some((p) => p.id === id));
 if (unknownIds.length) console.log(`En --own-ids hay identificadores que no están en esta copia. No se usan: ${unknownIds.join(', ')}`);
 /** El mismo que les daría «Importar copia» (worker/index.ts). */
@@ -114,15 +123,15 @@ const folded = [...'ÁÉÍÓÚÜÑÇÀÈÒÏ'].reduce((e, c) => `replace(${e}, '
 // Al repetir la copia los comensales no se borran: así cada cuenta sigue unida al suyo.
 // Lo que hay que copiar va solo en su línea: wrangler cierra el mensaje con una comilla.
 const sql = [
-  stopIf(`'PARADO: ya son de otro grupo ' || group_concat(what, ', ') || '. Repite el script con esta opción:' || char(10) || '--own-ids=' || group_concat(id, ',') || char(10)`,
+  stopIf(`'PARADO: ya son de otro grupo ' || group_concat(what, ', ') || '. Repite el script con esta opción:' || char(10) || ${q(`--own-ids=${ownIds.map((id) => `${id},`).join('')}`)} || group_concat(id, ',') || char(10)`,
     `(SELECT id, 'el comensal ' || name AS what FROM people WHERE group_id <> ${q(G)} AND id IN ${list(people.map((p) => p.id))} UNION ALL SELECT id, 'la visita a ' || restaurant FROM visits WHERE group_id <> ${q(G)} AND id IN ${list(rows.map((r) => r.visit.id))})`),
   ...(o.replace ? [
   stopIf(`'PARADO: ya hay otros comensales activos con el mismo nombre: ' || group_concat(name, ', ') || '. Cambiales el nombre u ocultalos en la app'`, `people WHERE group_id = ${q(G)} AND deleted_at IS NULL AND id NOT IN ${list(people.map((p) => p.id))} AND ${folded} IN ${list(people.map((p) => fold(p.name)))}`),
-  `UPDATE groups SET name = ${q(o.name!)} WHERE id = ${q(G)};`,
+  `UPDATE groups SET name = ${q(o.name)} WHERE id = ${q(G)};`,
   `UPDATE visits SET version = max(${CLOCK}, 1 + (SELECT max(n) FROM (SELECT version AS n FROM visits WHERE group_id = ${q(G)} UNION ALL SELECT h.version FROM visit_history h JOIN visits v ON v.id = h.visit_id WHERE v.group_id = ${q(G)}))) WHERE group_id = ${q(G)};`,
   `DELETE FROM visit_history WHERE visit_id IN (SELECT id FROM visits WHERE group_id = ${q(G)});`,
   `DELETE FROM invites WHERE group_id = ${q(G)} AND used_at IS NULL;`,
-  ] : [insert('groups', { id: G, name: o.name!, is_public: 1, created_at: now })]),
+  ] : [insert('groups', { id: G, name: o.name, is_public: 1, created_at: now })]),
 ];
 for (const p of people) sql.push(insert('people', { id: p.id, group_id: G, name: p.name, created_at: p.createdAt ?? now }).replace(/;$/, o.replace ? ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL WHERE people.group_id = excluded.group_id;' : ';'));
 const version = { sql: `coalesce((SELECT max(version) FROM visits WHERE group_id = ${q(G)}), ${CLOCK})` };
@@ -148,7 +157,7 @@ const person = (written: string) => {
   return like[0]!;
 };
 // Una por persona. La de administrar va la primera y no se repite como miembro: entrar con esa dejaría el grupo sin nadie que lo administre.
-const owner = person(o.owner), invited = new Set([owner, ...o.founders!.split(',').filter((n) => n.trim()).map(person)]), links: string[] = [];
+const owner = person(o.owner), invited = new Set([owner, ...o.founders.map(person)]), links: string[] = [];
 for (const p of invited) {
   const token = randomBytes(32).toString('base64url');
   sql.push(insert('invites', { token_hash: createHash('sha256').update(token).digest('base64url'), group_id: G, role: p === owner ? 'owner' : 'member', person_id: p.id, expires_at: now + 60 * 86_400_000 }));
