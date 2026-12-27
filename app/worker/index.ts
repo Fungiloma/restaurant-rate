@@ -537,13 +537,17 @@ const insertVisit = (db: D1Database, gid: string, v: VisitInput, userId: string,
     .bind(v.id, gid, ...visitFields(v), userId, now);
 
 /** Guarda cómo ha quedado la visita, solo si la acaba de cambiar esta petición. */
-const history = (db: D1Database, id: string, action: string, userId: string, at: number) =>
-  db.prepare(`INSERT INTO visit_history (visit_id, version, action, user_id, snapshot, at)
-    SELECT id, version, ?2, ?3, json_object('restaurant', restaurant, 'category', category, 'city', city, 'country', country, 'visitedAt', visited_at, 'score', score, 'data', json(data)), ?4
-    FROM visits WHERE id = ?1 AND updated_at = ?4 ON CONFLICT DO NOTHING`).bind(id, action, userId, at);
+const history = (db: D1Database, id: string, action: string, userId: string, at: number, save?: string) =>
+  db.prepare(`INSERT INTO visit_history (visit_id, version, action, user_id, snapshot, at, save)
+    SELECT id, version, ?2, ?3, json_object('restaurant', restaurant, 'category', category, 'city', city, 'country', country, 'visitedAt', visited_at, 'score', score, 'data', json(data)), ?4, ?5
+    FROM visits WHERE id = ?1 AND updated_at = ?4 ON CONFLICT DO NOTHING`).bind(id, action, userId, at, save ?? null);
 
-/** En qué versión, si esta misma cuenta ya guardó justo esto sobre esa y se perdió la respuesta. No cuenta que antes hubiera pasado por la papelera, y lo que haya pasado después no lo convierte en un conflicto. */
-async function landed(db: D1Database, v: VisitInput, baseVersion: number, userId: string) {
+/**
+ * En qué versión entró ya esto, si se perdió la respuesta. Lo que haya pasado después no lo convierte en un conflicto.
+ * Lo dicen los identificadores del guardado (`saves`): dos guardados iguales, hechos en dos móviles, son dos. Una versión anterior de la app no los envía: ahí vale que esta misma cuenta guardara justo esto sobre esa versión, sin contar que antes hubiera pasado por la papelera.
+ */
+async function landed(db: D1Database, v: VisitInput, baseVersion: number, userId: string, saves?: string[]) {
+  if (saves) return await db.prepare('SELECT version FROM visit_history WHERE visit_id = ? AND version > ? AND save IN (SELECT value FROM json_each(?))').bind(v.id, baseVersion, JSON.stringify(saves)).first<number>('version') ?? 0;
   const first = await db.prepare("SELECT version, action, user_id, snapshot FROM visit_history WHERE visit_id = ? AND version > ? AND action NOT IN ('delete', 'restore') ORDER BY version LIMIT 1").bind(v.id, baseVersion).first<{ version: number; action: string; user_id: string | null; snapshot: string }>();
   if (!first || first.action === 'import' || first.user_id !== userId) return 0;
   const { data, ...s } = JSON.parse(first.snapshot), [restaurant, category, , , visitedAt, , mine] = visitFields(v);
@@ -563,7 +567,7 @@ const rowById = (db: D1Database, gid: string, id: string) => db.prepare('SELECT 
 app.put('/api/groups/:gid/visits/:vid', async (c) => {
   const db = c.env.DB;
   const a = await requireMember(db, c.var.user, c.req.param('gid'));
-  const body = parse(z.object({ visit: visitSchema, baseVersion: z.number().int().min(0) }), await json(c));
+  const body = parse(z.object({ visit: visitSchema, baseVersion: z.number().int().min(0), /** El identificador de este guardado, el último, y los de otros del mismo móvil que decían lo mismo. */ saves: z.array(z.string().max(64)).min(1).optional() }), await json(c)), { saves } = body;
   if (body.visit.id !== c.req.param('vid')) stop(400, 'El identificador no coincide');
 
   // Si otra petición a la vez se ha adelantado, se vuelve a mirar: puede ser esta misma visita, repetida.
@@ -573,7 +577,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
     const shown = await cityNames(db, old ? [v, old] : [v]), answer = (r: VisitRow) => toVisit({ ...r, ...shown(r) }, a.user, a);
     if (old) {
       if (old.group_id !== a.group.id) stop(409, 'Ese identificador ya existe');
-      const at = old.deleted_at || old.version !== body.baseVersion + 1 ? await landed(db, v, body.baseVersion, a.user.id) : 0;
+      const at = saves || old.deleted_at || old.version !== body.baseVersion + 1 ? await landed(db, v, body.baseVersion, a.user.id, saves) : 0;
       if (at) {
         const still = !old.deleted_at && await untouched(db, v.id, at, old.version);
         return c.json({ ...answer(old), ...(still ? { still } : { landed: true, at }), ...(old.deleted_at && { deleted: true }) });
@@ -582,8 +586,8 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
       // Elegir el nombre con el que ya se ve la ciudad no es un cambio. Escribirla de otra forma, si no está en la lista, sí.
       const same = sameCity(shown(old), shown(v)) && [old.restaurant, old.category, v.city, v.country, old.visited_at, old.score, old.data].every((x, i) => x === fields[i]);
       if (same) {
-        // Quién guardó esta versión: así el móvil distingue su propia subida, si perdió la respuesta, de un cambio ajeno que coincide.
-        const mine = await db.prepare('SELECT 1 FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ?').bind(v.id, old.version, a.user.id).first();
+        // Quién guardó esta versión: así el móvil distingue su propia subida, si perdió la respuesta, de un cambio ajeno que coincide. Con identificador ya se sabe que no es la suya.
+        const mine = !saves && await db.prepare('SELECT 1 FROM visit_history WHERE visit_id = ? AND version = ? AND user_id = ?').bind(v.id, old.version, a.user.id).first();
         return c.json({ ...answer(old), mine: !!mine });
       }
     }
@@ -595,7 +599,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
       const [r] = await db.batch([
         db.prepare(`UPDATE visits SET restaurant = ?1, category = ?2, city = ?3, country = ?4, visited_at = ?5, score = ?6, data = ?7, version = version + 1, updated_at = ?8 WHERE id = ?9 AND version = ?10 AND deleted_at IS NULL AND ${seated('?7', 'visits.group_id')}`)
           .bind(...fields, now, v.id, old.version),
-        history(db, v.id, 'update', a.user.id, now),
+        history(db, v.id, 'update', a.user.id, now, saves?.at(-1)),
       ]);
       if (!r!.meta.changes) return;
     } else {
@@ -603,7 +607,7 @@ app.put('/api/groups/:gid/visits/:vid', async (c) => {
       if (body.baseVersion) stop(410, 'Esta visita ya no está en el grupo');
       const [r] = await db.batch([
         insertVisit(db, a.group.id, v, a.user.id, now),
-        history(db, v.id, 'create', a.user.id, now),
+        history(db, v.id, 'create', a.user.id, now, saves?.at(-1)),
       ]);
       if (!r!.meta.changes) return;
     }

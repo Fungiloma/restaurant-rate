@@ -12,9 +12,12 @@ export interface Pending {
   key: string; at: number;
   /** La cuenta que la guardó. Falta en lo guardado por versiones anteriores con la sesión caducada. */
   by?: Owner;
+  /** Identifica este guardado: así el servidor lo reconoce si se repite. Falta en lo guardado por versiones anteriores. */
+  save?: string;
   /** Lo guardado antes sobre la misma versión, que quizá se subió sin que llegara la respuesta. */
-  previous?: VisitInput[];
+  previous?: Saving[];
 }
+type Saving = VisitInput & { save?: string };
 export interface Draft {
   by?: Owner; gid: string; visit: VisitInput; baseVersion: number; step: number; kept?: Kept;
   /** Al editar, cómo era la visita. Los borradores de versiones anteriores no lo traen. */
@@ -405,21 +408,26 @@ type Saved = Visit & { mine?: boolean; landed?: boolean; at?: number; deleted?: 
 /** Sube una visita. `all`: el servidor tiene lo último que se guardó y no hay nada más que subir. */
 async function upload(p: Pending, cut?: AbortSignal): Promise<{ v: Saved; all: boolean }> {
   set({ uploading: p.key });
-  const put = (visit: VisitInput) => api<Saved>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion }, cut);
+  const last: Saving = { ...p.visit, save: p.save }, text = ({ save: _, ...visit }: Saving) => JSON.stringify(visit);
+  const put = (x: Saving) => {
+    // Volver a guardar lo mismo no es otra cosa: vale que haya entrado cualquiera de las veces. Si alguna es de una versión anterior, sin identificador, se envía como lo hacía ella.
+    const saves = [...p.previous ?? [], last].filter((y) => text(y) === text(x)).map((y) => y.save), { save: _, ...visit } = x;
+    return api<Saved>('PUT', `/groups/${p.gid}/visits/${p.visit.id}`, { visit, baseVersion: p.baseVersion, ...(saves.every(Boolean) && { saves }) }, cut);
+  };
   try {
-    const v = await put(p.visit);
+    const v = await put(last);
     // Lo mismo que ya había: se ha deshecho una edición cuya respuesta se perdió, y que aún podría llegar y taparlo. Se guarda antes, y encima lo de ahora.
-    // Se prueba con todas: las que son iguales a lo de ahora no cambian nada, y otra puede haber llegado mientras tanto. Si ninguna entra, es que ya no puede.
+    // Se prueba con todas: las que son iguales a lo de ahora no cambian nada, y otra puede haber llegado mientras tanto. Si ninguna entra, es que ya no puede. Que otra persona haya guardado justo lo mismo no es que haya entrado.
     if (v.mine !== undefined) for (const lost of [...p.previous ?? []].reverse()) {
       const now = await put(lost).catch((x: unknown) => { if (transient(x) || (x as ApiError).status === 401) throw x; return v; });
-      if (now.version > v.version) return { v: now, all: false };
+      if (now.version > v.version && now.mine !== false) return { v: now, all: false };
     }
     return { v, all: true };
   } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 409) throw e;
     // El choque puede ser con una subida anterior de este móvil, si se perdió la respuesta. Repetirla lo aclara sin cambiar nada: el servidor
-    // solo la acepta si es justo lo que tiene guardado. Es la propia si es la versión siguiente a la de partida (nadie más la ha tocado) y la
-    // guardó esta misma cuenta. Si no, el conflicto es real. Una visita nueva solo ha podido crearla quien tiene su identificador.
+    // reconoce su identificador (`still`). Sin él solo la acepta si es justo lo que tiene guardado, y es la propia si es la versión siguiente a la de
+    // partida (nadie más la ha tocado) y la guardó esta misma cuenta. Si no, el conflicto es real. Una visita nueva solo ha podido crearla quien tiene su identificador.
     for (const visit of p.previous ?? []) {
       const v = await put(visit).catch((x: unknown) => { if (x instanceof ApiError && [400, 409].includes(x.status)) return null; throw x; });
       if (v && (v.still || (!v.landed && v.version === p.baseVersion + 1 && (v.mine || !p.baseVersion)))) return { v, all: false };
@@ -490,7 +498,7 @@ export function saveVisit(gid: string, visit: VisitInput, baseVersion: number) {
     const same = (p: Pending) => p.visit.id === visit.id && p.by?.id === by?.id;
     const old = s.pending.find((p) => same(p) && p.baseVersion === baseVersion);
     const at = Math.max(Date.now(), ...s.pending.map((p) => p.at + 1));
-    return { pending: [...s.pending.filter((p) => !same(p)), { key: `${SAVE}${crypto.randomUUID()}`, at, by, gid, visit, baseVersion, ...(old && { previous: [...old.previous ?? [], old.visit] }) }], draft: null };
+    return { pending: [...s.pending.filter((p) => !same(p)), { key: `${SAVE}${crypto.randomUUID()}`, at, by, gid, visit, baseVersion, save: crypto.randomUUID(), ...(old && { previous: [...old.previous ?? [], { ...old.visit, save: old.save }] }) }], draft: null };
   });
   syncNow();
 }
@@ -511,7 +519,8 @@ export async function claimPending(p: Pending, force = false) {
   const now = force ? (await loadGroup(p.gid)).visits.find((v) => v.id === p.visit.id) : undefined;
   if (force && !now) throw new Error('La visita está en la papelera. Restáurala antes.');
   const { previous: _, ...rest } = p;
-  if (now) accept(p, await upload({ ...rest, baseVersion: now.version }));
+  // Encima de lo de otra persona es otro guardado: aquel pudo entrar antes.
+  if (now) accept(p, await upload({ ...rest, save: crypto.randomUUID(), baseVersion: now.version }));
   else {
     // Lo que perdió quien la guardó también podría llegar después: si ha habido que subirlo antes, falta lo de ahora.
     const first = await upload(p);
@@ -534,7 +543,7 @@ export async function forcePending(p: Pending) {
   const current = (await loadGroup(p.gid)).visits.find((v) => v.id === p.visit.id);
   if (!current) throw new Error('La visita está en la papelera. Restáurala antes.');
   set((s) => ({
-    pending: s.pending.map((x) => (sameSave(x, p) ? { key: x.key, at: x.at, by: x.by, gid: p.gid, visit: p.visit, baseVersion: current.version } : x)),
+    pending: s.pending.map((x) => (sameSave(x, p) ? { key: x.key, at: x.at, by: x.by, gid: p.gid, visit: p.visit, baseVersion: current.version, save: crypto.randomUUID() } : x)),
     ...(s.draft?.visit.id === p.visit.id && s.draft.baseVersion === p.baseVersion && { draft: { ...s.draft, baseVersion: current.version } }),
   }));
   await sync();

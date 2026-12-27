@@ -16,7 +16,7 @@ const TABLES = ['deleted_visits', 'visit_history', 'visits', 'invites', 'people'
 beforeAll(async () => {
   proxy = await getPlatformProxy({ persist: false });
   db = proxy.env.DB;
-  const sql = ['0001_init', '0002_cities', '0003_deleted_visits'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8')).join('\n').replace(/--.*$/gm, '');
+  const sql = ['0001_init', '0002_cities', '0003_deleted_visits', '0004_saves'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8')).join('\n').replace(/--.*$/gm, '');
   await db.batch(sql.split(';').map((s) => s.trim()).filter(Boolean).map((s) => db.prepare(s)));
 });
 afterAll(() => proxy.dispose());
@@ -1135,6 +1135,28 @@ test('repetir el alta de un comensal que ya entró no falla aunque después le h
   await bea('PATCH', `/api/groups/${gid}/people/${id}`, { name: 'Lucas Uno' });
   await bea('POST', `/api/groups/${gid}/people`, { id: crypto.randomUUID(), name: 'Lucas' });
   expect((await add()).res.status).toBe(201);
+});
+
+test('cada guardado se reconoce por su identificador: uno igual hecho en otro móvil de la misma cuenta es otro, y choca si la visita ha cambiado', async () => {
+  const { gid, me } = await newGroup(ana), v = visit([me]), put = (note: string, baseVersion: number, ...saves: string[]) => ana('PUT', `/api/groups/${gid}/visits/${v.id}`, { visit: { ...v, note }, baseVersion, saves });
+  await bea('POST', `/api/invites/${await link(ana, gid)}`, {});
+  expect((await put('Bien', 0, 'uno')).status).toBe(201);
+  expect(await put('Bien', 0, 'uno')).toMatchObject({ status: 200, body: { version: 1, still: true } });
+  // El segundo móvil guarda «Igual» y después «Otra»; el primero tenía «Igual» sin subir sobre la versión 1.
+  expect((await put('Igual', 1, 'dos')).body.version).toBe(2);
+  expect(await put('Igual', 1, 'tres')).toMatchObject({ status: 200, body: { version: 2, mine: false } });
+  expect((await put('Otra', 2, 'cuatro')).body.version).toBe(3);
+  expect((await put('Igual', 1, 'tres')).status).toBe(409);
+  // Lo suyo, aunque haya cambiado o esté en la papelera, se da por subido. También si ha guardado lo mismo dos veces.
+  expect(await put('Igual', 1, 'dos')).toMatchObject({ status: 200, body: { note: 'Otra', version: 3, landed: true, at: 2 } });
+  expect(await put('Igual', 1, 'dos', 'cinco')).toMatchObject({ status: 200, body: { landed: true, at: 2 } });
+  // Entró en la 2: no dice nada de lo que se guarde sobre ella.
+  expect((await put('Igual', 2, 'dos', 'cinco')).status).toBe(409);
+  await ana('DELETE', `/api/groups/${gid}/visits/${v.id}`);
+  expect(await put('Otra', 2, 'cuatro')).toMatchObject({ status: 200, body: { landed: true, deleted: true } });
+  expect((await put('Otra', 2, 'seis')).status).toBe(410);
+  // Una versión anterior de la app no lo envía: se mira la cuenta y el contenido, como siempre.
+  expect(await save(ana, gid, { ...v, note: 'Igual' }, 1)).toMatchObject({ status: 200, body: { landed: true, at: 2 } });
 });
 
 test('una edición que ya entró se reconoce al repetirla aunque antes hubiera pasado por la papelera', async () => {
