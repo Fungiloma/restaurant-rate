@@ -86,24 +86,30 @@ function ask(text: string) {
   return full.length ? full : prepare(text.split(' ')).map((x) => ({ ...x, having: false }));
 }
 function find(all: Dish[], text: string): Dish[] {
-  const asked = ask(text), hits = all.filter((d) => {
+  const asked = ask(text);
+  return all.filter((d) => {
     const { any, real } = read(d.name), own = asked.map(({ w, having }) => (having ? real : any).includes(w) || d.families.some((l) => called(l).includes(w)));
     // Lo que falte puede ser del restaurante, entero, pero algo tiene que ser del plato. «Con cebolla» no lo arregla un restaurante que se llame así.
     return own.some(Boolean) && asked.every(({ whole, having }, i) => own[i] || (!(having && any.includes(whole)) && read(d.visit.restaurant).any.includes(whole)));
-  }), bare = text.replace(COUNT, '');
-  return hits.length || bare === text ? hits : find(all, bare);
+  });
 }
 /**
  * Los platos que llevan cada palabra buscada en su nombre, en el de su familia o, entera, en el del restaurante. En cualquier orden, y por nota, que es como llegan.
- * `as`: lo que se ha buscado en realidad. Solo si no hay nada se prueba a corregir las erratas de `src/typos.ts`.
+ * `as`: lo que se ha buscado en realidad. Solo si no hay nada se prueba a corregir las erratas de `src/typos.ts` y a quitar un número de delante, y siempre se dice.
  */
 export function searchDishes(all: Dish[], query: string): { hits: Dish[]; as?: string } {
   const text = plain(query);
   if (!text) return { hits: [] };
-  const hits = find(all, text), fixed = text.split(' ').map(proper).join(' ');
-  if (hits.length || fixed === text) return { hits };
-  const other = find(all, fixed);
-  return other.length ? { hits: other, as: query.trim().split(/\s+/).map((w) => { const p = proper(plain(w)); return p === plain(w) ? w : accented(p); }).join(' ') } : { hits };
+  const right = (t: string) => t.split(' ').map(proper).join(' '), bare = text.replace(COUNT, '');
+  for (const asked of new Set([text, right(text), bare, right(bare)])) {
+    const hits = find(all, asked);
+    if (!hits.length) continue;
+    if (asked === text) return { hits };
+    // Se enseña como se ha escrito, con sus tildes, salvo lo corregido.
+    const words = asked.split(' '), typed = query.trim().split(/\s+/).slice(-words.length);
+    return { hits, as: words.map((w, k) => (w === plain(typed[k] ?? '') ? typed[k] : accented(w))).join(' ') };
+  }
+  return { hits: [] };
 }
 
 /** Un puesto por restaurante: su mejor plato y, detrás, los demás. */
