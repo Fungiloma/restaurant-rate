@@ -1428,7 +1428,7 @@ await run(async () => {
     await page.click('nav >> text=Cuenta'); await lose(page, false, async () => { await page.fill('text=Tu nombre >> input', 'Yago B.'); await page.click('text="Guardar"'); }); await page.waitForFunction(() => globalThis.stored().me.user.name === 'Yago B.');
     await page.click('nav >> text=Sitios'); await page.click('text=Casa Una'); await lose(page, false, async () => { await page.click('text="Borrar"'); await page.click('text=Borrar visita'); }); await page.waitForSelector('text=Esta visita ya no está');
     // Salir, unirse y borrar el grupo.
-    await kai.goto(BASE); await kai.click('.switcher'); await kai.click('dialog >> text=Encontradas'); await kai.click('nav >> text=Grupo');
+    await kai.goto(BASE); await kai.click('.switcher'); await kai.click('dialog >> text=Encontradas'); await kai.click('nav >> text=Grupo'); await kai.waitForSelector('text=Salir del grupo');
     await lose(kai, true, async () => { await kai.click('text=Salir del grupo'); await kai.click('dialog >> text="Salir"'); }); await kai.click('dialog >> text="Salir"'); await kai.waitForSelector('.switcher >> text=Constitución');
     const { url } = (await call(page, 'POST', `/groups/${gid}/invites`, {})).body;
     await kai.goto(url); await kai.waitForSelector('.chip[aria-pressed=true] >> text=Kai'); await lose(kai, false, () => kai.click('.btn.primary')); await kai.waitForSelector('text=Ya estás en este grupo'); await kai.click('text="Entrar"'); await kai.waitForSelector('.switcher >> text=Encontradas');
