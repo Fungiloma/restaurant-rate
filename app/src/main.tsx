@@ -1,7 +1,7 @@
 import '@fontsource-variable/bricolage-grotesque/index.css';
 import './styles.css';
 import './taps.ts';
-import { Component, StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { GroupSummary } from '../shared/types.ts';
 import { focusOn, go, link, segments, usePath } from './router.ts';
@@ -58,7 +58,9 @@ function App() {
   const [, section, a = '', b = ''] = segments(path);
   const gid = section === 'visita' ? a : section === 'puntuar' && s.draft ? s.draft.gid : s.gid;
   const visit = section === 'visita';
-  const data = groupView(s, gid) ?? (visit || section === 'puntuar' ? orphanView(s, gid) : null);
+  // La misma mientras no cambien los datos: hay cálculos que se guardan por ella.
+  const known = useMemo(() => groupView(s, gid), [s.data, s.pending, s.me, gid]);
+  const data = known ?? (visit || section === 'puntuar' ? orphanView(s, gid) : null);
   const loaded = !!s.data[gid];
   const missing = visit && !!data && !data.visits.some((v) => v.id === b);
   // Un enlace compartido puede apuntar a un grupo, o a una visita, que aún no está en este móvil. Con otra cuenta se vuelve a pedir.

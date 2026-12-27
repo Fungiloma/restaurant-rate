@@ -1,7 +1,7 @@
 import type { GroupData, Plate, Visit, VisitInput } from '../shared/types.ts';
 import { plateScore } from '../shared/scoring.ts';
 import { byDate, byScore, mean, norm, placeKey } from './lib.ts';
-import { clean, type Course, CURED, familiesOf, NO_TYPE, plain, RICE, TYPES } from './families.ts';
+import { clean, type Course, CURED, familiesOf, MEASURE, NO_TYPE, NUMBER, plain, RICE, TYPES } from './families.ts';
 import { writings } from './foods.ts';
 import { accented, proper } from './typos.ts';
 
@@ -37,10 +37,19 @@ export function dishes({ visits }: Pick<GroupData, 'visits'>): Dish[] {
   }).sort(byScore);
 }
 
+const platesOf = (v: VisitInput) => [...v.starters, ...v.mains, ...v.desserts], split = new WeakMap<Visit[], Map<string, Visit[]>>();
+/** Solo los platos que se llaman así. */
+const named = <V extends VisitInput>(v: V, name: string): V => { const only = (ps: Plate[]) => ps.filter((p) => norm(p.name) === name); return { ...v, starters: only(v.starters), mains: only(v.mains), desserts: only(v.desserts) }; };
+/** De las visitas a un sitio, en cuáles está cada plato, y solo con él. Se reparten una vez por lista: al puntuar se pregunta por cada plato y con cada cambio. */
+function byDish(visits: Visit[]) {
+  let m = split.get(visits);
+  if (!m) { split.set(visits, m = new Map()); for (const v of visits) for (const name of new Set(platesOf(v).map((p) => norm(p.name)))) m.set(name, [...(m.get(name) ?? []), named(v, name)]); }
+  return m;
+}
 /** De qué familias será en el ranking un plato de `visit` si no se le elige tipo: de la que se haya elegido para ese plato en otra visita al sitio (`others`) o en esta o, si no, de las que propone la app. */
 export function automatic(others: Visit[], visit: VisitInput, plate: Plate, course: Course) {
-  const free = (ps: Plate[]) => ps.map(({ family, ...p }) => (p.id === plate.id || !family ? p : { ...p, family })), now = { ...visit, starters: free(visit.starters), mains: free(visit.mains), desserts: free(visit.desserts) } as Visit;
-  return dishes({ visits: [...others, now] }).find((d) => d.key === `${placeKey(visit)}|${norm(plate.name)}`)?.families ?? proposed(plate.name, visit.category, course);
+  const name = norm(plate.name), free = (ps: Plate[]) => ps.map(({ family, ...p }) => (p.id === plate.id || !family ? p : { ...p, family })), now = named({ ...visit, starters: free(visit.starters), mains: free(visit.mains), desserts: free(visit.desserts) } as Visit, name);
+  return dishes({ visits: [...byDish(others).get(name) ?? [], now] })[0]?.families ?? proposed(plate.name, visit.category, course);
 }
 
 /** Familias que se pueden comparar, por estar en dos restaurantes o más. Primero las que están en más. */
@@ -56,9 +65,9 @@ export const currentFamily = (label: string) => (label === 'Arroces' ? RICE : la
 /** Las que no dicen nada, también en los idiomas de las cartas. */
 const EMPTY = 'a agli ai al all alla alle allo amb and ao au aux con d da de degli dei del dell della delle dello di e el en i l la las los o por su un una unas unos with y'.split(' ');
 /** Cuánto se pide, si va delante: «media ración de», «un par de». */
-const NUMBER = '(\\d+|una?s?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce) ', AMOUNT = new RegExp(`^(${NUMBER})?((medi[oa]|1 2|racion(es)?|porcion(es)?|trozos?|tapas?|docenas?|par|uds?|unidad(es)?)( de)? |platos? de )+(?=\\S)`);
+const AMOUNT = new RegExp(`^((${NUMBER}) )?((${MEASURE})( de)? |platos? de )+(?=\\S)`);
 /** Un número suelto puede decir algo («tres leches»): solo sobra si con él no sale nada («6 croquetas»). */
-const COUNT = new RegExp(`^${NUMBER}(de )?(?=\\S)`);
+const COUNT = new RegExp(`^(${NUMBER}) (de )?(?=\\S)`);
 /** Guarda lo que ya se ha calculado: las palabras y los nombres se repiten, y así no se hace en cada letra que se escribe. */
 const once = <T,>(f: (text: string) => T) => { const kept = new Map<string, T>(); return (text: string) => { let is = kept.get(text); if (is === undefined) kept.set(text, is = f(text)); return is; }; };
 /** Una palabra en singular y en plural. */

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { automatic, bestByPlace, currentFamily, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
+import { type Course, familiesOf, RICE } from '../src/families.ts';
 import { proper } from '../src/typos.ts';
 import { CATEGORIES } from '../shared/visit.ts';
 import { bestAndWorst, byScore, fmt, fmtDelta, groupBy, norm, places, tone } from '../src/lib.ts';
@@ -56,7 +57,7 @@ test('la pasta se reconoce por cualquiera de sus formas', () => {
   for (const names of [shapes, shapes.replace(/(?=\||$)/g, ' con trufa')]) for (const kind of ['Bar', 'Italiana', 'Pizzería']) expect([kind, of(names, kind)]).toEqual([kind, ['Pasta']]);
   expect(of('Fagottini de pera y queso|Sacchetti de pera|Fiocchi de pera|Saquitos de pasta rellenos de pera|Saquitos de queso|Nidos de tagliatelle|Crespelle de espinacas y ricotta|Conchiglioni rellenos de carne|Bavette al pesto|Tallarines a la boloñesa')).toEqual(['Pasta']);
   // Las mismas palabras, cuando dicen otra cosa.
-  expect(of('Bavette de ternera|Bavette de angus|Bavette a la brasa|Saquitos de hojaldre|Saquitos crujientes de langostinos|Nidos de patata|Nido de golondrina|Medallones de solomillo|Medallones de merluza|Crespelle de chocolate|Tallarines chinos|Lasaña de berenjena sin pasta')).toEqual(['']);
+  expect(of('Bavette de ternera|Bavette de angus|Bavette a la brasa|Saquitos de hojaldre|Saquitos crujientes de langostinos|Nidos de patata|Nido de golondrina|Medallones de merluza|Crespelle de chocolate|Tallarines chinos|Lasaña de berenjena sin pasta')).toEqual(['']);
   expect(of('Lasaña de berenjena sin pasta|Lasaña sin pasta de calabacín', 'Pizzería')).toEqual(['']);
   for (const kind of ['China', 'Japonesa', 'Tailandesa', 'Sushi']) {
     expect([kind, of('Tallarines|Tallarines fritos con pollo|Wok de tallarines|Tallarines de arroz|Fideos|Fideos fritos|Noodles|Noodles con gambas', kind)]).toEqual([kind, ['']]);
@@ -142,6 +143,49 @@ test('el tipo automático del formulario es el que usará el ranking: el elegido
   const none = at('4', 4, [], { starters: [plate('La Bomba', {}, { skipped: ['a', 'b'] }), plate('Bravas', {}, { skipped: ['a', 'b'] })] });
   expect(none.starters.map((p) => automatic([old], none, p, 'starter'))).toEqual([['Croquetas'], ['Patatas bravas']]);
   expect(JSON.stringify(now)).toBe(copy);
+});
+
+test('como postre, una tarta «de» lo que sea lo es, salvo que diga queso o algo salado', () => {
+  const sweet = (names: string, course: Course = 'dessert') => names.split('|').map((n) => [n, familiesOf(n, 'Española', course).join()]);
+  const all = (names: string, family: string) => names.split('|').map((n) => [n, family]);
+  const tarts = 'Tarta de trufa|Tarta de trufa y nata|Tarta de San Marcos|Tarta de orujo|Tarta de milhojas|Tarta de licor|Tarta de horchata|Tarta de gin tonic|Tarta de selva negra';
+  expect(sweet(tarts)).toEqual(all(tarts, 'Otras tartas'));
+  // De entrante no se sabe.
+  expect(sweet(tarts, 'starter')).toEqual(all(tarts, ''));
+  // Lo salado que ya se conocía, tampoco como postre.
+  const salty = ['Tarta flambeada', 'Tarta de trufa y foie', 'Pastel de carne', 'Pastel de cabracho', ...new Set(TANDAS.flatMap(([f, names]) => (f ? [] : names.split('|').filter((n) => /^tarta /i.test(n)))))].join('|');
+  expect(salty.split('|').length).toBeGreaterThan(50);
+  expect(sweet(salty)).toEqual(all(salty, ''));
+  for (const [family, names] of [['Tarta de queso', 'Tarta de queso y trufa'], ['Brownie y coulant', 'Brownie de calabaza|Brownie de boniato|Volcán de dulce de leche|Fondant de caramelo'], ['Helados', 'Sorbete de limón y albahaca|Helado de albahaca'], ['', 'Arroz con leche de coco|Arroz con leche']] as const) expect(sweet(names)).toEqual(all(names, family));
+  expect(sweet('Arroz con leche de coco', 'main')).toEqual(all('Arroz con leche de coco', RICE));
+});
+
+test('cuánto se pide no cambia lo que es ni lo que se busca', () => {
+  const amounts = ['Dos medias raciones de', 'Medias raciones de', 'Cinco', '200 g de', '200 gr de', 'Un cuarto de', '1/4 de', '½ de', 'Medio kilo de', 'Un par de raciones de', 'Porciones de', 'Las mejores'];
+  for (const a of amounts) expect([a, one(`${a} croquetas`), one(`${a} jamón`)]).toEqual([a, ['Croquetas'], ['Jamón y embutidos']]);
+  const dishes = menu('Croquetas de jamón', 'Pollo asado');
+  for (const a of amounts.slice(0, -1)) expect([a, find(dishes, `${a} croquetas`)]).toEqual([a, ['Croquetas de jamón']]);
+});
+
+test('otras maneras corrientes de decir un plato', () => {
+  const cases: [string, string, string?][] = [['Tabla de quesos y embutidos', 'Jamón y embutidos'], ['Tabla de quesos e ibéricos', 'Jamón y embutidos'], ['Tabla de quesos', ''], ['Tabla de quesos y miel', ''], ['Tabla de verduras y jamón', ''], ['Clóchinas al vapor', 'Mejillones'], ['Sepionet a la plancha', 'Calamares y chipirones'],
+    ['Lomo de vaca madurada', 'Chuletón y carnes a la brasa'], ['Medallones de solomillo', 'Chuletón y carnes a la brasa'], ['Medallones de merluza', ''], ['Medallones de solomillo de atún', ''], ['Raviolis de pera y gorgonzola', 'Pasta', 'Italiana'], ['Raviolis de pera y chocolate', '', 'Italiana'], ['Filete de pollo empanado', 'Pollo rebozado'], ['Filete de pollo a la plancha', ''],
+    ['Chili cheese', 'Hamburguesas', 'Hamburguesería'], ['Smashed', 'Hamburguesas', 'Hamburguesería'], ['Chili cheese fries', '', 'Hamburguesería'], ['Smashed potatoes', '', 'Hamburguesería'], ['Jamón york', 'Pizzas', 'Pizzería'], ['Pulpo cocido', 'Pulpo', 'Pizzería'], ['Las mejores bravas', 'Patatas bravas']];
+  for (const [name, family, category] of cases) expect([name, one(name, category)?.join()]).toEqual([name, family]);
+  const dishes = menu('Mejillones al vapor', 'Clóchinas', 'Sepia', 'Sepionet');
+  for (const q of ['mejillones', 'clóchinas']) expect([q, find(dishes, q)]).toEqual([q, ['Mejillones al vapor', 'Clóchinas']]);
+  for (const q of ['sepia', 'sepionet']) expect([q, find(dishes, q)]).toEqual([q, ['Sepia', 'Sepionet']]);
+});
+
+test('el tipo automático no vuelve a recorrer las demás visitas mientras no cambien', () => {
+  let reads = 0;
+  const old = visit('X', { starters: [plate('Croquetas', { a: 7, b: 7 }), plate('Chocos', { a: 7, b: 7 }, { family: 'Pulpo' })] }), { starters } = old;
+  Object.defineProperty(old, 'starters', { enumerable: true, get: () => { reads++; return starters; } });
+  const now = visit('X', { starters: ['Croquetas', 'Chocos', 'Bravas'].map((n) => plate(n, { a: 5, b: 5 })) }), others = [old], ask = () => now.starters.map((p) => automatic(others, now, p, 'starter'));
+  expect(ask()).toEqual([['Croquetas'], ['Pulpo'], ['Patatas bravas']]);
+  const once = reads;
+  ask();
+  expect(reads).toBe(once);
 });
 
 test('un núcleo delicado con un alimento que lo cambia no entra en su familia', () => {

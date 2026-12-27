@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SCORE, PRICE_MAX, SERVICE_MAX } from '../../shared/scoring.ts';
 import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts';
 import type { City } from '../../shared/cities.ts';
@@ -128,6 +128,8 @@ export function Rate({ data }: { data: GroupData }) {
   /** Quién se puede elegir, siempre en el mismo sitio: quien llega después va detrás, y a quien se quita se le deja, para no elegir a otro sin querer. */
   const seats = useRef<string[]>([]);
   useEffect(() => { form.current?.style.removeProperty('min-height'); scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [step]);
+  // Las demás visitas al sitio. La misma lista mientras no cambien, para no volver a repartir sus platos (`automatic`).
+  const at = draft && placeKey(draft.visit), others = useMemo(() => data.visits.filter((x) => x.id !== draft?.visit.id && placeKey(x) === at), [data.visits, draft?.visit.id, at]);
   // La visita ha cambiado desde que se empezó a editar: sin nada escrito se abre la actual; si no, se pregunta.
   const newer = draft && isEdit(s, draft) ? data.visits.find((x) => x.id === draft.visit.id && x.version > draft.baseVersion) : undefined;
   const reopen = newer && unchanged(draft!), same = newer && !reopen && sameAsBefore(draft!, newer);
@@ -215,7 +217,7 @@ export function Rate({ data }: { data: GroupData }) {
   /** Si no se ha escrito ni cambiado nada no queda borrador, así que no hay nada que preguntar. */
   const exit = () => { if (openDraft(s)) return setLeave(true); set({ draft: null }); go(edit ? detail : '/', true); };
 
-  const others = known.find((p) => p.key === placeKey(v))?.visits.filter((x) => x.id !== v.id) ?? [], done = finished(v, name);
+  const done = finished(v, name);
   const course = (key: Course, label: string, yes: string, no: string) => (
     <>
       <Segmented label={label} value={v[key].length > 0} options={[[true, yes], [false, no]]} onChange={(on) => rework((w) => toggleCourse(w, key, on, label))} />
