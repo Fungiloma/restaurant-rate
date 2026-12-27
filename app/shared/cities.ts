@@ -22,6 +22,8 @@ interface Forms { own: string; short: string; others: string[] }
 const cache = new WeakMap<CityRow, Forms>();
 const formsOf = (r: CityRow) => { let f = cache.get(r); if (!f) { const own = cityKey(r[0]); cache.set(r, f = { own, short: bare(own), others: r.slice(3).map((k) => k!.replace('~', '')) }); } return f; };
 
+/** La misma ciudad, de filas distintas, con todos sus nombres: en la tabla, cada prefijo solo trae los que empiezan por él. */
+export const joined = (rows: CityRow[]): CityRow[] => { const m = new Map<string, CityRow>(); for (const [city, region, country, ...others] of rows) { const k = [city, region, country].join('|'), r = m.get(k); if (r) r.push(...others); else m.set(k, [city, region, country, ...others]); } return [...m.values()]; };
 const has = (r: CityRow, q: string) => { const { own, short, others } = formsOf(r); return own === q || short === q || others.includes(q); };
 const starts = (r: CityRow, q: string) => { const { own, short, others } = formsOf(r); return [own, short, ...others].some((k) => k.startsWith(q)); };
 

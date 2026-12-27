@@ -749,15 +749,15 @@ test('la ciudad se enseña siempre con el nombre de la lista, y guardar una visi
 });
 
 test('una ciudad con sus dos nombres se ve, se agrupa y se busca como la de la lista, sin cambiar lo guardado', async () => {
-  const elche = ['Elche', 'Alicante', 'España', 'elx'];
-  await cityTable(['elc', [elche, ['Elche de la Sierra', 'Albacete', 'España']]], ['elx', [elche]], ['san', [['San Pedro', 'Murcia', 'España']]]);
+  // Como en la tabla de verdad: cada prefijo solo trae los nombres que empiezan por él.
+  await cityTable(['elc', [['Elche', 'Alicante', 'España'], ['Elche de la Sierra', 'Albacete', 'España']]], ['elx', [['Elche', 'Alicante', 'España', 'elx']]], ['san', [['San Pedro', 'Murcia', 'España']]]);
   const forms = ['Elche', 'Elche/Elx', 'Elx / Elche', 'Elche (Elx)', 'Elche - Elx', 'Elx-Elche'];
   await db.batch(forms.map((city, i) => copied(`e${i}`, 'Casa Uno', city)));
   const before = await stored();
   expect((await all()).map((v) => v.city)).toEqual(forms.map(() => 'Elche'));
   expect(places(await all())).toHaveLength(1);
   expect(await stored()).toEqual(before);
-  for (const q of ['elche/elx', 'Elx (Elche)', 'Elche/E']) expect([q, (await guest('GET', `/api/cities?q=${encodeURIComponent(q)}`)).body[0]?.city]).toEqual([q, 'Elche']);
+  for (const q of ['elche/elx', 'Elx (Elche)', 'Elx - Elche']) expect([q, (await guest('GET', `/api/cities?q=${encodeURIComponent(q)}`)).body[0]?.city]).toEqual([q, 'Elche']);
   expect((await save(owner, 'fundadores', visit(['p1'], undefined, { city: 'Elche/San Pedro' }))).body.city).toBe('Elche/San Pedro');
 });
 

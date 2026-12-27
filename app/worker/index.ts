@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { canonical, cityKey, MAX_PREFIX, namesIn, searchRows, shortRows, type CityRow } from '../shared/cities.ts';
+import { canonical, cityKey, joined, MAX_PREFIX, namesIn, searchRows, shortRows, type CityRow } from '../shared/cities.ts';
 import { countryName } from '../shared/countries.ts';
 import { convert, type LegacyVisit } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
@@ -131,7 +131,7 @@ async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: st
   const found = await db.prepare('SELECT prefix, rows FROM cities WHERE prefix IN (SELECT value FROM json_each(?))').bind(inList(longest.values())).all<{ prefix: string; rows: string }>();
   const rows = new Map(found.results.map((r) => [r.prefix, JSON.parse(r.rows) as CityRow[]]));
   const rowsOf = (name: string) => rows.get(longest.get(name)!) ?? shortRows(name);
-  return (city) => spelled(city).flatMap(rowsOf);
+  return (city) => joined(spelled(city).flatMap(rowsOf));
 }
 type City = Pick<VisitRow, 'city' | 'country'>;
 /**
@@ -154,9 +154,9 @@ async function present(db: D1Database, rows: VisitRow[], user: User | null, a: A
 }
 app.get('/api/cities', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 80);
-  const hits = searchRows(await cityRows(c.env.DB, q), q), [one, two] = namesIn(q);
-  // Un nombre doble que no está así se busca por el primero.
-  return c.json(hits.length || !two ? hits : searchRows(await cityRows(c.env.DB, one!), q));
+  const hits = searchRows(await cityRows(c.env.DB, q), q), names = namesIn(q);
+  // Un nombre doble que no está así se busca por los dos.
+  return c.json(hits.length || !names[1] ? hits : searchRows(joined((await Promise.all(names.map((n) => cityRows(c.env.DB, n)))).flat()), q));
 });
 
 // ── Cuenta ──────────────────────────────────────────────────────────────────
