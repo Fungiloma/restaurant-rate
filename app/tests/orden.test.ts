@@ -27,7 +27,7 @@ const ana = async <T = any>(method: string, path: string, body?: unknown) => {
   return { status: r.status, body: (r.headers.get('content-type')?.includes('json') ? await r.json() : null) as T };
 };
 
-test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en cualquier orden: queda siempre lo último que se guardó', async () => {
+test('editar la nota o solo el tipo de un plato, deshacer y volver a guardar, con peticiones perdidas que llegan en cualquier orden: queda siempre lo último que se guardó', async () => {
   let seed = 11;
   const r = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * n); };
   vi.stubGlobal('document', { visibilityState: 'hidden' });
@@ -55,8 +55,12 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
   vi.resetModules();
   const phone = await import('../src/store.ts');
   phone.set({ gid });
+  /** En la mitad de las secuencias no se cambia la nota sino el tipo del plato: «A» es automático, sin el campo. */
+  const TYPE: Record<string, string | undefined> = { B: 'Pizzas', C: 'Ninguno' };
   for (const [n, seq] of ['BCA', ...known, ...random].entries()) {
-    const v = { id: crypto.randomUUID(), restaurant: 'Casa', category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1, diners: [me], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Arroz', dinerId: me, scores: { [me]: 8 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: 30, note: 'A' } satisfies VisitInput, at = `/api/groups/${gid}/visits/${v.id}`, note = () => DB.prepare("SELECT json_extract(data, '$.note') AS note FROM visits WHERE id = ?").bind(v.id).first('note');
+    const byType = n % 2 === 1, read = (d: VisitInput) => (byType ? Object.keys(TYPE).find((k) => TYPE[k] === d.mains[0]!.family) ?? ('family' in d.mains[0]! ? '?' : 'A') : d.note);
+    const write = (d: VisitInput, c: string): VisitInput => { if (!byType) return { ...d, note: c }; const { family: _, ...m } = d.mains[0]!; return { ...d, mains: [TYPE[c] ? { ...m, family: TYPE[c] } : m] }; };
+    const v = { id: crypto.randomUUID(), restaurant: 'Casa', category: 'Bar', city: 'Lugo', country: 'España', visitedAt: 1, diners: [me], mainShared: false, starters: [], mains: [{ id: 'm', name: 'Arroz', dinerId: me, scores: { [me]: 8 }, skipped: [] }], desserts: [], adjustments: {}, pricePerPerson: 30, note: 'A' } satisfies VisitInput, at = `/api/groups/${gid}/visits/${v.id}`, note = async () => { const d = JSON.parse(await DB.prepare('SELECT data FROM visits WHERE id = ?').bind(v.id).first('data') as string) as VisitInput; return read(d); };
     net = 'ok'; late = [];
     await ana('PUT', at, { visit: v, baseVersion: 0 }); await phone.sync();
     for (const c of seq) {
@@ -70,7 +74,7 @@ test('editar, deshacer y volver a guardar, con peticiones perdidas que llegan en
       // Como en la pantalla: se edita sobre lo que se ve.
       const seen = phone.groupView(phone.get(), gid)!.visits.find((x) => x.id === v.id)!, { score: _s, version, createdBy: _c, canEdit: _e, ...now } = seen;
       net = nets.shift() ?? (r(2) ? 'mixed' : 'down');
-      if (now.note !== c || phone.get().pending.length) phone.saveVisit(gid, { ...now, note: c }, version);
+      if (read(now) !== c || phone.get().pending.length) phone.saveVisit(gid, write(now, c), version);
       await phone.sync();
       if (!plan.length && !r(3)) await arrive();
     }

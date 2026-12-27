@@ -1,5 +1,5 @@
 import type { Plate, VisitInput } from '../shared/types.ts';
-import { tidy } from '../shared/visit.ts';
+import { FAMILY_MAX, tidy } from '../shared/visit.ts';
 import { norm } from './lib.ts';
 
 /** Lo que deja de verse al cambiar de opción mientras se puntúa. Se recupera al volver atrás y nunca se envía al servidor. */
@@ -20,7 +20,7 @@ export const newPlate = (name: string, dinerId?: string): Plate => ({ id: crypto
 const autoName = (dinerId: string, name: Name) => `Principal de ${name(dinerId)}`;
 /** Lo ha escrito alguien: ni está vacío ni es el nombre que pone la app. */
 const ownName = (n: string, v: VisitInput, name: Name) => !!n.trim() && !/^Principal \d+$/.test(n) && !v.diners.some((d) => autoName(d, name) === n);
-const touched = (p: Plate, v: VisitInput, name: Name) => ownName(p.name, v, name) || Object.keys(p.scores).length > 0 || p.skipped.length > 0;
+const touched = (p: Plate, v: VisitInput, name: Name) => ownName(p.name, v, name) || Object.keys(p.scores).length > 0 || p.skipped.length > 0 || !!p.family;
 
 /** Un principal por comensal. Conserva también el de quien se haya quitado de la mesa, por si vuelve. */
 export const individual = (v: VisitInput, name: Name): Plate[] => [
@@ -46,8 +46,8 @@ function toShared(v: VisitInput, name: Name): Plate[] {
   const out: Plate[] = [];
   for (const p of v.mains.filter((m) => m.dinerId && v.diners.includes(m.dinerId) && touched(m, v, name))) {
     const same = ownName(p.name, v, name) && out.find((x) => norm(x.name) === norm(p.name));
-    if (same) { Object.assign(same.scores, p.scores); same.skipped.push(...p.skipped); }
-    else out.push({ ...newPlate(ownName(p.name, v, name) ? p.name : `Principal ${out.length + 1}`), scores: { ...p.scores }, skipped: [...p.skipped] });
+    if (same) { Object.assign(same.scores, p.scores); same.skipped.push(...p.skipped); if (p.family) same.family ??= p.family; }
+    else out.push({ ...newPlate(ownName(p.name, v, name) ? p.name : `Principal ${out.length + 1}`), scores: { ...p.scores }, skipped: [...p.skipped], ...(p.family && { family: p.family }) });
   }
   while (out.length < 2) out.push(newPlate(`Principal ${out.length + 1}`));
   return out;
@@ -55,7 +55,7 @@ function toShared(v: VisitInput, name: Name): Plate[] {
 /** De compartir a individual: el primer plato para el primer comensal, y así. */
 const toOwn = (v: VisitInput, name: Name): Plate[] => v.diners.map((d, i) => {
   const p = v.mains[i], own = newPlate(p && ownName(p.name, v, name) ? p.name : autoName(d, name), d);
-  return p ? { ...own, scores: p.scores[d] === undefined ? {} : { [d]: p.scores[d] }, skipped: p.skipped.filter((x) => x === d) } : own;
+  return p ? { ...own, scores: p.scores[d] === undefined ? {} : { [d]: p.scores[d] }, skipped: p.skipped.filter((x) => x === d), ...(p.family && { family: p.family }) } : own;
 });
 
 export function switchMains({ visit, kept = {} }: Work, shared: boolean, name: Name): Work {
@@ -77,7 +77,7 @@ export const finished = (v: VisitInput, name: Name): VisitInput =>
 const isMap = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
 const string = (x: unknown) => (typeof x === 'string' ? x : '');
 const strings = (x: unknown) => (Array.isArray(x) ? [...new Set(x.filter((s) => typeof s === 'string'))] : []);
-const plates = (x: unknown): Plate[] => (Array.isArray(x) ? x.filter(isMap).map((p) => ({ ...p, id: string(p.id) || crypto.randomUUID(), name: string(p.name), scores: isMap(p.scores) ? p.scores : {}, skipped: strings(p.skipped) })) : []);
+const plates = (x: unknown): Plate[] => (Array.isArray(x) ? x.filter(isMap).map(({ family, ...p }) => ({ ...p, id: string(p.id) || crypto.randomUUID(), name: string(p.name), scores: isMap(p.scores) ? p.scores : {}, skipped: strings(p.skipped), ...(string(family).trim() && family.length <= FAMILY_MAX && { family }) })) : []);
 /**
  * Una visita leída del móvil, que puede haber dejado así otra versión de la app: con lo que esperan las pantallas y un principal por comensal. No quita nada de lo escrito.
  * Si ya estaba bien es la misma, sin tocar. Sin identificador no es una visita.

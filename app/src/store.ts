@@ -293,7 +293,7 @@ export const differs = (copy: Visit, now: Visit, people: Person[]) => {
 };
 /** Una visita nueva tal como se abre. La hora en minutos exactos solo la deja el selector de fecha: entonces ya se ha elegido algo. */
 const blank = ({ visit: v, baseVersion, original, kept, price }: Draft) => {
-  const fresh = (ps: Plate[], name: string) => ps.length === 1 && ps[0]!.name === name && !Object.keys(ps[0]!.scores).length && !ps[0]!.skipped.length;
+  const fresh = (ps: Plate[], name: string) => ps.length === 1 && ps[0]!.name === name && !Object.keys(ps[0]!.scores).length && !ps[0]!.skipped.length && !ps[0]!.family;
   return !original && !baseVersion && !kept && !price && v.visitedAt % 60_000 !== 0 && !v.restaurant && !v.category && !v.city && !v.country && !v.note && v.pricePerPerson === null
     && !v.diners.length && !v.mainShared && !v.mains.length && !Object.keys(v.adjustments).length && fresh(v.starters, 'Entrante 1') && fresh(v.desserts, 'Postre 1');
 };

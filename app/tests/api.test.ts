@@ -119,6 +119,28 @@ test('reenviar la misma visita no duplica y un cambio sobre versión vieja da co
   expect((await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits[0]!.note).toBe('Mejor');
 });
 
+test('cambiar solo el tipo de un plato es un cambio: crea versión, entra en conflictos y va en el historial y en las copias, sin mover la nota', async () => {
+  const v = visit(['p1']), as = (family?: string) => ({ ...v, mains: v.mains.map((m) => ({ ...m, ...(family !== undefined && { family }) })) }), last = async () => (await guest<GroupData>('GET', '/api/groups/fundadores')).body.visits[0]!;
+  await save(owner, 'fundadores', v);
+  const plain = await last();
+  expect((await save(owner, 'fundadores', as('Pizzas'), 1)).body).toMatchObject({ version: 2, score: plain.score, mains: [{ family: 'Pizzas' }] });
+  // Repetirla no crea otra; otro tipo sobre la versión vieja choca.
+  expect((await save(owner, 'fundadores', as('Pizzas'), 1)).body.version).toBe(2);
+  expect((await save(owner, 'fundadores', as('Tacos'), 1)).status).toBe(409);
+  // Uno que ya no esté en la lista vale; uno vacío o que no es un texto corto, no.
+  expect((await save(owner, 'fundadores', as('Tipo antiguo'), 2)).body.version).toBe(3);
+  for (const bad of ['', 'x'.repeat(41), 5 as unknown as string]) expect((await save(owner, 'fundadores', as(bad), 3)).status).toBe(400);
+  // Volver a «automático» lo quita: queda igual que antes de tener tipo.
+  expect((await save(owner, 'fundadores', v, 3)).body.version).toBe(4);
+  expect((await last()).mains).toEqual(plain.mains);
+  expect((await save(owner, 'fundadores', as('Ninguno'), 4)).body.version).toBe(5);
+  const { results } = await db.prepare("SELECT json_extract(snapshot, '$.data.mains[0].family') AS family FROM visit_history WHERE visit_id = ? ORDER BY version").bind(v.id).all();
+  expect(results.map((r) => r.family)).toEqual([null, 'Pizzas', 'Tipo antiguo', null, 'Ninguno']);
+  const { gid } = await newGroup(ana), copy = (await guest<GroupData>('GET', '/api/groups/fundadores')).body;
+  expect((await ana('POST', `/api/groups/${gid}/import`, { people: copy.people, visits: copy.visits })).body.visits).toBe(1);
+  expect((await ana<GroupData>('GET', `/api/groups/${gid}`)).body.visits[0]!.mains[0]!.family).toBe('Ninguno');
+});
+
 test('edita quien la creó o quien administra', async () => {
   const v = visit(['p2']);
   await save(founder, 'fundadores', v);

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PRICE_MAX, SERVICE_MAX } from './scoring.ts';
-import { PRICE_LIMIT } from './visit.ts';
+import { FAMILY_MAX, PRICE_LIMIT } from './visit.ts';
 
 const id = z.string().min(1).max(64);
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -12,6 +12,8 @@ export const plateSchema = z.object({
   dinerId: id.optional(),
   scores: z.record(id, z.number().min(0).max(10)),
   skipped: z.array(id).max(50),
+  /** Qué tipo de plato es, solo si alguien lo ha elegido a mano (`TYPES` en `src/families.ts`). No se comprueba que siga en la lista: lo que ya no está es como si no se hubiera elegido. */
+  family: text(FAMILY_MAX).optional(),
 });
 
 export const visitSchema = z

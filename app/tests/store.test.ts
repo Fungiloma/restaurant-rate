@@ -430,6 +430,9 @@ test('una edición sin cambios no cuenta como borrador; una de una versión ante
   // Mover el servicio o el precio y devolverlo a cero, tampoco. Al revés, quitarlo sí.
   const tuned = (adjustments: VisitInput['adjustments']) => ({ ...draft, visit: { ...draft.visit, adjustments } });
   for (const [adjustments, kept] of [[{ a: { service: 0, price: 0 } }, false], [{ a: { service: 0.5, price: 0 } }, true], [{ a: { service: 0, price: -1 } }, true]] as const) { a.set({ draft: tuned(adjustments) }); expect([adjustments, !!a.openDraft(a.get())]).toEqual([adjustments, kept]); }
+  // Cambiar solo el tipo de un plato es un cambio, y volver a «automático», no.
+  const typed = (o: object) => ({ ...draft, visit: { ...draft.visit, mains: draft.visit.mains.map((m) => ({ ...m, ...o })) } });
+  for (const [o, kept] of [[{ family: 'Pizzas' }, true], [{ family: 'Ninguno' }, true], [{}, false]] as const) { a.set({ draft: typed(o) }); expect([o, !!a.openDraft(a.get())]).toEqual([o, kept]); }
   a.set({ draft: { ...draft, original: tuned({ a: { service: 0.5, price: 0 } }).visit } });
   expect(a.openDraft(a.get())).not.toBeNull();
   const { original: _, ...old } = draft;
@@ -449,7 +452,7 @@ test('una visita nueva sin nada escrito no cuenta como borrador; con cualquier c
   // Elegir una fecha la deja a las dos de la tarde en punto.
   const changes: Partial<VisitInput>[] = [
     { visitedAt: new Date('2026-05-04T14:00').getTime() }, { restaurant: 'C' }, { category: 'Bar' }, { city: 'L' }, { country: 'E' }, { diners: ['a'] }, { mainShared: true }, { mains: [plate('x')] }, { note: 'x' }, { pricePerPerson: 0 },
-    { adjustments: { a: { service: 0, price: 0.5 } } }, { starters: [] }, { desserts: [] }, { starters: [plate('Croquetas')] }, { desserts: [{ ...plate('Postre 1'), scores: { a: 5 } }] }, { starters: [{ ...plate('Entrante 1'), skipped: ['a'] }] },
+    { adjustments: { a: { service: 0, price: 0.5 } } }, { starters: [] }, { desserts: [] }, { starters: [plate('Croquetas')] }, { desserts: [{ ...plate('Postre 1'), scores: { a: 5 } }] }, { starters: [{ ...plate('Entrante 1'), skipped: ['a'] }] }, { starters: [{ ...plate('Entrante 1'), family: 'Pizzas' }] },
   ];
   for (const c of changes) expect([c, open(c)]).toEqual([c, true]);
   expect(open({}, { kept: { spare: { starters: [plate('Croquetas')] } } })).toBe(true);
@@ -1097,7 +1100,7 @@ test('de una copia solo se dice que una visita es distinta si se sabe seguro', a
   for (const same of [{}, { note: 'Bien  ' }, { restaurant: ' Casa' }, { mains: [{ ...now.mains[0]!, name: 'Uno ' }] }, { city: 'Lugo capital' },
     // Entró por su nombre, con otro identificador.
     { diners: ['x9'], mains: [{ ...now.mains[0]!, dinerId: 'x9', scores: { x9: 7 } }] }]) expect([same, says(same)]).toEqual([same, false]);
-  for (const other of [{ note: 'Mal' }, { restaurant: 'Casa Dos' }, { mains: [{ ...now.mains[0]!, scores: { a: 8 } }] }, { pricePerPerson: 20 }]) expect([other, says(other)]).toEqual([other, true]);
+  for (const other of [{ note: 'Mal' }, { restaurant: 'Casa Dos' }, { mains: [{ ...now.mains[0]!, scores: { a: 8 } }] }, { pricePerPerson: 20 }, { mains: [{ ...now.mains[0]!, family: 'Pizzas' }] }]) expect([other, says(other)]).toEqual([other, true]);
 });
 
 test('al volver la red no se espera a lo que se quedó pedido: se corta y se empieza otra vez, sin duplicar', async () => {

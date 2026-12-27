@@ -3,7 +3,7 @@ import { norm } from '../shared/visit.ts';
 import { KIND, stem } from './foods.ts';
 
 /** Lo que más se escribe mal, en singular; el plural sale solo. No están las que con una letra menos son otra cosa («pollo» y «polo», «macarrones» y «macarons»). */
-export const WRITTEN = `hamburguesa pizza croqueta tortilla ensalada ensaladilla hummus empanada empanadilla quesadilla paella fideuá risotto torrija tiramisú brownie cheesecake solomillo chuletón entrecot costilla alita
+const WRITTEN = `hamburguesa pizza croqueta tortilla ensalada ensaladilla hummus empanada empanadilla quesadilla paella fideuá risotto torrija tiramisú brownie cheesecake solomillo chuletón entrecot costilla alita
   calamares chipirones langostino zamburiña vieira mejillones ceviche brava carbonara raviolis espaguetis lasaña albóndiga guacamole salmorejo gazpacho ensaimada berenjena alcachofa champiñones huevo`.split(/\s+/).flatMap((w) => (/[aeo]$/.test(w) ? [w, `${w}s`] : [w]));
 const WORDS = WRITTEN.map(norm);
 /** Dos palabras iguales aquí solo se distinguen en letras dobles, «b» y «v», «ll» e «y» entre vocales, una hache muda o una «u» tras la «q». */
@@ -16,8 +16,8 @@ function near(a: string, b: string) {
   const x = a.slice(i), y = b.slice(i);
   return x === y || x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
 }
-/** Al final, dos que no siguen la regla. */
-const BY_SOUND = new Map([...WORDS.map((w) => [sound(w), w] as const), ['crocreta', 'croqueta'], ['crocretas', 'croquetas'], ['bacalo', 'bacalao']]), LONG = 8;
+/** Al final, las que no siguen la regla. */
+const BY_SOUND = new Map([...WORDS.map((w) => [sound(w), w] as const), ['crocreta', 'croqueta'], ['crocretas', 'croquetas'], ['cocreta', 'croqueta'], ['cocretas', 'croquetas'], ['bacalo', 'bacalao']]), LONG = 8;
 const cache = new Map<string, string>();
 /** La palabra bien escrita, si es una errata segura; si no, la misma. */
 export function proper(w: string): string {
@@ -29,3 +29,5 @@ export function proper(w: string): string {
   }
   return is;
 }
+/** Con sus tildes, para enseñarla. */
+export const accented = (w: string) => WRITTEN[WORDS.indexOf(w)] ?? w;

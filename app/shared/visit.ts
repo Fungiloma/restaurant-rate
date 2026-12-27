@@ -9,6 +9,8 @@ export const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g
 /** El precio, a dos decimales: una copia puede traer más y el formulario no los admite. */
 export const cents = (v: VisitInput): VisitInput => (v.pricePerPerson === null ? v : { ...v, pricePerPerson: Math.round(v.pricePerPerson * 100 + 1e-7) / 100 });
 
+/** Lo más largo que puede ser el tipo de un plato, aquí y en el servidor. */
+export const FAMILY_MAX = 40;
 /** El tope del precio por persona, aquí y en el servidor. */
 export const PRICE_LIMIT = 10_000;
 /** Lo escrito en el precio: con coma o con punto, y con «€» si se quiere. `null` si no hay nada y `undefined` si no es un precio. */

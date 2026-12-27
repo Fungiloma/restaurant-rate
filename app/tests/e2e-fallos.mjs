@@ -1489,19 +1489,18 @@ await run(async () => {
     await page.unrouteAll({ behavior: 'wait' }); await page.context().close();
   });
 
-  await step('platos: el nombre de una familia la abre, y lo que solo lo lleva escrito va debajo y sin puesto', async () => {
+  await step('platos: una sola lista por nota con lo que lleva cada palabra en el nombre, en su tipo o en el restaurante', async () => {
     const { page } = await group('Hugo', 'Carta', [{ id: 'c1', restaurant: 'Casa Pepe', starters: [['Croquetas de jamón', 9]] }, { id: 'c2', restaurant: 'La Dehesa', starters: [['Cecina', 6]] }, { id: 'c3', restaurant: 'El Faro', starters: [['Croquetas de choco', 8], ['Chipirones', 5]] }]);
     await page.click('nav >> text=Ranking'); await page.click('text="Platos"');
-    const search = async (q) => { await page.fill('[aria-label="Buscar un plato"]', q); return page.evaluate(() => [...document.querySelectorAll('.board')].map((b) => [...b.querySelectorAll('strong')].map((e) => `${b.querySelector('.pos') ? '' : 'sin puesto: '}${e.textContent}`)).flat()); };
-    assert.deepEqual(await search('jamón'), ['Cecina', 'sin puesto: Croquetas de jamón']);
-    assert.deepEqual(await search('calamares'), ['Chipirones']);
-    assert.deepEqual(await search('croquetas pepe'), ['Croquetas de jamón']); assert.equal(await page.locator('text=llevan en el nombre').count(), 0);
-    // Sin ninguno de la familia no hay ranking, pero tampoco se dice que no hay nada.
+    const search = async (q) => { await page.fill('[aria-label="Buscar un plato"]', q); return page.evaluate(() => [...document.querySelectorAll('.board li')].map((l) => `${l.querySelector('.pos').textContent} ${l.querySelector('strong').textContent}`)); };
+    assert.deepEqual(await search('jamón'), ['1 Croquetas de jamón', '2 Cecina']);
+    assert.deepEqual(await search('calamares'), ['1 Chipirones']);
+    assert.deepEqual(await search('croquetas pepe'), ['1 Croquetas de jamón']);
     assert.deepEqual(await search('gambas'), []); await page.waitForSelector('text=Ningún plato así');
-    assert.deepEqual(await search('chocos'), ['Croquetas de choco']);
+    assert.deepEqual(await search('chocos'), ['1 Croquetas de choco']);
     // Con una errata se dice qué se enseña, sin mover el campo; con una palabra que no está, nada.
     const field = () => page.locator('[aria-label="Buscar un plato"]').boundingBox(), at = await field(), said = () => page.textContent('.count');
-    assert.deepEqual(await search('croqetas'), ['Croquetas de jamón', 'Croquetas de choco']); assert.match(await said(), /^Resultados de "croquetas"\. 2 restaurantes/); assert.deepEqual(await field(), at);
+    assert.deepEqual(await search('croqetas'), ['1 Croquetas de jamón', '2 Croquetas de choco']); assert.match(await said(), /^Resultados de "croquetas"\. 2 restaurantes/); assert.deepEqual(await field(), at);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/errata.png` });
     await search('croquetas'); assert.doesNotMatch(await said(), /Resultados de/);
     assert.deepEqual(await search('cecilia'), []); await page.waitForSelector('text=Ningún plato así');

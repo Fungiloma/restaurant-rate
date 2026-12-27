@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GroupData, Visit } from '../../shared/types.ts';
-import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes, warm, type Dish } from '../dishes.ts';
+import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes, type Dish } from '../dishes.ts';
 import { countryName } from '../../shared/countries.ts';
 import { byScore, fmt, groupBy, land, mean, norm, placeKey, places, plural, spot, type Place } from '../lib.ts';
 import { focusOn, link, useBack } from '../router.ts';
@@ -13,11 +13,11 @@ const SHORT = 30;
 interface Entry { key: string; title: string; sub: ReactNode; score: number | null; zone: Zone; href?: string; open?: () => void }
 
 /** El color del número 1 y las medallas dependen solo de la posición: si cambia el orden, cambian con él. Lo que no tiene nota va al final y sin puesto. */
-const Board = ({ items, plain }: { items: Entry[]; plain?: boolean }) => (
+const Board = ({ items }: { items: Entry[] }) => (
   <ol className="rows board">
     {items.map((it, i) => {
-      const inner = <>{!plain && it.score !== null && <span className="pos">{i + 1}</span>}<span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
-      return <li key={it.key} className={i === 0 && !plain && it.score !== null ? 'first' : undefined} style={zoneStyle(it.zone)}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <button className="row" onClick={it.open}>{inner}</button>}</li>;
+      const inner = <>{it.score !== null && <span className="pos">{i + 1}</span>}<span className="row-main"><strong>{it.title}</strong><small>{it.sub}</small></span><Score value={it.score} /></>;
+      return <li key={it.key} className={i === 0 && it.score !== null ? 'first' : undefined} style={zoneStyle(it.zone)}>{it.href ? <a className="row" {...link(it.href)}>{inner}</a> : <button className="row" onClick={it.open}>{inner}</button>}</li>;
     })}
   </ol>
 );
@@ -38,7 +38,6 @@ export function Ranking({ data }: { data: GroupData }) {
   const [open, setOpen] = useState<boolean>(saved.open ?? false);
   useEffect(() => history.replaceState({ ...history.state, ranking: { gid: data.group.id, tab, country, q, f, open, family, all } }, ''), [tab, country, q, f, open, family, all]);
   const menu = useMemo(() => (tab === 'dishes' ? dishes(data) : []), [data, tab]);
-  useEffect(() => warm(menu), [menu]);
   // Todo va por restaurante, con la media de sus visitas, y en este orden: países, ciudades, «Mejor» y lista cuadran entre sí.
   const board = useMemo(() => places(data.visits).sort(byScore), [data]);
   // Al volver de una ficha, la familia elegida puede quedar fuera de su fila.
@@ -101,10 +100,9 @@ export function Ranking({ data }: { data: GroupData }) {
         {top}
         <div className="filters" id="filtros">{search('Buscar un plato')}{open && selects}</div>
         <div className="families" ref={row} role="group" aria-label="Tipos de plato">{familiesIn(menu).map((l) => <button key={l} className="chip" aria-pressed={!q.trim() && family === l} onClick={() => { setQ(''); setFamily(family === l && !q.trim() ? '' : l); }}>{l}</button>)}</div>
-        <p className="count" aria-live="polite"><span>{asked?.as && `Resultados de "${asked.as}". `}{hits ? (!items.length && asked?.also.length ? 'Ninguno para el ranking' : `${plural(items.length, 'restaurante')}, por su mejor plato`) : `Los mejores platos, de ${list.length}`}</span>
+        <p className="count" aria-live="polite"><span>{asked?.as && `Resultados de "${asked.as}". `}{hits ? `${plural(items.length, 'restaurante')}, por su mejor plato` : `Los mejores platos, de ${list.length}`}</span>
           {(chosen > 0 || hits) && <button className="text-btn" onClick={() => { reset(); setFamily(''); }}>Quitar filtros</button>}</p>
-        {items.length ? <Board items={items} /> : !asked?.also.length && <Empty title="Ningún plato así"><p>Prueba con otro nombre o quita los filtros.</p></Empty>}
-        {!!asked?.also.length && <><h2 className="also-title">{items.length ? 'También lo llevan en el nombre' : 'Lo llevan en el nombre'}</h2><Board plain items={asked.also.map((d) => entry(d))} /></>}
+        {items.length ? <Board items={items} /> : <Empty title="Ningún plato así"><p>Prueba con otro nombre o quita los filtros.</p></Empty>}
         {!hits && list.length > items.length && <button className="btn wide" onClick={() => { setAll(true); focusOn(`.board li:nth-child(${SHORT + 1}) .row`); }}>Ver los {list.length}</button>}
       </>
     );

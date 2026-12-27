@@ -190,6 +190,49 @@ await run(async () => {
     assert.deepEqual(await rows(), before);
   });
 
+  await step('cambiar el tipo de un plato: va a esa familia y no a la otra, vuelve a automático, y lo mismo sin conexión', async () => {
+    const page = await device('light', { viewport: { width: 320, height: 640 } });
+    await login(page, 'Tipa'); await page.click('.switcher'); await page.fill('text=Crear un grupo privado >> input', 'Tipos'); await page.click('dialog >> text=Crear >> nth=-1'); await page.waitForSelector('text=Aún no hay restaurantes');
+    const type = page.locator('.plate-type select').first(), dish = page.locator('.plate-name').first(), shown = () => type.evaluate((e) => e.selectedOptions[0].textContent), box = () => type.evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return [x, y + scrollY, width, height]; });
+    // Dos sitios con pizza y con croquetas, para que las dos familias tengan botón.
+    const add = async (name, plate, choose) => {
+      await page.click('[aria-label="Puntuar un restaurante"]'); await page.fill('text=Nombre >> input', name); await page.selectOption('text=Cocina >> select', 'Bar'); await page.fill('text=Ciudad >> input', 'lugo'); await page.waitForSelector('[role=option] >> text=Lugo'); await page.press('text=Ciudad >> input', 'Enter');
+      await next(page); await page.click('.chip'); await next(page); await dish.fill(plate); await choose?.();
+      await next(page); await dish.fill('Pizza margarita'); await next(page); await page.click('text=Sin postre'); await next(page); await next(page);
+      await page.click('text=Guardar así'); await page.click('text=Ver el detalle'); await page.waitForSelector('.reveal', { state: 'detached' });
+    };
+    await add('Uno', 'Croquetas de setas');
+    await add('Dos', 'Croquetas de jamón', async () => {
+      // Ni al escribir ni al cambiar la propuesta se mueve nada.
+      const at = await box(), slider = () => page.locator('.slider').first().evaluate((e) => e.getBoundingClientRect().top + scrollY), top = await slider(); assert.ok(at[3] >= 44);
+      for (const [name, is] of [['', 'Ninguno'], ['Espaguetis a la carbonara', 'Carbonara y Pasta'], ['Solomillo', 'Chuletón y carnes a la brasa'], ['Croquetas de jamón', 'Croquetas']]) { await dish.fill(name); assert.deepEqual([await shown(), await box(), await slider()], [`${is} (automático)`, at, top]); }
+      await a11y(page, 'tipo de plato');
+    });
+    const families = async (name) => { await page.click('nav >> text=Ranking'); await page.click('text="Platos"'); const chip = page.locator(`.families >> text="${name}"`); if (!await chip.count()) return null; await chip.click(); return (await page.locator('.board strong').allTextContents()).sort(); };
+    const change = async (value) => { await page.click('nav >> text=Sitios'); await page.click('.diary >> text="Dos"'); await page.click('text=Editar visita'); await next(page); await next(page); const was = await shown(); await type.selectOption(value); for (let i = 0; i < 4; i++) await next(page); await page.waitForSelector('text=Editar visita'); return was; };
+    const stored = async () => page.evaluate(async () => { const { groups } = await (await fetch('/api/me')).json(), { visits } = await (await fetch(`/api/groups/${groups.find((g) => !g.isPublic).id}`)).json(), v = visits.find((x) => x.restaurant === 'Dos'); return [v.version, v.starters[0].family ?? null]; });
+    assert.deepEqual(await families('Croquetas'), ['Croquetas de jamón', 'Croquetas de setas']);
+    for (const offline of [false, true]) {
+      if (offline) { await page.evaluate(() => navigator.serviceWorker.ready); await page.context().setOffline(true); }
+      const [version] = offline ? [3] : await stored();
+      assert.equal(await change('Pizzas'), 'Croquetas (automático)');
+      assert.equal(await families('Croquetas'), null); assert.deepEqual(await families('Pizzas'), ['Croquetas de jamón', 'Pizza margarita']); assert.match(await page.textContent('.board'), /También: Pizza margarita/);
+      await page.fill('[aria-label="Buscar un plato"]', 'pizza jamón'); assert.deepEqual(await page.locator('.board strong').allTextContents(), ['Croquetas de jamón']);
+      if (!offline) { await page.waitForFunction(() => !globalThis.stored().pending.length); assert.deepEqual(await stored(), [version + 1, 'Pizzas']); }
+      // El nombre se cambia y lo elegido se queda.
+      await page.click('nav >> text=Sitios'); await page.click('.diary >> text="Dos"'); await page.click('text=Editar visita'); await next(page); await next(page); await dish.fill('Tarta de queso'); assert.equal(await shown(), 'Pizzas');
+      await page.click('[aria-label=Salir]'); await page.click('text=Descartar');
+      assert.equal(await change(''), 'Pizzas');
+      assert.deepEqual(await families('Croquetas'), ['Croquetas de jamón', 'Croquetas de setas']);
+      if (offline) { assert.equal(await page.evaluate(() => 'family' in globalThis.stored().pending[0].visit.starters[0]), false); await change('Ninguno'); assert.equal(await families('Croquetas'), null); await page.context().setOffline(false); }
+      await page.waitForFunction(() => !globalThis.stored().pending.length);
+      assert.equal((await stored())[1], offline ? 'Ninguno' : null);
+    }
+    await page.context().close();
+    // Quien no puede editarla no ve ningún control.
+    await guest.goto(BASE); await guest.click('text=Bar "El Ñu"'); await guest.waitForSelector('.plate'); assert.equal(await guest.locator('select').count(), 0);
+  });
+
   await step('la política de privacidad se abre desde la cuenta y se lee sin JavaScript', async () => {
     await ana.click('nav >> text=Cuenta');
     await ana.waitForSelector('text=Datos de Constitución');

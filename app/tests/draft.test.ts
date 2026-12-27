@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { readPrice, writePrice } from '../shared/visit.ts';
 import type { Plate, VisitInput } from '../shared/types.ts';
-import { finished, individual, resize, switchMains, toggleCourse, type Work } from '../src/draft.ts';
+import { finished, individual, resize, switchMains, toggleCourse, type Work, mend } from '../src/draft.ts';
 
 const name = (id: string) => ({ a: 'Ana', b: 'Bea', c: 'Carlos' })[id]!;
 const plate = (id: string, name: string, scores: Record<string, number> = {}, dinerId?: string): Plate => ({ id, name, scores, skipped: [], ...(dinerId ? { dinerId } : {}) });
@@ -83,4 +83,17 @@ test('el precio se lee con coma o con punto, y lo que no es un precio no pasa po
   expect([writePrice(12.5), writePrice(null), writePrice(undefined)]).toEqual(['12,5', '', '']);
   // Un borrador antiguo podía llevar un número que el formulario no dejaba guardar: se ve y tampoco deja.
   expect([-5, 99999].map((n) => readPrice(writePrice(n)))).toEqual([undefined, undefined]);
+});
+
+test('el tipo elegido a mano sigue con el plato al pasar a compartir y al volver, y con otra versión de la app', () => {
+  const mains = [{ ...plate('1', 'Paella', { a: 9 }, 'a'), family: 'Tacos' }, { ...plate('2', 'Principal de Bea', {}, 'b'), family: 'Ninguno' }], w = switchMains(work({ mains }), true, name);
+  expect(w.visit.mains.map((m) => [m.name, m.family])).toEqual([['Paella', 'Tacos'], ['Principal 2', 'Ninguno']]);
+  expect(switchMains(w, false, name).visit.mains).toEqual(mains);
+  // El mismo plato pedido por dos se une: vale el tipo de quien lo haya elegido.
+  expect(switchMains(work({ mains: [plate('1', 'Paella', { a: 9 }, 'a'), { ...plate('2', 'paella', { b: 7 }, 'b'), family: 'Tacos' }] }), true, name).visit.mains[0]).toMatchObject({ name: 'Paella', family: 'Tacos' });
+  const shared = { ...work({ mains: [{ ...plate('1', 'Pizza', { a: 8, b: 6 }), family: 'Pasta' }, plate('2', 'Pan', { a: 5 })] }).visit, mainShared: true };
+  expect(switchMains({ visit: shared }, false, name).visit.mains.map((m) => m.family)).toEqual(['Pasta', undefined]);
+  // Al leerla del móvil no se toca, y lo que no podría subirse se quita.
+  expect(mend(shared, name)).toBe(shared);
+  for (const family of [3, null, '', ' ', 'x'.repeat(41)]) expect('family' in mend({ ...shared, mains: [{ ...shared.mains[0], family }] }, name)!.mains[0]!).toBe(false);
 });
