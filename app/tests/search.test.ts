@@ -2,7 +2,6 @@ import { expect, test } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
 import { norm } from '../shared/visit.ts';
 import { dishes, familiesIn, searchDishes, type Dish } from '../src/dishes.ts';
-import { TYPES } from '../src/families.ts';
 import { CARTAS } from './cartas.ts';
 import { GRAFIAS } from './grafias.ts';
 import { NUEVOS } from './nuevos.ts';
@@ -19,12 +18,20 @@ const find = (all: Dish[], q: string) => searchDishes(all, q).hits.map((d) => d.
 const NAMES = [...PLATOS, ...CARTAS, ...NUEVOS].flatMap(([, x]) => x.split('|'));
 const dice = (seed: number) => (max: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * max); };
 
-test('un plato sale si cada palabra está en su nombre, en cualquier orden, o es el nombre de su familia: todos en una lista y por nota', () => {
+test('un plato sale si cada palabra está en su nombre o en el de su familia, en cualquier orden: todos en una lista y por nota', () => {
   const all = menu('Tacos de solomillo', 'Croquetas de jamón', 'Solomillo al whisky', { name: 'Cuatro quesos', family: 'Pizzas' }, 'Pizza cuatro quesos', 'Tabla de quesos', { name: 'Crispy chicken', family: 'Hamburguesas' }, 'Hamburguesa de pollo', 'Jamón ibérico', 'Cecina', 'Cheesecake', 'Arroz con leche', 'Fideuá', 'Panceta', 'Pan');
   for (const [q, names] of [
     ['solomillo', ['Tacos de solomillo', 'Solomillo al whisky']], ['whisky solomillo', ['Solomillo al whisky']], ['jamón', ['Croquetas de jamón', 'Jamón ibérico', 'Cecina']], ['pizza cuatro quesos', ['Cuatro quesos', 'Pizza cuatro quesos']],
-    ['hamburguesa pollo', ['Hamburguesa de pollo']], ['burger', ['Crispy chicken', 'Hamburguesa de pollo']], ['tarta de queso', ['Cheesecake']], ['queso tarta', ['Cheesecake']], ['tarta', ['Cheesecake']], ['arroz', ['Arroz con leche', 'Fideuá']], ['QUÉSO', ['Cuatro quesos', 'Pizza cuatro quesos', 'Tabla de quesos']],
+    ['hamburguesa pollo', ['Hamburguesa de pollo']], ['burger', ['Crispy chicken', 'Hamburguesa de pollo']], ['tarta de queso', ['Cheesecake']], ['queso tarta', ['Cheesecake']], ['tarta', ['Cheesecake']], ['arroz', ['Arroz con leche', 'Fideuá']], ['QUÉSO', ['Cuatro quesos', 'Pizza cuatro quesos', 'Tabla de quesos', 'Cheesecake']],
     ['pan', ['Panceta', 'Pan']], ['croq', ['Croquetas de jamón']], ['croq jamón', []], ['croquetas ja', ['Croquetas de jamón']], ['ramen', []], ['!!', []], ['', []],
+  ] as const) expect([q, find(all, q)]).toEqual([q, names]);
+});
+
+test('una familia no hace falta nombrarla entera: vale cualquier palabra suya que cuente, junto a las del plato', () => {
+  const all = menu('Chuletón', 'Entrecot de vaca', { name: 'Pollo a la brasa', family: 'Ninguno' }, 'Bravas', 'Cheesecake', 'Ensaladilla', 'Tortilla de Betanzos', 'Cecina', 'Alitas de la casa');
+  for (const [q, names] of [
+    ['chuletón a la brasa', ['Chuletón', 'Entrecot de vaca']], ['entrecot a la brasa', ['Entrecot de vaca']], ['brasa', ['Chuletón', 'Entrecot de vaca', 'Pollo a la brasa']], ['carnes vaca', ['Entrecot de vaca']], ['patatas', ['Bravas', 'Tortilla de Betanzos']], ['patates braves', ['Bravas']], ['queso', ['Cheesecake']],
+    ['ensaladilla rusa', ['Ensaladilla']], ['tortilla española', ['Tortilla de Betanzos']], ['charcutería', ['Cecina']], ['wings', ['Alitas de la casa']], ['entrecot de buey a la brasa', []], ['a la', ['Pollo a la brasa']],
   ] as const) expect([q, find(all, q)]).toEqual([q, names]);
 });
 
@@ -41,6 +48,13 @@ test('las palabras que no dicen nada y las cantidades no cuentan, salvo que no s
   for (const q of ['espaguetis carbonara', 'espaguetis a la carbonara', 'spaghetti alla carbonara', 'espaguetis de c', 'espaguetis al']) expect([q, find(all, q)]).toEqual([q, pasta]);
   for (const q of ['ración de croquetas', '2 raciones de croquetas', 'media de croquetas', '½ ración de croquetas', 'plato de croquetas', 'una tapa de croquetas', 'croquetas d']) expect([q, find(all, q)]).toEqual([q, ['Croquetas de jamón']]);
   for (const [q, names] of [['penne arrabbiata', ['Penne all’arrabbiata']], ['penne all arrabbiata', ['Penne all’arrabbiata']], ['media', ['Media ración de callos']], ['ración de', ['Media ración de callos']], ['tres leches', ['Tres leches']], ['3 leches', ['Tres leches']], ['leche', ['Tres leches', 'Leche frita']]] as const) expect([q, find(all, q)]).toEqual([q, names]);
+});
+
+test('una cantidad delante sobra si es una docena o un par y, si es un número, solo cuando con él no sale nada', () => {
+  const all = menu('Croquetas de jamón', 'Croquetas de setas', 'Tres leches', 'Leche frita', 'Pizza cuatro quesos', 'Tabla de quesos', 'Cheesecake');
+  for (const q of ['6 croquetas', 'dos croquetas', 'media docena de croquetas', 'docena de croquetas', '2 docenas de croquetas', 'un par de croquetas', 'seis raciones de croquetas', '6 uds de croquetas', '12 croq']) expect([q, find(all, q)]).toEqual([q, ['Croquetas de jamón', 'Croquetas de setas']]);
+  for (const [q, names] of [['4 croquetas de jamón', ['Croquetas de jamón']], ['tres leches', ['Tres leches']], ['3 leches', ['Tres leches']], ['4 quesos', ['Pizza cuatro quesos']], ['cuatro quesos', ['Pizza cuatro quesos']], ['6 ostras', []], ['6', []]] as const) expect([q, find(all, q)]).toEqual([q, names]);
+  expect(searchDishes(all, '6 croqetas')).toMatchObject({ as: '6 croquetas', hits: [{ name: 'Croquetas de jamón' }, { name: 'Croquetas de setas' }] });
 });
 
 test('«con cebolla» no trae «sin cebolla», tampoco si se empieza por «con»', () => {
@@ -85,7 +99,7 @@ test('cualquier principio de un nombre encuentra su plato, y el de cada botón t
 test('al azar: lo mismo que una búsqueda ingenua', () => {
   // Cada palabra, con sus formas. La ingenua compara formas de esta lista; no sabe nada de `src/dishes.ts`.
   const WORDS = ['croqueta croquetas', 'jamon jamones', 'pollo pollos', 'pan panes', 'panceta pancetas', 'queso quesos', 'arroz arroces', 'leche leches', 'nuez nueces', 'chipiron chipirones txipiron txipirones', 'seta setas', 'casa', 'cebolla cebollas', 'cebollino', 'limon limones', 'brasa brasas', 'norte', 'pizza pizzas', 'curry curri', 'ramen'].map((x) => x.split(' '));
-  const LABELS: Record<string, string> = { Pizzas: 'pizza', Croquetas: 'croqueta', Curry: 'curry', Ramen: 'ramen' }, VOID = 'a agli ai al all alla alle allo amb and ao au aux con d da de degli dei del dell della delle dello di e el en i l la las los o por su un una unas unos with y'.split(' ');
+  const LABELS: Record<string, string[]> = { Pizzas: ['pizza'], Croquetas: ['croqueta'], Curry: ['curry'], Ramen: ['ramen'], 'Tarta de queso': ['tarta', 'queso', 'cheesecake'], 'Chuletón y carnes a la brasa': ['chuleton', 'carnes', 'brasa'] }, VOID = 'a agli ai al all alla alle allo amb and ao au aux con d da de degli dei del dell della delle dello di e el en i l la las los o por su un una unas unos with y'.split(' ');
   const r = dice(7), pick = <T,>(xs: readonly T[]) => xs[r(xs.length)]!, word = () => pick(WORDS), of = (w: string) => WORDS.find((f) => f.includes(w)) ?? [w];
   let found = 0;
   for (let k = 0; k < 4000; k++) {
@@ -97,7 +111,7 @@ test('al azar: lo mismo que una búsqueda ingenua', () => {
     const same = (w: string, last: boolean, x: string) => of(x).some((f) => f === w || (last && f.startsWith(w)));
     const naive = all.filter((d) => {
       const name = d.name.split(' '), place = d.visit.restaurant.toLowerCase().split(' ');
-      const own = count.map(({ w, last, having }) => name.some((x, i) => same(w, last, x) && !(having && name[i - 1] === 'sin')) || d.families.some((l) => same(w, last, LABELS[l]!)));
+      const own = count.map(({ w, last, having }) => name.some((x, i) => same(w, last, x) && !(having && name[i - 1] === 'sin')) || d.families.some((l) => LABELS[l]!.some((x) => same(w, last, x))));
       return own.includes(true) && count.every(({ w, having }, i) => own[i] || (place.some((x) => same(w, false, x)) && !(having && name.some((x) => same(w, false, x)))));
     });
     found += naive.length;
@@ -106,18 +120,16 @@ test('al azar: lo mismo que una búsqueda ingenua', () => {
   expect(found).toBeGreaterThan(2000);
 });
 
-test('al azar: escribir una letra más nunca añade platos, salvo al corregir una errata, nombrar una familia o acabar el nombre del restaurante', () => {
+test('al azar: escribir una letra más nunca añade platos, salvo al corregir una errata, quitar una cantidad o acabar el nombre del restaurante', () => {
   const r = dice(23), added: string[] = [], pick = <T,>(xs: readonly T[]) => xs[r(xs.length)]!, VOID = /^(a|ai|al|all[aeo]?|amb|and|con|de|del|di|e|el|en|i|la|las|los|o|un|una|y)$/;
-  // Las familias que se llaman con más de una palabra: con solo la primera aún no se han nombrado.
-  const LONG = TYPES.filter((l) => l.split(' y ').some((x) => x.split(' ').length > 1));
   for (let k = 0; k < 250; k++) {
     const all = menu(...Array.from({ length: 60 }, (_, i) => ({ name: pick(NAMES), at: `Casa ${pick(NAMES).split(' ').at(-1)} ${i}` }))), words = Array.from({ length: 3 }, () => pick(pick(NAMES).split(' '))), typed = r(2) ? pick(NAMES) : words.join(' ');
     let before: ReturnType<typeof searchDishes> | undefined, last = '';
     for (let i = 1; i <= typed.length; i++) {
       const q = typed.slice(0, i), now = searchDishes(all, q), said = norm(last).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
       // Mientras solo hay palabras que no dicen nada, cuentan; en cuanto hay otra, dejan de contar.
-      const says = said.some((w, j) => !VOID.test(w) && (j < said.length - 1 || !'agli allo and con de el i la los o por su una with y'.split(' ').some((e) => e.startsWith(w)))) && !/^(medi[oa]|raci|tapa|plato|trozo|[123]\b|un|dos|tres)/.test(norm(last));
-      if (before && says && !before.as && !now.as) for (const d of now.hits) if (!before.hits.includes(d) && !d.families.some((l) => LONG.includes(l)) && !norm(d.visit.restaurant).split(/[^\p{L}\p{N}]+/u).some((w) => norm(q).includes(w.replace(/s$/, '')))) added.push(`${q}: ${d.name} [${d.families}] ${d.visit.restaurant}`);
+      const says = said.some((w, j) => !VOID.test(w) && (j < said.length - 1 || !'agli allo and con de el i la los o por su una with y'.split(' ').some((e) => e.startsWith(w)))) && !/^(medi[oa]|raci|tapa|plato|trozo|docena|par|\d+\b|un|dos|tres|cuatro|cinco|seis)/.test(norm(last));
+      if (before && says && !before.as && !now.as) for (const d of now.hits) if (!before.hits.includes(d) && !said.some((w) => find([{ ...d, name: d.visit.restaurant, families: [] }], w).length)) added.push(`${q}: ${d.name} [${d.families}] ${d.visit.restaurant}`);
       before = now; last = q;
     }
   }

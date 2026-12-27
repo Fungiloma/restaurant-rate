@@ -28,7 +28,7 @@ export function bestAndWorst(scores: number[]) {
 
 export interface Place { key: string; latest: Visit; visits: Visit[]; score: number | null }
 /** Con la misma fecha, siempre en el mismo orden: si no, dos sitios se cambiarían al terminar una subida. */
-const byDate = (a: Visit, b: Visit) => b.visitedAt - a.visitedAt || (a.id < b.id ? -1 : 1);
+export const byDate = (a: Visit, b: Visit) => b.visitedAt - a.visitedAt || (a.id < b.id ? -1 : 1);
 /** Para comparar países: «Escocia» y «UK» son el mismo. Lo que está sin subir o se descargó antes no ha pasado por el servidor. */
 export const land = (s: string) => spot(countryName(s));
 /** Para comparar ciudades y países, que cada cual puede haber escrito a su manera: tampoco cuentan los signos. */

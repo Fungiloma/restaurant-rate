@@ -1,6 +1,6 @@
-import type { GroupData, Plate, Visit } from '../shared/types.ts';
+import type { GroupData, Plate, Visit, VisitInput } from '../shared/types.ts';
 import { plateScore } from '../shared/scoring.ts';
-import { byScore, mean, norm, placeKey } from './lib.ts';
+import { byDate, byScore, mean, norm, placeKey } from './lib.ts';
 import { clean, type Course, CURED, familiesOf, NO_TYPE, plain, RICE, TYPES } from './families.ts';
 import { writings } from './foods.ts';
 import { accented, proper } from './typos.ts';
@@ -15,7 +15,10 @@ export const chosen = ({ family }: Plate) => (family === NO_TYPE || TYPES.includ
 /** De qué familias diría la app que es. */
 export const proposed = (name: string, category: string, course: Course) => (unnamed(norm(name)) ? [] : familiesOf(name, category, course));
 
-/** Un plato por nombre y restaurante, con la media de todas las veces que se ha pedido. No entra lo que nadie probó. Si su tipo se ha elegido a mano, es solo de ese: el de la última visita que lo diga. */
+/**
+ * Un plato por nombre y restaurante, con la media de todas las veces que se ha pedido. No entra lo que nadie probó. Si su tipo se ha elegido a mano, es solo de ese: el de la última visita que lo diga.
+ * A igual nota, antes el de la última visita, como los restaurantes: no depende de cómo lleguen las visitas, que cambia al subir una.
+ */
 export function dishes({ visits }: Pick<GroupData, 'visits'>): Dish[] {
   const m = new Map<string, { plates: { plate: Plate; score: number; visit: Visit }[]; families: Set<string> }>();
   const add = (visit: Visit, place: string, plate: Plate, course: Course) => {
@@ -26,11 +29,18 @@ export function dishes({ visits }: Pick<GroupData, 'visits'>): Dish[] {
     for (const f of familiesOf(name, visit.category, course)) d.families.add(f);
     m.set(key, d);
   };
-  for (const v of visits) { const at = placeKey(v); for (const p of v.starters) add(v, at, p, 'starter'); for (const p of v.desserts) add(v, at, p, 'dessert'); for (const p of v.mains) add(v, at, p, 'main'); }
+  for (const v of [...visits].sort(byDate)) { const at = placeKey(v); for (const p of v.starters) add(v, at, p, 'starter'); for (const p of v.desserts) add(v, at, p, 'dessert'); for (const p of v.mains) add(v, at, p, 'main'); }
   return [...m].map(([key, { plates, families }]) => {
-    const latest = (all: typeof plates) => all.reduce((a, b) => ((b.visit.visitedAt - a.visit.visitedAt || Number(b.visit.id > a.visit.id)) > 0 ? b : a)), { plate, visit } = latest(plates), byHand = plates.filter((p) => chosen(p.plate)), type = byHand.length && chosen(latest(byHand).plate);
+    // La última visita va la primera.
+    const { plate, visit } = plates[0]!, byHand = plates.find((p) => chosen(p.plate)), type = byHand && chosen(byHand.plate);
     return { key, name: plate.name.trim(), visit, score: mean(plates.map((p) => p.score))!, families: !type ? [...families] : type === NO_TYPE ? [] : [type], visits: new Set(plates.map((p) => p.visit)).size };
   }).sort(byScore);
+}
+
+/** De qué familias será en el ranking un plato de `visit` si no se le elige tipo: de la que se haya elegido para ese plato en otra visita al sitio (`others`) o en esta o, si no, de las que propone la app. */
+export function automatic(others: Visit[], visit: VisitInput, plate: Plate, course: Course) {
+  const free = (ps: Plate[]) => ps.map(({ family, ...p }) => (p.id === plate.id || !family ? p : { ...p, family })), now = { ...visit, starters: free(visit.starters), mains: free(visit.mains), desserts: free(visit.desserts) } as Visit;
+  return dishes({ visits: [...others, now] }).find((d) => d.key === `${placeKey(visit)}|${norm(plate.name)}`)?.families ?? proposed(plate.name, visit.category, course);
 }
 
 /** Familias que se pueden comparar, por estar en dos restaurantes o más. Primero las que están en más. */
@@ -45,8 +55,10 @@ export const currentFamily = (label: string) => (label === 'Arroces' ? RICE : la
 
 /** Las que no dicen nada, también en los idiomas de las cartas. */
 const EMPTY = 'a agli ai al all alla alle allo amb and ao au aux con d da de degli dei del dell della delle dello di e el en i l la las los o por su un una unas unos with y'.split(' ');
-/** Cuánto se pide, si va delante: «media ración de». Un número suelto sí dice algo: «tres leches». */
-const AMOUNT = /^((\d+|una?s?|dos|tres|cuatro) )?((medi[oa]|1 2|racion(es)?|porcion(es)?|trozos?|tapas?)( de)? |platos? de )+(?=\S)/;
+/** Cuánto se pide, si va delante: «media ración de», «un par de». */
+const NUMBER = '(\\d+|una?s?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce) ', AMOUNT = new RegExp(`^(${NUMBER})?((medi[oa]|1 2|racion(es)?|porcion(es)?|trozos?|tapas?|docenas?|par|uds?|unidad(es)?)( de)? |platos? de )+(?=\\S)`);
+/** Un número suelto puede decir algo («tres leches»): solo sobra si con él no sale nada («6 croquetas»). */
+const COUNT = new RegExp(`^${NUMBER}(de )?(?=\\S)`);
 /** Guarda lo que ya se ha calculado: las palabras y los nombres se repiten, y así no se hace en cada letra que se escribe. */
 const once = <T,>(f: (text: string) => T) => { const kept = new Map<string, T>(); return (text: string) => { let is = kept.get(text); if (is === undefined) kept.set(text, is = f(text)); return is; }; };
 /** Una palabra en singular y en plural. */
@@ -62,9 +74,9 @@ const read = once((name) => {
   for (const { at, form } of writings(text)) add(form, / sin $/.test(` ${text.slice(0, at)}`));
   return { any: ` ${[...any].join(' ')} `, real: ` ${[...real].join(' ')} ` };
 });
-/** Los nombres de cada familia: el de su botón, cada uno de los dos si tiene dos («Jamón y embutidos») y estos otros. Lo más concreto («paella», «solomillo») no está. */
-const NAMES = [...TYPES.flatMap((l) => l.split(' y ').map((name) => [name, l])), ['charcuteria', CURED], ['burger', 'Hamburguesas'], ['cheesecake', 'Tarta de queso'], ['tarta', 'Otras tartas', 'Tarta de queso'], ['tortilla española', 'Tortilla de patata'], ['bravas', 'Patatas bravas'], ['ribs', 'Costillas'], ['wings', 'Alitas']]
-  .map(([name, ...labels]) => ({ labels, words: plain(name!).split(' ').filter((w) => !EMPTY.includes(w)).map((w) => read(both(w)).any) }));
+/** Con qué otras palabras se busca una familia, además de las de su botón. Lo más concreto («paella», «solomillo») no está. */
+const ALSO: Record<string, string> = { [CURED]: 'charcuteria', Ensaladilla: 'rusa', Hamburguesas: 'burger', 'Tarta de queso': 'cheesecake', 'Tortilla de patata': 'española', Costillas: 'ribs', Alitas: 'wings' };
+const called = once((family) => read(plain(`${family} ${ALSO[family] ?? ''}`).split(' ').filter((w) => !EMPTY.includes(w)).map(both).join(' ')).any);
 
 /** Lo que cuenta de lo escrito. La última palabra puede estar a medias: si aún puede acabar en una que no dice nada, tampoco cuenta. Si no queda ninguna, cuentan todas. `having`: va detrás de un «con». */
 function ask(text: string) {
@@ -73,18 +85,13 @@ function ask(text: string) {
   const full = prepare(text.replace(AMOUNT, '').split(' ')).filter((x) => !x.empty);
   return full.length ? full : prepare(text.split(' ')).map((x) => ({ ...x, having: false }));
 }
-function find(all: Dish[], text: string) {
-  const asked = ask(text), named = new Map<string, Set<string>>();
-  // Una familia se nombra con todas las palabras de uno de sus nombres, en cualquier orden.
-  for (const { labels, words } of NAMES) {
-    const said = asked.filter(({ w }) => words.some((n) => n.includes(w)));
-    if (said.length >= words.length && words.every((n) => said.some(({ w }) => n.includes(w)))) for (const l of labels) named.set(l, new Set([...named.get(l) ?? [], ...said.map(({ w }) => w)]));
-  }
-  return all.filter((d) => {
-    const { any, real } = read(d.name), own = asked.map(({ w, having }) => (having ? real : any).includes(w) || d.families.some((l) => named.get(l)?.has(w)));
+function find(all: Dish[], text: string): Dish[] {
+  const asked = ask(text), hits = all.filter((d) => {
+    const { any, real } = read(d.name), own = asked.map(({ w, having }) => (having ? real : any).includes(w) || d.families.some((l) => called(l).includes(w)));
     // Lo que falte puede ser del restaurante, entero, pero algo tiene que ser del plato. «Con cebolla» no lo arregla un restaurante que se llame así.
     return own.some(Boolean) && asked.every(({ whole, having }, i) => own[i] || (!(having && any.includes(whole)) && read(d.visit.restaurant).any.includes(whole)));
-  });
+  }), bare = text.replace(COUNT, '');
+  return hits.length || bare === text ? hits : find(all, bare);
 }
 /**
  * Los platos que llevan cada palabra buscada en su nombre, en el de su familia o, entera, en el del restaurante. En cualquier orden, y por nota, que es como llegan.

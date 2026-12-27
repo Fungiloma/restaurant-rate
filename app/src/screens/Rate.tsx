@@ -4,10 +4,10 @@ import type { GroupData, Person, Plate, VisitInput } from '../../shared/types.ts
 import type { City } from '../../shared/cities.ts';
 import { CATEGORIES, readPrice, writePrice } from '../../shared/visit.ts';
 import { useCities } from '../cities.ts';
-import { chosen, proposed } from '../dishes.ts';
+import { automatic, chosen } from '../dishes.ts';
 import { NO_TYPE, TYPES } from '../families.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
-import { fmt, fmtDate, fmtDelta, norm, personIn, places, plural, tone } from '../lib.ts';
+import { fmt, fmtDate, fmtDelta, norm, personIn, placeKey, places, plural, tone } from '../lib.ts';
 import { focusOn, go, useBack } from '../router.ts';
 import { addPerson, canUpload, claimDraft, editDraft, foreign, get, isEdit, openDraft, owner, sameAsBefore, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
@@ -66,7 +66,7 @@ function Price({ value, wrong, onChange }: { value: number | null; wrong?: strin
   return <label>Precio por persona (€)<input ref={input} inputMode="decimal" enterKeyHint="done" autoComplete="off" maxLength={20} value={text} aria-invalid={bad} onChange={(e) => { const s = e.target.value, n = readPrice(s); setTyped(s); onChange(n ?? null, n === undefined ? s : undefined); }} /></label>;
 }
 
-/** Qué tipo de plato es: el que propone la app, que cambia con el nombre, o el que elija alguien, que se queda. Ocupa siempre lo mismo, diga lo que diga. */
+/** Qué tipo de plato es: el automático, que cambia con el nombre y es el que usará el ranking, o el que se elija aquí, que se queda. Ocupa siempre lo mismo, diga lo que diga. */
 function PlateType({ plate, proposal, onChange }: { plate: Plate; proposal: string[]; onChange: (p: Plate) => void }) {
   const type = chosen(plate) ?? '';
   const pick = (family: string) => { const { family: _, ...rest } = plate; onChange(family ? { ...rest, family } : rest); };
@@ -215,12 +215,13 @@ export function Rate({ data }: { data: GroupData }) {
   /** Si no se ha escrito ni cambiado nada no queda borrador, así que no hay nada que preguntar. */
   const exit = () => { if (openDraft(s)) return setLeave(true); set({ draft: null }); go(edit ? detail : '/', true); };
 
+  const others = known.find((p) => p.key === placeKey(v))?.visits.filter((x) => x.id !== v.id) ?? [], done = finished(v, name);
   const course = (key: Course, label: string, yes: string, no: string) => (
     <>
       <Segmented label={label} value={v[key].length > 0} options={[[true, yes], [false, no]]} onChange={(on) => rework((w) => toggleCourse(w, key, on, label))} />
       <p className="hint">Peso en la nota: {weights(v.starters.length > 0, v.desserts.length > 0)}.</p>
       {v[key].length > 0 && <Stepper label="Platos" value={v[key].length} onChange={(n) => rework((w) => resize(w, key, n, label))} />}
-      {v[key].map((p) => <PlateEditor key={p.id} plate={p} people={table} proposal={proposed(p.name, v.category, key === 'starters' ? 'starter' : 'dessert')} onChange={(np) => patch((d) => ({ [key]: d[key].map((x) => (x.id === np.id ? np : x)) }))} />)}
+      {v[key].map((p) => <PlateEditor key={p.id} plate={p} people={table} proposal={automatic(others, done, p, key === 'starters' ? 'starter' : 'dessert')} onChange={(np) => patch((d) => ({ [key]: d[key].map((x) => (x.id === np.id ? np : x)) }))} />)}
     </>
   );
   const setMain = (np: Plate) => patch((d) => ({ mains: d.mains.map((x) => (x.id === np.id ? np : x)) }));
@@ -255,7 +256,7 @@ export function Rate({ data }: { data: GroupData }) {
       {step === 3 && <>
         <Segmented label="Tipo de principales" value={v.mainShared} options={[[false, 'Uno cada uno'], [true, 'Para compartir']]} onChange={(shared) => rework((w) => switchMains(w, shared, name))} />
         {v.mainShared && <Stepper label="Platos" value={v.mains.length} onChange={(n) => rework((w) => resize(w, 'mains', n, 'Principal'))} />}
-        {(v.mainShared ? v.mains : table.flatMap((p) => v.mains.find((m) => m.dinerId === p.id) ?? [])).map((p) => <PlateEditor key={p.id} plate={p} people={p.dinerId ? table.filter((x) => x.id === p.dinerId) : table} proposal={proposed(p.name, v.category, 'main')} onChange={setMain} />)}
+        {(v.mainShared ? v.mains : table.flatMap((p) => v.mains.find((m) => m.dinerId === p.id) ?? [])).map((p) => <PlateEditor key={p.id} plate={p} people={p.dinerId ? table.filter((x) => x.id === p.dinerId) : table} proposal={automatic(others, done, p, 'main')} onChange={setMain} />)}
       </>}
       {step === 4 && course('desserts', 'Postre', 'Con postre', 'Sin postre')}
       {step === 5 && <>

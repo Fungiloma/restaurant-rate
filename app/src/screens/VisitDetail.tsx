@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { breakdown, plateScore } from '../../shared/scoring.ts';
 import { countryName } from '../../shared/countries.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
-import { bestAndWorst, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
+import { bestAndWorst, byDate, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, focusOn, go, link } from '../router.ts';
 import { api, ApiError, canUpload, claimPending, discardPending, draftOn, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, sameDraft, set, toast, useAction, useStore, without, wrote } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
@@ -41,7 +41,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const name = (pid: string) => personIn(data, pid).name;
   const { best, worst } = bestAndWorst([...v.starters, ...v.mains, ...v.desserts].map((p) => plateScore(p, v.diners)).filter((x) => x !== null));
   const tag = (score: number | null) => (score === null ? null : best(score) ? <span className="tag best">El mejor</span> : worst(score) && <span className="tag worst">El peor</span>);
-  const others = data.visits.filter((x) => x.id !== id && placeKey(x) === placeKey(v)).sort((a, z) => z.visitedAt - a.visitedAt);
+  const others = data.visits.filter((x) => x.id !== id && placeKey(x) === placeKey(v)).sort(byDate);
 
   const remove = () => run(async () => {
     const told = get().draft;

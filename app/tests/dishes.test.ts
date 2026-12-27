@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import type { GroupData, Plate, Visit } from '../shared/types.ts';
-import { bestByPlace, currentFamily, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
+import { automatic, bestByPlace, currentFamily, dishes, familiesIn, searchDishes } from '../src/dishes.ts';
 import { proper } from '../src/typos.ts';
 import { CATEGORIES } from '../shared/visit.ts';
-import { bestAndWorst, fmt, fmtDelta, groupBy, norm, places, tone } from '../src/lib.ts';
+import { bestAndWorst, byScore, fmt, fmtDelta, groupBy, norm, places, tone } from '../src/lib.ts';
 import { ALIMENTOS, CRUCES } from './alimentos.ts';
 import { CARTAS } from './cartas.ts';
 import { INOCUAS, NUCLEOS } from './inocuas.ts';
@@ -23,6 +23,15 @@ test('cada plato va a su familia, lo escriba cada uno como lo escriba', () => {
   const cases: [string, string[]][] = [['Cheeseburger', ['Hamburguesas']], ['Smash La Preferida', ['Hamburguesas']], ['Ternera 🍔', ['Hamburguesas']], ['Hamburguesa curry/pollo', ['Hamburguesas']], ['Tiramisu', ['Tiramisú']], ['Tarta queso', ['Tarta de queso']], ['Tarta de la abuela', ['Otras tartas']], ['Croquetón de jamón', ['Croquetas']],
     ['Espaguetis a la chabonara', ['Carbonara', 'Pasta']], ['Pizza carbonara', ['Pizzas']], ['Paella valenciana', ['Arroces y fideuás']], ['Arroz con leche', []], ['Mortadella con pizza', []], ['Costillas', ['Costillas']], ['Paella de costilla', ['Arroces y fideuás']], ['Croqueta de chuleta', ['Croquetas']], ['Zambiriñas', ['Vieiras y zamburiñas']], ['Bocata tortilla francesa', []]];
   for (const [name, families] of cases) expect([name, one(name)]).toEqual([name, families]);
+});
+
+test('dos platos con la misma nota salen siempre en el mismo orden, lleguen como lleguen las visitas, y los sitios, las ciudades y los países también', () => {
+  const at = (id: string, restaurant: string, visitedAt: number, names: string[], o: Partial<Visit> = {}) => visit(restaurant, { id, visitedAt, starters: names.map((n) => plate(n, { a: 8, b: 8 })), score: 8, ...o });
+  const all = [at('3', 'C', 5, ['Uno', 'Paella']), at('1', 'A', 5, ['Dos', 'Croquetas']), at('2', 'B', 5, ['Tres', 'Paella', 'Croquetas'], { city: 'Vigo' }), at('4', 'A', 9, ['Cuatro', 'Dos']), at('5', 'D', 1, ['Cinco'], { city: 'Oporto', country: 'Portugal' })];
+  const seen = (vs: Visit[]) => [dishes(data(...vs)).map((d) => `${d.name} ${d.visit.id}`), familiesIn(dishes(data(...vs))), places(vs).sort(byScore).map((p) => p.latest.id), ...(['city', 'country'] as const).map((k) => groupBy(places(vs).sort(byScore), (p) => p.latest[k]).map((g) => `${g.label}, mejor ${g.items[0]!.latest.restaurant}`))];
+  // Los platos, como los sitios: primero lo último y, con la misma fecha, por identificador.
+  expect(seen(all)).toEqual([['Cuatro 4', 'Dos 4', 'Croquetas 1', 'Tres 2', 'Paella 2', 'Croquetas 2', 'Uno 3', 'Paella 3', 'Cinco 5'], ['Arroces y fideuás', 'Croquetas'], ['4', '2', '3', '5'], ['Lugo, mejor A', 'Vigo, mejor B', 'Oporto, mejor D'], ['España, mejor A', 'Portugal, mejor D']]);
+  for (let i = 1; i < all.length; i++) for (const vs of [[...all.slice(i), ...all.slice(0, i)], [...all.slice(i), ...all.slice(0, i)].reverse()]) expect(seen(vs)).toEqual(seen(all));
 });
 
 test('los nombres de cartas reales van a la familia que diría una persona', () => {
@@ -116,6 +125,25 @@ test('nombres corrientes que se quedaban sin familia', () => {
   for (const [name, family] of [['Patates braves', 'Patatas bravas'], ['Patatas braves', 'Patatas bravas'], ['Lasaña de berenjena', 'Pasta'], ['Lasaña de berenjenas con carne', 'Pasta'], ['Jamón con melón', 'Jamón y embutidos'], ['Jamón ibérico con melón', 'Jamón y embutidos']] as const) expect([name, one(name)]).toEqual([name, [family]]);
 });
 
+test('la sepia, la pechuga empanada, los cortes ibéricos y las cantidades delante, sin llevarse lo que es de otra familia', () => {
+  for (const [family, names] of [
+    ['Calamares y chipirones', 'Sepia|Sepia a la plancha|Sepia con alioli|Sepia con mayonesa|Sepia en su tinta|Media docena de calamares|2 uds de chipirones'], ['Arroces y fideuás', 'Arroz con sepia|Fideuá de sepia'], ['Croquetas', 'Croquetas de sepia|Media docena de croquetas|Docena de croquetas|Un par de croquetas|2 uds croquetas|6 unidades de croquetas'],
+    ['Ostras', 'Media docena de ostras|2 docenas de ostras'], ['Pollo rebozado', 'Pechuga empanada|Pechuga de pollo empanada|Pechugas de pollo rebozadas'], ['Tacos', 'Taco de pescado|Tacos de pollo'], ['Jamón y embutidos', 'Lomo ibérico de bellota|Lomo de bellota'], ['Chuletón y carnes a la brasa', 'Abanico ibérico|Lagarto ibérico a la brasa|Carne a la piedra'],
+    ['', 'Albóndigas de sepia|Tacos de sepia|Tacos de pollo asado|Tacos de pescado en salsa|Lomo ibérico|Lomo ibérico de bellota a la brasa|Pechuga a la plancha|Pechuga de pollo|Pechuga de pavo empanada|Par de huevos fritos|Docena de churros'],
+  ] as const) for (const name of names.split('|')) expect([name, one(name)!.join(', ')]).toEqual([name, family]);
+});
+
+test('el tipo automático del formulario es el que usará el ranking: el elegido en otra visita al sitio, si lo hay, sin cambiar nada', () => {
+  const at = (id: string, visitedAt: number, names: [string, string?][], o: Partial<Visit> = {}) => visit('Casa Pepe', { id, visitedAt, starters: names.map(([n, family]) => plate(n, { a: 8 }, family ? { family } : {})), ...o });
+  const old = at('1', 1, [['La Bomba', 'Croquetas'], ['Croquetas de la abuela', 'Ninguno'], ['Paella', 'Pasta'], ['Sorpresa', 'Pizzas']]), later = at('2', 2, [['Sorpresa', 'Tacos']]), now = at('3', 3, [['la bomba'], ['Croquetas de la abuela'], ['Paella', 'Croquetas'], ['Sorpresa'], ['Bravas'], ['Entrante 6'], ['Doble', 'Tacos'], ['doble']]), copy = JSON.stringify(now);
+  expect(now.starters.map((p) => automatic([old, later], now, p, 'starter'))).toEqual([['Croquetas'], [], ['Pasta'], ['Tacos'], ['Patatas bravas'], [], [], ['Tacos']]);
+  // Es lo que sale en el ranking, también para un plato que aún no ha probado nadie.
+  for (const p of now.starters.slice(0, 5)) if (!p.family) expect(dishes(data(old, later, now)).find((d) => norm(d.name) === norm(p.name))!.families).toEqual(automatic([old, later], now, p, 'starter'));
+  const none = at('4', 4, [], { starters: [plate('La Bomba', {}, { skipped: ['a', 'b'] }), plate('Bravas', {}, { skipped: ['a', 'b'] })] });
+  expect(none.starters.map((p) => automatic([old], none, p, 'starter'))).toEqual([['Croquetas'], ['Patatas bravas']]);
+  expect(JSON.stringify(now)).toBe(copy);
+});
+
 test('un núcleo delicado con un alimento que lo cambia no entra en su familia', () => {
   const wrong: string[] = [], missing: string[] = [];
   for (const [core, family, right, unclear = []] of CRUCES) for (const [kind, foods] of Object.entries(ALIMENTOS)) for (const food of foods.split('|')) {
@@ -144,7 +172,7 @@ test('lo que sigue al núcleo, y la cocina del sitio, pueden convertirlo en otra
     ['Pizzería','Carbonara, Pasta','Spaghetti a la carbonara|Pasta carbonara'],
     ['Pizzería','Pasta','Bucatini all’amatriciana|Lasaña'],['Pizzería','Alitas','Alitas'],['Pizzería','Jamón y embutidos','Jamón ibérico|Tabla de ibéricos'],['Pizzería','Ensaladas','Ensalada de jamón y queso|Ensalada César'],['Pizzería','Croquetas','Croquetas de jamón'],['Pizzería','Tarta de queso','Tarta de queso'],['Pizzería','Gambas y langostinos','Gambas al ajillo'],['Pizzería','Pulpo','Pulpo a la gallega'],
     ['Hamburguesería','Hamburguesas','Jamón y queso|Carbonara|Pollo crujiente|La Brava|Gilda|Crispy chicken'],['Hamburguesería','','Smash potatoes|Costillas de maíz|Corn ribs|Jamón asado'],['Hamburguesería','Costillas','Costillas BBQ'],['Hamburguesería','Tarta de queso','Cheesecake'],
-    ['Bar','','Tacos de pescado|Taco de atún|Tacos de salmón marinado|Tacos de queso manchego|Tacos de solomillo'],['Bar','Tacos','Tacos de pescado estilo Baja|Tacos|Tacos de cochinita'],['Mexicana','Tacos','Tacos de pescado|Taco de atún|Tacos de queso'],
+    ['Bar','','Taco de atún|Tacos de salmón marinado|Tacos de queso manchego|Tacos de solomillo'],['Bar','Tacos','Tacos de pescado|Tacos de pescado estilo Baja|Tacos|Tacos de cochinita'],['Mexicana','Tacos','Tacos de pescado|Taco de atún|Tacos de queso'],
     ['Bar','Tarta de queso','Tarta La Viña|Tarta de queso La Viña|Tarta vasca|Tarta de Idiazábal|Tarta de Cabrales|Cheesecake|Tarta estilo La Viña|Tarta de la Viña'],
     ['Bar','Gyozas y dumplings','Raviolis a la plancha|Raviolis al vapor|Raviolis pekineses|Empanadillas a la plancha|Empanadillas al vapor|Empanadillas pekinesas|Empanadillas de cerdo al vapor|Empanadillas japonesas fritas|Empanadillas gyoza'],['China','Gyozas y dumplings','Raviolis de cerdo|Empanadillas|Empanadillas de gambas|Ravioli de carne'],
     ['Bar','','Smash potatoes|Costillas de maíz|Ribs de maíz|Tallarines de sepia|Tallarines de calamar|Tallarinas|Jamón al horno|Jamón braseado|Tarta de trigueros|Tarta de langostinos|Tarta de cecina|Espaguetis de calabacín|Canelón de aguacate|Arroz con mango|Arroz cremoso con leche|Arroz c/ leche|Arroz con dulce de leche|Macarrón de pistacho|Coulant de foie|Coulant de morcilla|Calamares del campo|Arroz meloso con mango|Arròs amb llet'],
