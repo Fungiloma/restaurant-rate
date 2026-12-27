@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { canonical, cityKey, searchRows, type City, type CityRow } from '../shared/cities.ts';
+import { canonical, cityKey, searchRows, typedKey, type City, type CityRow } from '../shared/cities.ts';
 import { countryName } from '../shared/countries.ts';
 import { cityZones } from './zones.ts';
 
@@ -23,7 +23,7 @@ export function useCities(text: string, known: City[]) {
   const [ready, setReady] = useState(core.rows.length > 0);
   const [remote, setRemote] = useState<{ q: string; hits: City[] }>({ q: '', hits: [] });
   const seen = useRef<{ q: string; list: City[]; closed?: boolean }>({ q: '', list: [] });
-  const q = cityKey(text);
+  const q = typedKey(text);
   const [gaveUp, setGaveUp] = useState('');
   // Con cada letra se vuelve a intentar si la lista no llegó a cargar. Si falla o tarda, se sigue sin ella: siempre queda «No está».
   useEffect(() => {

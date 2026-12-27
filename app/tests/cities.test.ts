@@ -4,6 +4,7 @@ import { canonical, cityKey, searchRows, type CityRow } from '../shared/cities.t
 import { countryName, knownCountry } from '../shared/countries.ts';
 import { APART, DESTINATIONS, LOCALITIES } from '../scripts/datos/correcciones.ts';
 import { extend } from '../src/cities.ts';
+import { DOBLES } from './dobles.ts';
 import { placeKey } from '../src/lib.ts';
 import { cityZones, zoneOf } from '../src/zones.ts';
 
@@ -76,6 +77,23 @@ test('la ciudad conocida va primero y con su nombre en español', () => {
   for (const [q, [city, country]] of Object.entries(names)) { const c = searchRows(rows, q)[0]; expect([q, c?.city, c?.country]).toEqual([q, city, country]); }
   expect(file.countries).toEqual(expect.arrayContaining(['Costa de Marfil', 'España']));
   expect(file.countries.filter((c) => /[()]|Côte/.test(c))).toEqual([]);
+});
+
+test('una ciudad con sus dos nombres oficiales es la de la lista, se separen como se separen', () => {
+  expect(DOBLES).toHaveLength(128);
+  const lost = DOBLES.flatMap((name) => {
+    const [a, b] = name.split('/') as [string, string], forms = [name, `${b}/${a}`, `${a} / ${b}`, `${a} (${b})`, `${a} - ${b}`, ...(/-/.test(name) ? [] : [`${a}-${b}`])];
+    return new Set(forms.flatMap((f) => [written(f), first(f)])).size === 1 && written(name) ? [] : [name];
+  });
+  expect(lost).toEqual([]);
+  for (const [q, city] of Object.entries({ 'Alicante/Alacant': 'Alicante', 'Alicante (Alacant)': 'Alicante', 'Elche/Elx': 'Elche', 'Pamplona - Iruña': 'Pamplona', 'Maó-Mahón': 'Maó', 'Alcoy/Alcoi': 'Alcoy', 'Vila-real/Villarreal': 'Vila-real', 'Sant Jordi/San Jorge': 'San Jorge', 'Valencia (Valencia)': 'Valencia' })) expect([q, written(q), first(q)]).toEqual([q, city, city]);
+  // También a medio escribir.
+  for (const q of ['Alicante/', 'Alicante/A', 'Alicante (Ala', 'Maó-Mah']) expect([q, first(q)]).toEqual([q, q[0] === 'A' ? 'Alicante' : 'Maó']);
+  expect(canonical(rows, 'Alicante/Alacant', 'Italia')).toBeUndefined();
+  // Dos sitios distintos, o un pueblo con su provincia, no son una ciudad con dos nombres.
+  for (const q of ['Madrid/Barcelona', 'El Palmar (Murcia)', 'Villanueva (Zaragoza)', 'Pueblo Nuevo - Sevilla', 'Palma (Mallorca)', 'Elche/Alicante']) expect([q, written(q)]).toEqual([q, undefined]);
+  // Las que llevan un guion o un paréntesis en su nombre siguen siendo ellas.
+  for (const r of rows.filter((r) => /[-(/]/.test(r[0]))) expect([r[0], canonical(rows, r[0], r[2])?.city]).toEqual([r[0], r[0]]);
 });
 
 test('una forma que también podría ser otro sitio sirve para buscar, no para renombrar', () => {

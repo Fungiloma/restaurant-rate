@@ -1,6 +1,6 @@
 // Lo que comparten cities.ts y wikipedia.ts: leer las fuentes, situar un punto en su municipio y comparar nombres.
 import { readFileSync } from 'node:fs';
-import { cityKey } from '../shared/cities.ts';
+import { cityKey, flip } from '../shared/cities.ts';
 
 export type Point = [lat: number, lon: number];
 export interface Geo { geonameid: number; name: string; latitude: number; longitude: number; countrycode: string; population: number; admin1code: string; alternatenames: string[] }
@@ -9,9 +9,6 @@ export interface Ine { code: string; names: string[] }
 
 export const readJson = <T>(path: string) => JSON.parse(readFileSync(path, 'utf8')) as T;
 export const km = (a: Point, b: Point) => 111.2 * Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180));
-
-/** «Coruña, A» es «A Coruña». Lo que va tras la coma solo se adelanta si es un artículo: «Cruïlles, Monells i Sant Sadurní de l'Heura» se queda como está. */
-export const flip = (s: string) => s.replace(/^(.*), (el|la|los|las|els|les|es|sa|ses|s'|l'|n'|o|a|os|as|illes)$/i, (_, name, art) => (art.endsWith("'") ? art + name : `${art} ${name}`)).replace(/^./, (c) => c.toUpperCase());
 
 export const municipalities = (dir: string): Ine[] => readJson<[string, string][]>(`${dir}/node_modules/all-spanish-cities/dist/data/cities.json`)
   .map(([code, raw]) => ({ code: code.slice(0, 5), names: raw.split('/').map(flip) }));

@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { canonical, cityKey, MAX_PREFIX, searchRows, shortRows, type CityRow } from '../shared/cities.ts';
+import { canonical, cityKey, MAX_PREFIX, namesIn, searchRows, shortRows, type CityRow } from '../shared/cities.ts';
 import { countryName } from '../shared/countries.ts';
 import { convert, type LegacyVisit } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
@@ -121,14 +121,17 @@ async function cityRows(db: D1Database, text: string): Promise<CityRow[]> {
   const rows = await db.prepare('SELECT rows FROM cities WHERE prefix IN (SELECT value FROM json_each(?)) ORDER BY length(prefix) DESC LIMIT 1').bind(JSON.stringify(prefixes)).first<string>('rows');
   return rows ? JSON.parse(rows) : [];
 }
+/** Tal cual y, si es un nombre doble, cada uno por su lado: «Alicante/Alacant». */
+const spelled = (city: string) => [...new Set([city, ...namesIn(city)])];
 /** Las filas de muchas ciudades con dos consultas: primero qué prefijos existen y después solo el más largo de cada una. */
 async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: string) => CityRow[]> {
-  const inList = (xs: Iterable<string>) => JSON.stringify([...new Set(xs)]), prefixes = new Map([...new Set(cities)].map((c) => [c, prefixesOf(c)]));
+  const inList = (xs: Iterable<string>) => JSON.stringify([...new Set(xs)]), prefixes = new Map([...new Set(cities.flatMap(spelled))].map((c) => [c, prefixesOf(c)]));
   const { results } = await db.prepare('SELECT prefix FROM cities WHERE prefix IN (SELECT value FROM json_each(?))').bind(inList([...prefixes.values()].flat())).all<{ prefix: string }>();
   const exist = new Set(results.map((r) => r.prefix)), longest = new Map([...prefixes].map(([c, ps]) => [c, ps.findLast((p) => exist.has(p)) ?? '']));
   const found = await db.prepare('SELECT prefix, rows FROM cities WHERE prefix IN (SELECT value FROM json_each(?))').bind(inList(longest.values())).all<{ prefix: string; rows: string }>();
   const rows = new Map(found.results.map((r) => [r.prefix, JSON.parse(r.rows) as CityRow[]]));
-  return (city) => rows.get(longest.get(city)!) ?? shortRows(city);
+  const rowsOf = (name: string) => rows.get(longest.get(name)!) ?? shortRows(name);
+  return (city) => spelled(city).flatMap(rowsOf);
 }
 type City = Pick<VisitRow, 'city' | 'country'>;
 /**
@@ -151,7 +154,9 @@ async function present(db: D1Database, rows: VisitRow[], user: User | null, a: A
 }
 app.get('/api/cities', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 80);
-  return c.json(searchRows(await cityRows(c.env.DB, q), q));
+  const hits = searchRows(await cityRows(c.env.DB, q), q), [one, two] = namesIn(q);
+  // Un nombre doble que no está así se busca por el primero.
+  return c.json(hits.length || !two ? hits : searchRows(await cityRows(c.env.DB, one!), q));
 });
 
 // ── Cuenta ──────────────────────────────────────────────────────────────────

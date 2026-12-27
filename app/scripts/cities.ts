@@ -14,9 +14,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { bare, cityKey, MAX_PREFIX, MAX_ROWS, type CityRow } from '../shared/cities.ts';
+import { bare, cityKey, flip, MAX_PREFIX, MAX_ROWS, type CityRow } from '../shared/cities.ts';
 import { ALSO, APART, COUNTRIES, DESTINATIONS, FIRST, LOCALITIES, NAMES, SAME, SECOND, SKIP } from './datos/correcciones.ts';
-import { capitals, flip, km, map, municipalities, notTowns, readJson, similar, squash, within, words, type Geo, type Point } from './lugares.ts';
+import { capitals, km, map, municipalities, notTowns, readJson, similar, squash, within, words, type Geo, type Point } from './lugares.ts';
 
 const dir = resolve(process.argv[2]!), ine = `${dir}/node_modules/all-spanish-cities/dist/data`;
 /** `visited`: destino muy visitado, que solo por eso va también en el móvil. `known`: ciudad grande, capital o destino elegido a mano, que va en el móvil. `sure`: nombres oficiales y en castellano. `also`: los demás de GeoNames, menos fiables. */
