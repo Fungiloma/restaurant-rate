@@ -117,7 +117,7 @@ label { display: block; font-weight: 600; font-size: .9375rem; } label :is(input
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--card); border-radius: 25px; padding: 4px; box-shadow: var(--lift); }
 .segmented button { min-height: 42px; padding: 0 6px; border-radius: 21px; font-weight: 650; color: var(--soft); font-size: .9375rem; } .segmented [aria-pressed=true] { background: var(--brand); color: var(--on-brand); }
 /* Los tipos de plato, en una fila que se desliza de borde a borde. */
-.also { display: block; white-space: normal; } .families { display: flex; gap: 8px; margin: 12px -16px 0; padding: 2px 16px 6px; overflow-x: auto; scrollbar-width: none; } .families .chip { flex: none; min-height: 40px; padding: 0 14px; font-size: .875rem; }
+.also { display: block; white-space: normal; } .families { display: flex; gap: 8px; margin: 12px -16px 0; padding: 2px 16px 6px; overflow-x: auto; scrollbar-width: none; } @media (hover: hover) and (pointer: fine) { .families { flex-wrap: wrap; } } .families .chip { flex: none; min-height: 40px; padding: 0 14px; font-size: .875rem; }
 .chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 46px; padding: 0 18px; border-radius: 23px; border: 1px solid var(--line); background: var(--card); font-weight: 600; } .chip[aria-pressed=true] { background: var(--brand); border-color: var(--brand); color: var(--on-brand); } .chip .icon { width: 18px; margin-left: -4px; }
 /* Con la marca ocupa lo mismo que sin ella: si no, los de detrás cambiarían de sitio. */
@@ -231,7 +231,7 @@ html { background: var(--bg); overflow-x: clip; }
   .taster-head span, .plain li > span:first-child { flex: 1 1 auto; width: min-content; overflow-wrap: break-word; } :is(.row, header) > .score, output { margin-left: auto; }
   .parts div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; padding: 0 14px; } .parts dd { margin-left: auto; } .parts div + div { border: 0; }
   .plate li { grid-template-columns: minmax(0, 1fr) auto; } .plate .bar { grid-area: 2 / 1 / auto / -1; }
-  .btn { padding-block: 8px; }
+  .btn { padding-block: 8px; } .notice.draft { flex-wrap: wrap; }
   .plate-type { gap: 0; font-size: 0; }
 }
 .city ul { list-style: none; margin: 8px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; } .city li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 11px 14px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; } .city li + li { border-top: 1px solid var(--line); } .city li[aria-selected=true] { background: var(--sunk); } .city li strong { font-weight: 600; } .city small { color: var(--soft); }

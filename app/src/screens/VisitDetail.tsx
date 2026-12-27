@@ -4,7 +4,7 @@ import { countryName } from '../../shared/countries.ts';
 import type { GroupData, Plate } from '../../shared/types.ts';
 import { bestAndWorst, byDate, fmt, fmtDate, fmtDelta, fmtEuro, mean, personIn, placeKey, tone } from '../lib.ts';
 import { back, focusOn, go, link } from '../router.ts';
-import { api, ApiError, canUpload, claimPending, discardPending, draftOn, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, sameDraft, set, toast, useAction, useStore, without, wrote } from '../store.ts';
+import { api, ApiError, canUpload, claimPending, discardPending, draftOn, editDraft, forcePending, foreign, get, openDraft, pendingOf, retryPending, sameDraft, set, shows, toast, useAction, useStore, without, wrote } from '../store.ts';
 import { download, Empty, Icon, Score, Sheet, useShare } from '../ui.tsx';
 import { zoneOf, zoneStyle } from '../zones.ts';
 import { Reveal } from './Reveal.tsx';
@@ -53,7 +53,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     if (location.pathname.endsWith(`/${id}`)) go('/', true);
     wrote(data.group.id, without(id));
     toast(`Visita en la papelera. Puedes restaurarla desde Cuenta${get().gid === data.group.id ? '' : `, eligiendo ${data.group.name}`}.`);
-  });
+  }, shows(data.group.id, ({ visits }) => !visits.some((x) => x.id === id)));
   const draft = openDraft(s);
   const start = () => { set({ draft: editDraft(data.group.id, v) }); go('/puntuar'); };
   // Solo cabe un borrador: el de esta visita se retoma y el de otra no se pisa sin preguntar.
@@ -101,7 +101,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       </div>
       </div>
       {pending && !shown && <div className="notice standing" role="status" hidden={!!s.toast}>
-        {alien ? 'Esta visita está sin subir en este móvil y no se guardó con tu cuenta.' : pending.error ? `No se ha podido subir. ${pending.error}.` : `Guardada en este móvil.${!s.me ? '' : !s.me.user ? ' Inicia sesión en Cuenta para subirla.' : s.online ? ' Subiendo…' : ' Se subirá cuando haya conexión.'}`}
+        {alien ? 'Esta visita está sin subir en este móvil y no se guardó con tu cuenta.' : pending.error ? `No se ha podido subir. ${pending.error}.` : `Guardada en este móvil.${!s.me ? '' : !s.me.user ? ' Inicia sesión en Cuenta para subirla.' : s.online ? ' Subiendo…' : s.down ? ' Se subirá cuando el servidor responda.' : ' Se subirá cuando haya conexión.'}`}
         {why && <button className="text-btn" onClick={() => { setTold(why.join(' ')); focusOn('.notice.bad .btn'); setTimeout(() => box.current?.scrollIntoView({ block: 'center' })); }}>Ver qué hacer</button>}</div>}
       {told && !shown && <div className="solved" ref={box} />}
       {pending && shown && (

@@ -26,9 +26,12 @@ export interface Draft {
   price?: string;
 }
 /** `uploading`: la clave de lo que se está subiendo ahora mismo. `working`: lo que se avisa mientras dura algo largo. */
-interface State { uploading: string | null; working: string | null; me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number } | null }
+interface State { uploading: string | null; working: string | null; me: Me | null; gid: string; data: Record<string, GroupData>; pending: Pending[]; draft: Draft | null; online: boolean; syncing: boolean; reveal: string | null; toast: { text: string; id: number; /** Ya no es verdad: se quita sin esperar. */ over?: (s: State) => boolean } | null;
+  /** No se ha podido conectar, pero porque el servidor falla: el móvil tiene red. */ down: boolean }
 
-export const OFFLINE = 'Sin conexión. Inténtalo cuando vuelvas a tener red.';
+export const OFFLINE = 'Sin conexión. Inténtalo cuando vuelvas a tener red.', DOWN = 'El servidor no responde. Inténtalo más tarde.';
+/** Por qué no se ha podido actualizar. */
+export const trouble = () => (state.down ? DOWN : OFFLINE);
 const FULL = 'El móvil no tiene espacio: no cierres la app sin conexión.';
 const STALE = -1;
 export class ApiError extends Error {
@@ -60,7 +63,7 @@ export async function api<T>(method: string, path: string, body?: unknown, cut?:
   pull();
   if (user && user !== state.me?.user?.id) throw new ApiError(STALE, 'La sesión ha cambiado. Inténtalo otra vez.');
   if (method !== 'GET' && (r.ok || r.status >= 500)) countWrite();
-  if (!r.ok) throw new ApiError(r.status, json?.error ?? 'El servidor no responde. Inténtalo más tarde.');
+  if (!r.ok) throw new ApiError(r.status, json?.error ?? DOWN);
   // Lo que se pidió antes de una escritura, de esta pestaña o de otra, puede venir sin ella, y taparía lo que ya se ve: se pide otra vez.
   else if (method === 'GET' && lastWrite() !== before) return api<T>(method, path, undefined, cut);
   return json as T;
@@ -72,7 +75,7 @@ export async function api<T>(method: string, path: string, body?: unknown, cut?:
  */
 const KEY = 'restaurant-rater', DRAFT = `${KEY}:borrador`, SAVE = `${KEY}:visita:`, GROUPS = `${KEY}:grupos`;
 const SHARED = ['me', 'gid', 'data'] as const;
-const empty: State = { uploading: null, working: null, me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null };
+const empty: State = { uploading: null, working: null, me: null, gid: 'fundadores', data: {}, pending: [], draft: null, online: true, syncing: false, reveal: null, toast: null, down: false };
 
 let state = empty;
 /** Lo último leído o escrito en cada clave. */
@@ -200,25 +203,26 @@ export function set(change: Partial<State> | ((s: State) => Partial<State>)) {
       if (state.draft && todo.has(DRAFT)) { if (held.has(DRAFT)) unsaved.add(DRAFT); else make(DRAFT, state.draft); }
       if (todo.has(KEY) || seen.get(KEY) !== whole) write(KEY, shared());
     } catch { /* Sin acceso a localStorage: solo hay memoria. */ }
-    if (('pending' in patch || 'draft' in patch) && !allSaved()) state = { ...state, toast: { text: FULL, id: Date.now() } };
+    if (('pending' in patch || 'draft' in patch) && !allSaved()) state = { ...state, toast: { text: FULL, id: Date.now(), over: allSaved } };
   }
-  // Este aviso no se quita con el tiempo, sino cuando todo está guardado.
-  if (state.toast?.text === FULL && allSaved()) state = { ...state, toast: null };
+  if (state.toast?.over?.(state)) state = { ...state, toast: null };
   listeners.forEach((f) => f());
 }
-/** Un aviso largo dura más: hay que poder leerlo. */
-export function toast(text: string) {
+/** Un aviso largo dura más: hay que poder leerlo. `over`: cuándo deja de ser verdad; se mira con cada cambio, y si ya no lo es no llega a salir. */
+export function toast(text: string, over?: (s: State) => boolean) {
   const id = Date.now();
-  set({ toast: { text, id } });
+  set({ toast: { text, id, over } });
   setTimeout(() => { if (state.toast?.id === id) set({ toast: null }); }, Math.max(4000, text.length * 65));
 }
 /**
  * Ejecuta una acción y muestra su error, si lo hay. Los del navegador están en inglés y no dicen nada a quien usa la app.
- * Si ha fallado la red puede haberse hecho igual, y si la rechaza el servidor es que aquí se veía algo que ya no es así: se mira otra vez.
+ * Si ha fallado la red o el servidor puede haberse hecho igual: `done` dice si ya se ve hecho, y entonces el aviso sobra. Si la rechaza el servidor es que aquí se veía algo que ya no es así: se mira otra vez.
  */
-export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
+export async function attempt(f: () => Promise<unknown>, done?: (s: State) => boolean): Promise<boolean> {
+  // Si ya se veía así antes de pedirlo, no dice que se haya hecho.
+  const already = done?.(state);
   try { await f(); return true; } catch (e) {
-    toast(e instanceof ApiError || (e as Error)?.constructor === Error ? (e as Error).message : 'Error inesperado');
+    toast(e instanceof ApiError || (e as Error)?.constructor === Error ? (e as Error).message : 'Error inesperado', !already && e instanceof ApiError && (!e.status || e.status >= 500) ? done : undefined);
     // Lo que ya se estuviera descargando pudo salir antes.
     if (e instanceof ApiError) void Promise.resolve(running).then(syncNow);
     return false;
@@ -229,10 +233,10 @@ export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const running = useRef(false), failed = useRef(0);
-  const run = async (f: () => Promise<unknown>) => {
+  const run = async (f: () => Promise<unknown>, done?: (s: State) => boolean) => {
     if (running.current) return;
     running.current = true; setBusy(true);
-    try { if (!await attempt(f)) failed.current = state.toast?.id ?? 0; else if (state.toast?.id === failed.current) set({ toast: null }); } finally { running.current = false; setBusy(false); }
+    try { if (!await attempt(f, done)) failed.current = state.toast?.id ?? 0; else if (state.toast?.id === failed.current) set({ toast: null }); } finally { running.current = false; setBusy(false); }
   };
   return [busy, run] as const;
 }
@@ -275,12 +279,15 @@ export function wrote(gid: string, change: (d: GroupData) => Partial<GroupData>)
 }
 /** En el orden en que los da el servidor. */
 export const byName = (people: Person[]) => people.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+/** Un cambio en un grupo ya se ve hecho aquí (`attempt`). */
+export const shows = (gid: string, is: (d: GroupData) => boolean) => ({ data }: State) => !!data[gid] && is(data[gid]);
 export const without = (id: string) => ({ visits }: GroupData) => ({ visits: visits.filter((x) => x.id !== id) });
 /** Una respuesta que llega tarde no tapa otra versión posterior, que pudo subir o descargar otra pestaña. */
 export const withVisit = (v: Visit) => ({ visits }: GroupData) => ({ visits: visits.some((x) => x.id === v.id && x.version > v.version) ? visits : [...visits.filter((x) => x.id !== v.id), v] });
 
 export const owner = (s: State): Owner | undefined => (s.me?.user ? { id: s.me.user.id, name: s.me.user.name } : undefined);
-export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...v }: Visit, step = 0): Draft => { const visit = cents(v); return { by: owner(state), gid, visit, baseVersion: version, step, original: visit }; };
+/** Con la sesión caducada, una edición es de quien guardó lo que está sin subir. */
+export const editDraft = (gid: string, { score: _s, version, createdBy: _c, canEdit: _e, ...v }: Visit, step = 0): Draft => { const visit = cents(v); return { by: owner(state) ?? pendingOf(state, v.id)?.by, gid, visit, baseVersion: version, step, original: visit }; };
 /** Lo que dice una visita: ni el orden de la mesa, ni en el que se ha tocado cada cosa, ni un ajuste a cero son un cambio. */
 const content = (v: VisitInput) => JSON.stringify(finished({ ...v, diners: [...v.diners].sort() }, String), (k, x) => (k === 'skipped' ? [...x].sort() : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).filter(([, y]) => k !== 'adjustments' || Object.values(y as object).some(Boolean)).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 export const unchanged = (d: Draft) => !!d.original && !d.price && content(d.visit) === content(d.original);
@@ -480,12 +487,12 @@ async function run(): Promise<'done' | 'more' | 'failed'> {
     const other = viewed === gid ? undefined : viewed;
     // Si a ese ya no se llega, lo demás está al día: la pantalla que lo enseña lo dice.
     if (other) await loadGroup(other, cut).catch((e) => { if (transient(e)) throw e; });
-    set({ online: !away });
+    set({ online: !away, down: false });
     return state.gid !== gid || (viewed && ![gid, other].includes(viewed)) || (session && nextPending()) ? 'more' : 'done';
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
     if (e.status === STALE || cut.aborted) return 'more';
-    if (transient(e)) set({ online: false });
+    if (transient(e)) set({ online: false, down: e.status > 0 });
     return 'failed';
   } finally {
     set({ syncing: false });
@@ -599,7 +606,7 @@ export function startSync() {
     if ((state.me?.user && !account) || !state.me?.groups.some((g) => g.id === state.gid)) void Promise.resolve(running).then(syncNow);
   });
   addEventListener('online', () => { away = false; restart(); syncNow(); });
-  addEventListener('offline', () => { away = true; set({ online: false }); });
+  addEventListener('offline', () => { away = true; set({ online: false, down: false }); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
   void navigator.storage?.persist?.();
 }

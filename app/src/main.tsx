@@ -12,7 +12,7 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, phoneCopy, sameDraft, selectGroup, set, startSync, sync, syncNow, toast, useAction, useAsk, useStore, viewGroup, writes } from './store.ts';
+import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, phoneCopy, sameDraft, selectGroup, set, startSync, sync, syncNow, toast, trouble, useAction, useAsk, useStore, viewGroup, writes } from './store.ts';
 import { download, Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -36,7 +36,7 @@ function Groups({ onClose }: { onClose: () => void }) {
         if (!here.current || get().gid !== before) { toast(`Grupo creado: ${g.name}`); return syncNow(); }
         // Si mientras tanto se ha escrito otro nombre, la hoja sigue abierta con él.
         if (latest.current === form) pick(g.id); else selectGroup(g.id);
-      }); }}>
+      }, (s) => !!s.me?.groups.some((g) => g.name === form.name.trim() && !me.groups.some((x) => x.id === g.id))); }}>
         <label>Crear un grupo privado<input value={form.name} maxLength={60} placeholder="Nombre del grupo" onChange={(e) => setForm({ id: crypto.randomUUID(), name: e.target.value })} /></label><button className="btn" disabled={busy || !form.name.trim()}>Crear</button>
         <p className="hint">Lo verán sus miembros y los fundadores.</p></form>
         : <><p>Entra para crear tu propio grupo.</p><SignIn /></>}
@@ -84,7 +84,7 @@ function App() {
     let error = OFFLINE;
     if (!kept() && (!get().me || !get().data[target()])) {
       setStarting(true); toast('Cargando…');
-      if (await sync() && !get().data[target()]) await loadGroup(target()).catch((e: Error) => { error = e.message; });
+      if (await sync() && !get().data[target()]) await loadGroup(target()).catch((e: Error) => { error = e.message; }); else error = trouble();
       setStarting(false); set({ toast: null });
       // Mientras tanto, la persona se ha ido a otra cosa: no se le abre el formulario encima.
       if (location.pathname !== path || document.querySelector('dialog[open]')) return;
@@ -95,17 +95,17 @@ function App() {
     if (draft && isEdit(now, draft) && !foreign(now, draft)) return setOther(true);
     if (!draft) {
       if (now.me && !now.me.user) return setSignIn(true);
-      if (!group) return toast(error);
+      if (!group) return toast(error, (s) => !!s.data[target()]);
       let gid = target();
       if (!writes(group)) {
         const own = (now.me?.groups ?? []).filter(writes), [only] = own, what = own.length ? 'Cambia a uno de tus grupos arriba.' : 'Crea tu grupo arriba.';
         // Con un solo grupo suyo no hay nada que elegir.
-        if (own.length !== 1) return toast(group.isPublic ? `En ${group.name} solo puntúan los fundadores. ${what}` : `Solo puntúan los miembros del grupo. ${what}`);
+        if (own.length !== 1) return toast(group.isPublic ? `En ${group.name} solo puntúan los fundadores. ${what}` : `Solo puntúan los miembros del grupo. ${what}`, (s) => s.gid !== now.gid);
         gid = only!.id;
         if (!now.data[gid]) {
           const chosen = now.gid;
           setStarting(true);
-          const loaded = await loadGroup(gid).then(() => true, (e: Error) => { toast(e.message); return false; });
+          const loaded = await loadGroup(gid).then(() => true, (e: Error) => { toast(e.message, (s) => !!s.data[gid]); return false; });
           setStarting(false);
           if (!loaded || get().gid !== chosen || location.pathname !== path || document.querySelector('dialog[open]')) return;
         }
@@ -118,7 +118,7 @@ function App() {
   };
   const waiting = retrying ? <Empty title={failed === OFFLINE ? 'Sin conexión' : 'El servidor no responde'}><p>Esto no está guardado en el móvil. Se abrirá solo en cuanto se pueda.</p><div className="actions"><button className="btn primary" onClick={again}>Reintentar</button><a className="btn" {...link('/')}>Ver restaurantes</a></div></Empty>
     : failed ? <Empty title="No se puede abrir"><p>{failed}</p>{s.online && s.me && !s.me.user && <><p>Si es de un grupo privado, entra con tu cuenta.</p><SignIn /></>}<a className="btn" {...link('/')}>Ver restaurantes</a></Empty>
-    : !s.online ? <Empty title="Sin conexión"><p>Esto no está guardado en el móvil. Vuelve a intentarlo con red.</p></Empty> : <p className="hint" role="status">Cargando…</p>;
+    : !s.online ? <Empty title={s.down ? 'El servidor no responde' : 'Sin conexión'}><p>Esto no está guardado en el móvil. Vuelve a intentarlo {s.down ? 'más tarde' : 'con red'}.</p></Empty> : <p className="hint" role="status">Cargando…</p>;
 
   const full = section === 'puntuar' || section === 'unirse';
   let view;
@@ -145,7 +145,7 @@ function App() {
   }, [path, revealing, !title]);
   const alien = s.pending.filter((p) => foreign(s, p)), own = s.pending.filter((p) => !foreign(s, p)), stuck = own.filter((p) => p.error);
   const sending = own.length > 0 && !stuck.length && !!s.me?.user;
-  const standing = !s.online ? `Sin conexión. Ves los últimos datos guardados.${sending ? ' Las visitas sin subir se subirán cuando haya conexión.' : ''}` : sending && 'Subiendo visitas guardadas en este móvil…';
+  const standing = !s.online ? `${s.down ? 'El servidor no responde' : 'Sin conexión'}. Ves los últimos datos guardados.${sending ? ` Las visitas sin subir se subirán cuando ${s.down ? 'responda' : 'haya conexión'}.` : ''}` : sending && 'Subiendo visitas guardadas en este móvil…';
   const whose = draft && foreign(s, draft) ? `, ${draft.by ? `de ${draft.by.name}` : 'de otra cuenta'}` : '';
   const visits = (ps: typeof own): Item[] => ps.map((p) => ({ key: p.key, text: p.visit.restaurant, to: `/visita/${p.gid}/${p.visit.id}` }));
   /** Lo que hay que decir ahora mismo. */

@@ -9,7 +9,7 @@ import { NO_TYPE, TYPES } from '../families.ts';
 import { finished, individual, newPlate, resize, switchMains, toggleCourse, type Course, type Work } from '../draft.ts';
 import { fmt, fmtDate, fmtDelta, norm, personIn, placeKey, places, plural, tone } from '../lib.ts';
 import { focusOn, go, useBack } from '../router.ts';
-import { addPerson, canUpload, claimDraft, editDraft, foreign, get, isEdit, openDraft, owner, sameAsBefore, saveVisit, set, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
+import { addPerson, canUpload, claimDraft, editDraft, foreign, get, isEdit, openDraft, owner, sameAsBefore, saveVisit, set, shows, toast, unchanged, useAction, useStore, type Draft } from '../store.ts';
 import { Icon, Segmented, Sheet, Slider, Stepper } from '../ui.tsx';
 
 const STEPS = ['Restaurante', 'Mesa', 'Entrantes', 'Principales', 'Postres', 'Servicio y precio'];
@@ -21,6 +21,16 @@ export const newDraft = (gid: string): Draft => ({
 /** Qué pesa cada parte según lo que haya habido. */
 const weights = (s: boolean, d: boolean) => (s && d ? '25 % entrantes, 50 % principales y 25 % postres' : s ? '33 % entrantes y 67 % principales' : d ? '67 % principales y 33 % postres' : 'solo cuentan los principales');
 const isoDay = (t: number) => { const d = new Date(t); return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** Qué falta para pasar del paso, si falta algo. `adding`: el nombre de quien se está añadiendo a la mesa. */
+function lacks(v: VisitInput, step: number, adding: string) {
+  if (step === 0) {
+    const missing = ([['restaurant', 'el nombre'], ['category', 'la cocina'], ['city', 'la ciudad']] as const).find(([k]) => !v[k].trim());
+    return missing ? `Falta ${missing[1]}` : v.country ? '' : 'Elige la ciudad en la lista, o el país si no está';
+  }
+  // Añadirlo sin más podría sumar un nombre a medio escribir, y sin red no se puede.
+  return step !== 1 ? '' : adding.trim() ? `«${adding.trim()}» está sin añadir. Pulsa «Añadir» o borra el nombre` : v.diners.length ? '' : 'Elige al menos a una persona';
+}
 
 /** Se elige de la lista para que cada ciudad se escriba siempre igual. Mientras no hay país, no hay ciudad elegida. */
 function CityField({ city, country, known, onChange }: { city: string; country: string; known: City[]; onChange: (p: { city?: string; country?: string }) => void }) {
@@ -122,6 +132,8 @@ export function Rate({ data }: { data: GroupData }) {
   const [untouched, setUntouched] = useState(0);
   const [adding, setAdding] = useState({ id: '', name: '' }), typed = useRef(adding);
   typed.current = adding;
+  // Lo que se escribe aquí y salir de la pantalla no pasan por `set`, que es donde se quita un aviso que ya no es verdad.
+  useEffect(() => { const look = () => { if (get().toast) set({}); }; look(); return look; }, [adding]);
   const [busy, run] = useAction();
   const heading = useRef<HTMLHeadingElement>(null), form = useRef<HTMLFormElement>(null);
   const step = draft?.step ?? 0;
@@ -138,7 +150,7 @@ export function Rate({ data }: { data: GroupData }) {
   // Aparece solo, quizá bajo un dedo que iba a otra cosa: sus botones esperan un poco.
   const asks = gone || (!!newer && !reopen && !same), [ready, setReady] = useState(false);
   useEffect(() => { const t = setTimeout(() => setReady(asks), asks ? 500 : 0); return () => clearTimeout(t); }, [asks]);
-  const restart = () => set((s) => (newer && s.draft?.visit.id === newer.id ? { draft: editDraft(s.draft.gid, newer, s.draft.step) } : {}));
+  const restart = () => set((s) => (newer && s.draft?.visit.id === newer.id ? { draft: { ...editDraft(s.draft.gid, newer, s.draft.step), by: s.draft.by } } : {}));
   useEffect(() => { if (reopen) restart(); else if (same) set((s) => (s.draft?.visit.id === newer.id ? { draft: { ...s.draft, baseVersion: newer.version } } : {})); }, [reopen, same]);
   // El «atrás» del móvil es el «Atrás» del formulario. Desde el primer paso sale, y el borrador se queda.
   const back = useRef(() => {});
@@ -167,16 +179,9 @@ export function Rate({ data }: { data: GroupData }) {
 
   const move = (to: number) => {
     const v = get().draft?.visit ?? draft.visit;
-    if (to > step) {
-      if (step === 0) {
-        const missing = ([['restaurant', 'el nombre'], ['category', 'la cocina'], ['city', 'la ciudad']] as const).find(([k]) => !v[k].trim());
-        if (missing) return toast(`Falta ${missing[1]}`);
-        if (!v.country) return toast('Elige la ciudad en la lista, o el país si no está');
-      }
-      // Añadirlo sin más podría sumar un nombre a medio escribir, y sin red no se puede.
-      if (step === 1 && adding.name.trim()) return toast(`«${adding.name.trim()}» está sin añadir. Pulsa «Añadir» o borra el nombre`);
-      if (step === 1 && !v.diners.length) return toast('Elige al menos a una persona');
-    }
+    const lack = to > step && lacks(v, step, adding.name);
+    // Se quita al corregirlo, al cambiar de paso o al salir.
+    if (lack) return toast(lack, ({ draft: d }) => d?.visit.id !== v.id || d.step !== step || location.pathname !== '/puntuar' || lacks(d.visit, step, typed.current.name) !== lack);
     change((d) => ({ visit: { ...d.visit, mains: d.visit.mainShared ? (d.visit.mains.length ? d.visit.mains : [newPlate('Principal 1')]) : individual(d.visit, name) }, step: to }));
   };
   back.current = () => move(step - 1);
@@ -213,7 +218,7 @@ export function Rate({ data }: { data: GroupData }) {
     if (typed.current.name.trim()) patch((d) => { const v = { ...d, diners: [...d.diners.filter((x) => x !== adding.id), adding.id] }; return { diners: v.diners, ...(!v.mainShared && { mains: individual(v, (id) => (id === adding.id ? adding.name.trim() : name(id))) }) }; });
     // Puede que ya se esté escribiendo el siguiente.
     setAdding((now) => (now.id === adding.id ? { id: '', name: '' } : now));
-  });
+  }, shows(draft.gid, ({ people }) => people.some((p) => p.id === adding.id)));
   /** Si no se ha escrito ni cambiado nada no queda borrador, así que no hay nada que preguntar. */
   const exit = () => { if (openDraft(s)) return setLeave(true); set({ draft: null }); go(edit ? detail : '/', true); };
 

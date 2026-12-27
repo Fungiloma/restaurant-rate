@@ -732,6 +732,22 @@ test('el borrador de otra cuenta, al guardarlo, sigue siendo de quien lo empezó
   expect(a.get().pending).toMatchObject([{ by: { id: 'u' } }]);
 });
 
+test('con la sesión caducada, editar lo que está sin subir sigue siendo de quien lo guardó', async () => {
+  const a = await tab(); await a.sync(); down = true; a.saveVisit('g1', visit('v1', 'sin subir'), 0); await a.sync(); down = false;
+  const me = user; user = null; await a.sync();
+  const edit = () => a.editDraft('g1', a.groupView(a.get(), 'g1')!.visits.find((v) => v.id === 'v1')!);
+  a.set({ draft: edit() });
+  expect(stored().draft.by).toEqual({ id: 'u', name: 'U' });
+  // Al volver a entrar es suyo; si entra otra cuenta, no.
+  user = { id: 'otra', name: 'Bruno', email: 'b@example.com' }; await a.sync();
+  expect(a.foreign(a.get(), a.get().draft!)).toBe(true);
+  user = me; busy = true; await a.sync();
+  expect(a.foreign(a.get(), a.get().draft!)).toBe(false);
+  // Con sesión, lo que se edita es de esa sesión, aunque otra cuenta tenga cambios sin subir en la misma visita.
+  a.set((s) => ({ pending: s.pending.map((p) => ({ ...p, by: { id: 'z', name: 'Zoe' } })) }));
+  expect(edit().by).toEqual({ id: 'u', name: 'U' });
+});
+
 test('si mi subida ya entró y otra persona la ha cambiado, se da por subida; lo que falte choca', async () => {
   const a = await tab();
   await a.sync();
@@ -852,6 +868,38 @@ test('si una acción falla se vuelve a mirar cómo está todo, aunque ya se estu
   const loading = a.loadGroup('g1'); await until(() => !first);
   await expect(a.api('DELETE', '/groups/g1/visits/v2')).rejects.toThrow('Sin conexión');
   free(); expect((await loading).visits).toEqual([]);
+});
+
+test('el aviso de que no hay red se quita cuando la app ya enseña que está hecho, y no antes', async () => {
+  const a = await tab(), gone = a.shows('g1', (d) => !d.visits.length); saved.set('v1', { visit: visit('v1'), version: 1 }); await a.sync();
+  const real = fetch, remove = () => a.attempt(() => a.api('DELETE', '/groups/g1/visits/v1'), gone);
+  // No llegó al servidor: sigue sin estar hecho, aunque ya se haya vuelto a mirar.
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { if (init.method === 'DELETE') throw new TypeError('sin red'); return real(path, init); });
+  let from = calls.length; await remove(); await until(() => calls.length > from + 1 && !a.get().syncing);
+  expect(a.get().toast?.text).toBe(a.OFFLINE);
+  // Llegó, pero no la respuesta. Lo mismo si el servidor falla después de hacerlo.
+  for (const answer of [() => { throw new TypeError('respuesta perdida'); }, () => new Response('', { status: 502 })]) {
+    saved.set('v1', { visit: visit('v1'), version: 1 }); await a.sync();
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => { const r = await real(path, init); return init.method === 'DELETE' ? answer() : r; });
+    expect(await remove()).toBe(false);
+    expect(a.get().toast).not.toBeNull();
+    await until(() => gone(a.get()));
+    expect(a.get().toast).toBeNull();
+  }
+  // Un rechazo sí hay que leerlo.
+  await a.attempt(async () => { throw new a.ApiError(409, 'No se puede'); }, () => true);
+  expect(a.get().toast?.text).toBe('No se puede');
+});
+
+test('si hay red y el servidor falla no se dice que no hay conexión', async () => {
+  const a = await tab(), real = fetch; await a.sync();
+  expect(a.get()).toMatchObject({ online: true, down: false });
+  vi.stubGlobal('fetch', async () => new Response('', { status: 503 })); await a.sync();
+  expect([a.get().online, a.get().down, a.trouble()]).toEqual([false, true, 'El servidor no responde. Inténtalo más tarde.']);
+  vi.stubGlobal('fetch', async () => { throw new TypeError('sin red'); }); await a.sync();
+  expect([a.get().online, a.get().down, a.trouble()]).toEqual([false, false, a.OFFLINE]);
+  vi.stubGlobal('fetch', real); await a.sync();
+  expect(a.get()).toMatchObject({ online: true, down: false });
 });
 
 /** Al cerrar sesión o borrar la cuenta: `gone`, si la petición llega; `answer`, qué pasa con la respuesta. */

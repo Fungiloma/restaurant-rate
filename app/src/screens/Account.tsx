@@ -29,13 +29,13 @@ export function Account({ data }: { data: GroupData | null }) {
   const [name, setName] = useState(me?.user?.name ?? '');
   const [ask, setAsk] = useState<'out' | 'delete' | null>(null);
   if (!me?.user) return <><p className="lede">Para ver el ranking no necesitas cuenta. Entra para puntuar y tener tus propios grupos.</p><SignIn /><p className="hint">Puedes borrar la cuenta cuando quieras.</p>{data && <Data data={data} key={data.group.id} />}<Install /></>;
-  const leave = (forget: boolean) => run(async () => { await closeAccount(forget, { pending, draft }); if (location.pathname === '/cuenta') go('/', true); await sync(); });
+  const leave = (forget: boolean) => run(async () => { await closeAccount(forget, { pending, draft }); if (location.pathname === '/cuenta') go('/', true); await sync(); }, (s) => !!s.me && !s.me.user);
   // Quién más hay en cada grupo se mira en el momento.
   const askDelete = () => run(async () => { await refreshMe(); setAsk('delete'); });
   const alone = me.groups.filter((g) => g.alone).map((g) => g.name);
   return (
     <>
-      <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/me', { name }); set(({ me }) => ({ me: me?.user ? { ...me, user: { ...me.user, name: name.trim() } } : me })); syncNow(); toast('Nombre guardado'); }); }}>
+      <form className="inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/me', { name }); set(({ me }) => ({ me: me?.user ? { ...me, user: { ...me.user, name: name.trim() } } : me })); syncNow(); toast('Nombre guardado'); }, (s) => s.me?.user?.name === name.trim()); }}>
         <label>Tu nombre<input value={name} maxLength={60} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label><button className="btn" disabled={busy || !name.trim() || name === me.user.name}>Guardar</button>
         <p className="hint">En cada grupo sales con tu nombre de comensal, que lo cambia quien administra el grupo.</p></form>
       <p className="hint">{me.user.email}. <a href="/privacidad"><u>Privacidad</u></a></p>
@@ -74,7 +74,7 @@ export function Join({ token }: { token: string }) {
   const accept = () => run(async () => {
     await api('POST', `/invites/${token}`, who ? { personId: who } : typed === undefined ? {} : { name }).catch((e) => { if (e.status === 409 && !who) setTaken(true); throw e; });
     enter();
-  });
+  }, (s) => { const g = s.me?.groups.find((x) => x.id === info.groupId); return info.promotes ? g?.role === 'owner' : writes(g); });
   return (
     <div className="join">
       <img src="/icons/icon-192.png" alt="" width="72" height="72" />
