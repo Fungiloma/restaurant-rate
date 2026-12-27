@@ -1596,7 +1596,7 @@ await run(async () => {
     const edit = async (name) => { await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', name); for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así'); await page.waitForSelector(`h1 >> text=${name}`); };
     const settled = () => page.waitForFunction(() => { const { pending, draft } = globalThis.stored(); return !draft && !pending.length; });
     await page.click('.row >> text=Casa Repetida');
-    let h = await hold(page, 'PUT', '**/visits/*'); await edit('Casa repetida'); await h.waiting(); await page.waitForSelector('text=Guardada en este móvil'); let at = await spots();
+    let h = await hold(page, 'PUT', '**/visits/*'); await edit('Casa repetida'); await h.waiting(); await page.waitForSelector('text=Guardada en este móvil. Subiendo…'); let at = await spots();
     h.free(); await settled(); await page.waitForSelector('main .notice', { state: 'detached' }); assert.deepEqual(await spots(), at); await page.unrouteAll({ behavior: 'wait' });
     // Un rechazo que llega con la ficha a la vista.
     let no; const gate = new Promise((ok) => { no = ok; });
@@ -1604,7 +1604,7 @@ await run(async () => {
     await edit('Casa Repetida'); await page.waitForSelector('text=Guardada en este móvil'); at = await spots();
     no(); await page.waitForSelector('text=No se ha podido subir. Esta visita ha cambiado'); assert.deepEqual(await spots(), at); await a11y(page, 'rechazo sobre la ficha');
     await late(page); await page.waitForSelector('.notice.bad >> text=Guardar la mía'); at = (await spots()).slice(0, -1); await page.unrouteAll({ behavior: 'wait' });
-    await page.click('text=Guardar la mía'); await settled(); await page.waitForSelector('text=No queda nada sin subir'); assert.deepEqual((await spots()).slice(0, at.length), at); await a11y(page, 'hueco del aviso');
+    await page.click('text=Guardar la mía'); await settled(); await page.waitForSelector('main .notice', { state: 'detached' }); await page.waitForFunction(() => document.activeElement?.matches('.hero h1')); assert.deepEqual((await spots()).slice(0, at.length), at); await a11y(page, 'hueco del aviso');
     // En la lista, también donde «Sin subir» no cabe en la misma línea.
     await page.setViewportSize({ width: 320, height: 700 }); h = await hold(page, 'PUT', '**/visits/*'); await edit('Casa Segunda'); await h.waiting(); await page.click('nav >> text=Sitios'); await page.waitForSelector('.tag >> text=Sin subir'); at = await spots();
     h.free(); await settled(); await page.waitForSelector('.tag >> text=Sin subir', { state: 'hidden' }); assert.deepEqual(await spots(), at); await page.unrouteAll({ behavior: 'wait' }); await page.click('.row >> text=Casa Segunda');
@@ -1624,6 +1624,80 @@ await run(async () => {
     h.free(); await page.waitForFunction(() => !globalThis.stored().pending.length); await page.waitForSelector('text=Subiendo visitas', { state: 'detached' }); assert.equal(await top(), at);
     await page.unrouteAll({ behavior: 'wait' }); await page.context().setOffline(true); await page.waitForSelector('text=Sin conexión. Ves'); assert.equal(await top(), at); await a11y(page, 'sin red');
     await page.context().setOffline(false); await page.waitForSelector('text=Sin conexión. Ves', { state: 'detached', timeout: 12_000 }); assert.equal(await top(), at); await page.context().close();
+  });
+
+  // Lo que se puede pulsar fuera de los avisos y de la barra de abajo, y dónde está.
+  const still = (page) => page.$$eval('main :is(a, button)', (all) => all.filter((e) => !e.closest('.notice')).map((e) => { const { left, top } = e.getBoundingClientRect(); return [e.textContent, Math.round(left), Math.round(top + scrollY)]; }));
+  /** Lo que se lee en los avisos, sin los huecos. */
+  const said = (page) => page.$$eval('main .notice', (all) => all.filter((e) => !e.hidden).map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean));
+  const saysUntil = (page, text, on = true) => page.waitForFunction(([text, on]) => [...document.querySelectorAll('main .notice')].some((e) => !e.hidden && e.innerText.replace(/\s+/g, ' ').includes(text)) === on, [text, on], { timeout: 8000 }).catch(async () => assert.fail(`«${text}» ${on}: ${JSON.stringify(await said(page))}`));
+
+  await step('al volver a entrar con la sesión caducada no se sigue pidiendo que se inicie', async () => {
+    const { page } = await group('Celia', 'De Celia');
+    await page.route('**/visits/*', (r) => r.abort()); await plus(page); await fill(page, 'Casa Caducada'); await finish(page, 'Celia'); await seen(page); await page.waitForFunction(() => globalThis.stored().pending.length === 1);
+    await page.context().clearCookies(); await page.click('[aria-label=Volver]'); await sync(page); await page.click('nav >> text=Cuenta'); await saysUntil(page, 'Inicia sesión para subir');
+    await page.unrouteAll({ behavior: 'wait' }); await login(page, 'Celia', '/cuenta'); await page.waitForSelector('text=Cerrar sesión'); await page.waitForFunction(() => !globalThis.stored().pending.length);
+    await saysUntil(page, 'Inicia sesión', false); await a11y(page, 'cuenta al volver a entrar');
+    await page.context().close();
+  });
+
+  await step('al cambiar de cuenta, en la misma pestaña o en otra, los avisos dicen lo de la cuenta de ahora y nada se mueve', async () => {
+    const { page, gid } = await group('Alma', 'De las dos', [{ id: 'a1', restaurant: 'Casa Común' }, { id: 'a2', restaurant: 'Casa Segunda' }]), { url } = (await call(page, 'POST', `/groups/${gid}/invites`, {})).body;
+    const bruno = await device(); await login(bruno, 'Bruno', new URL(url).pathname); await bruno.click('text=Unirme como Bruno'); await bruno.waitForSelector('.diary'); await bruno.context().close();
+    // Una visita rechazada y una edición a medias, las dos de Alma.
+    // Ancha, para que «, de Alma» quepa en la misma línea con cualquier tipo de letra: si no, el aviso va por encima.
+    await page.setViewportSize({ width: 900, height: 844 });
+    await page.route('**/visits/*', (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 400, json: { error: 'No vale' } }) : r.continue())); await plus(page); await fill(page, 'Casa Parada'); await finish(page, 'Alma'); await seen(page); await page.waitForFunction(() => globalThis.stored().pending[0]?.error);
+    await page.click('[aria-label=Volver]'); await page.click('.row >> text=Casa Común'); await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa cambiada'); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador');
+    await page.click('nav >> text=Ranking'); await page.click('nav >> text=Sitios'); await saysUntil(page, 'Edición de Casa Común a medias Continuar'); await saysUntil(page, 'Casa Parada');
+    const parada = `/visita/${gid}/${(await local(page)).pending[0].visit.id}`, ficha = await page.context().newPage(); await ficha.goto(BASE + parada); await saysUntil(ficha, 'No se ha podido subir. No vale. Reintentar');
+    // En la ficha, lo que va detrás del aviso.
+    const below = () => ficha.$eval('.parts', (e) => Math.round(e.getBoundingClientRect().top + scrollY)), was = await below(), at = await still(page), tab = await page.context().newPage(); await tab.setViewportSize({ width: 900, height: 844 });
+    // Otra pestaña entra con otra cuenta del grupo: en las que ya estaban abiertas cambia lo que se lee y nada de sitio.
+    await tab.context().clearCookies(); await login(tab, 'Bruno'); await saysUntil(tab, 'Edición de Casa Común a medias, de Alma');
+    await saysUntil(page, 'no se guardaron con tu cuenta'); await saysUntil(page, 'no se han podido subir', false); await saysUntil(page, 'a medias, de Alma'); assert.deepEqual(await still(page), at);
+    await saysUntil(ficha, 'no se guardó con tu cuenta'); await saysUntil(ficha, 'Reintentar', false); assert.equal(await ficha.locator('.notice.bad').count(), 0); assert.equal(await below(), was);
+    await late(page); await saysUntil(page, 'Ábrelas para decidir qué hacer. Casa Parada'); await page.waitForFunction(() => document.activeElement?.id === 'aviso-ajenas'); await a11y(page, 'tras pedir ver el aviso');
+    // Y vuelve Alma: nada le dice que sea de otra.
+    await tab.context().clearCookies(); await login(tab, 'Alma'); await saysUntil(page, 'de Alma', false); await saysUntil(page, 'Edición de Casa Común a medias Continuar'); await saysUntil(page, 'no se guardaron con tu cuenta', false);
+    await saysUntil(tab, 'Edición de Casa Común a medias Continuar'); assert.ok(!(await said(tab)).some((t) => /de Alma|con tu cuenta/.test(t)), String(await said(tab)));
+    await saysUntil(ficha, 'No vale. Reintentar'); assert.equal(await below(), was); await page.context().close();
+  });
+
+  await step('con el teclado, al ver un aviso o resolverlo el foco sigue en el aviso o pasa al título', async () => {
+    const { page } = await group('Leire', 'Con teclado', [{ id: 'l1', restaurant: 'Casa Foco' }, { id: 'l2', restaurant: 'Casa Otra' }]), on = (selector) => page.waitForFunction((s) => document.activeElement?.matches(s), selector);
+    let status = 400; await page.route('**/visits/*', (r) => (r.request().method() === 'PUT' && status ? r.fulfill({ status, json: { error: 'No vale' } }) : r.continue()));
+    await page.click('.row >> text=Casa Foco'); await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa Teclado'); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador'); await page.waitForSelector('.notice.draft');
+    await page.click('.notice.draft'); for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así');
+    await page.waitForSelector('text=Ver qué hacer'); await page.press('.standing .text-btn', 'Enter'); await on('.notice.bad .btn');
+    // Falla otra vez: el aviso vuelve a su sitio y el foco, con él.
+    await page.press('text=Reintentar', 'Enter'); await on('.notice.bad .btn');
+    status = 0; await page.press('text=Reintentar', 'Enter'); await page.waitForFunction(() => !globalThis.stored().pending.length); await on('.hero h1');
+    // Descartar, con su pregunta.
+    status = 400; await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa Fallida'); for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así');
+    await page.waitForSelector('text=Ver qué hacer'); await page.press('.standing .text-btn', 'Enter'); await page.press('text=Descartar mis cambios', 'Enter'); await page.press('dialog >> .danger', 'Enter'); await on('.hero h1');
+    await page.unrouteAll({ behavior: 'wait' }); await page.context().close();
+  });
+
+  await step('lo que una pestaña descarta deja de ofrecerse en las demás, sin que se mueva nada', async () => {
+    const { page, gid } = await group('Inma', 'Dos pestañas', [{ id: 'i1', restaurant: 'Casa Fija' }, { id: 'i2', restaurant: 'Casa Otra' }]);
+    const leave = async (name) => { await plus(page); await page.fill('text=Nombre >> input', name); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador'); await page.waitForSelector('.notice.draft'); };
+    await leave('Casa a Medias'); const other = await page.context().newPage(), sheet = await page.context().newPage(); await sheet.goto(BASE); await other.goto(BASE); await saysUntil(other, 'Casa a Medias a medias Continuar'); const at = await still(other);
+    // La otra ve lo que se escribe después. Si ya no cabe en su sitio, por encima.
+    const rename = (name) => sheet.evaluate((name) => { const k = 'restaurant-rater:borrador', d = JSON.parse(localStorage.getItem(k)); d.visit.restaurant = name; localStorage.setItem(k, JSON.stringify(d)); }, name);
+    await rename('Casa'); await saysUntil(other, 'Casa a medias Continuar'); assert.deepEqual(await still(other), at);
+    await rename('Restaurante con un nombre larguísimo '.repeat(3).trim()); await saysUntil(other, 'Hay un borrador a medias. Ver'); assert.deepEqual(await still(other), at);
+    await late(other); await saysUntil(other, 'larguísimo a medias Continuar'); await other.waitForFunction(() => document.activeElement?.id === 'aviso-borrador'); await a11y(other, 'borrador con un nombre largo');
+    // Se cierra la sesión sabiendo que se pierde.
+    await page.click('nav >> text=Cuenta'); await page.click('text=Cerrar sesión'); await page.click('dialog >> .danger'); await page.waitForFunction(() => globalThis.stored().me?.user === null);
+    await saysUntil(other, 'Continuar', false); assert.equal(await other.locator('.notice.draft').isVisible(), false); assert.equal((await local(other)).draft, null);
+    await login(page, 'Inma'); await other.waitForSelector('.switcher >> text=Dos pestañas'); await other.waitForSelector('.row >> text=Casa Fija');
+    // Ni con la pregunta ya abierta, en la ficha o al pulsar +.
+    const ficha = `/visita/${gid}/Dos pestañas-i1`; await page.goto(BASE + ficha); await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa cambiada'); await page.click('[aria-label=Salir]'); await page.click('text=Dejar en borrador');
+    await sheet.goto(`${BASE}/visita/${gid}/Dos pestañas-i2`); await sheet.click('text=Editar visita'); await sheet.waitForSelector('dialog >> text=Tienes un borrador a medias'); await other.goto(BASE); await plus(other); await other.waitForSelector('dialog >> text=Estás editando Casa Fija');
+    await page.click('.notice.draft'); await page.click('[aria-label=Salir]'); await page.click('dialog >> text=Descartar');
+    for (const p of [sheet, other]) { await p.waitForSelector('dialog >> text=Ya no hay nada a medias'); assert.equal(await p.locator('dialog .primary').isDisabled(), true); await a11y(p, 'pregunta sin borrador'); }
+    await page.context().close();
   });
 
   await step('se pide cerrar la sesión, la respuesta se pierde y lo que se guarda después sigue ahí al volver a entrar', async () => {

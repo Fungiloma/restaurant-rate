@@ -103,7 +103,7 @@ await run(async () => {
     assert.equal(await ana.textContent('.score.xl'), '6,69');
     assert.equal((await (await fetch(`${BASE}/api/groups/fundadores`)).json()).visits.length, 1);
     await ana.context().setOffline(false);
-    await ana.waitForSelector('text=Se subirá cuando haya conexión', { state: 'detached' });
+    await ana.waitForSelector('main .notice', { state: 'detached' });
     const { visits } = await (await fetch(`${BASE}/api/groups/fundadores`)).json();
     assert.equal(visits.find((v) => v.restaurant === 'Casa Prueba').score.toFixed(2), '6.69');
   });
@@ -117,7 +117,7 @@ await run(async () => {
     await ana.context().setOffline(true);
     await edit(ana, 'Versión A');
     await edit(other, 'Versión B');
-    await other.waitForSelector('text=Se subirá', { state: 'detached' });
+    await other.waitForSelector('main .notice', { state: 'detached' });
     await ana.context().setOffline(false);
     await ana.waitForSelector('text=Esta visita ha cambiado desde que la abriste');
     await a11y(ana, 'conflicto');

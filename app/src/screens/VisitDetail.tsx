@@ -17,8 +17,14 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
   const [clash, setClash] = useState(false);
   const [share, shareSheet] = useShare('Enlace copiado');
   const [busy, run] = useAction();
-  // Lo que llega solo va por encima, sin mover la página: dentro de ella solo está el aviso que ya había al entrar o el que se ha pedido ver. Al resolverse, su hueco se queda.
-  const waiting = pendingOf(s, id), [told, setTold] = useState(!!waiting && (!!waiting.error || foreign(s, waiting)));
+  const pending = pendingOf(s, id), alien = !!pending && foreign(s, pending), mine = !!pending && canUpload(s, pending);
+  // Lo que hay que resolver ahora mismo. Lo que llega solo va por encima, sin mover la página: dentro de ella solo está el aviso que ya había al entrar o el que se ha pedido ver, mientras diga lo mismo.
+  // Si se resuelve o pasa a decir otra cosa, que llevaría otros botones, se queda su hueco.
+  const dropped = alien && (s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita');
+  const why = alien && pending.by ? [`${pending.by.name} dejó ${dropped} sin subir en este móvil.`, `Se subirá cuando vuelva a entrar con su cuenta. ${mine ? 'También puedes subirla con la tuya.' : 'Con la tuya no se puede.'}`]
+    : alien ? ['Esta visita se guardó en este móvil y no se sabe con qué cuenta.', mine ? 'Si es tuya, súbela.' : 'Con la tuya no se puede subir.']
+    : pending?.error ? ['No se ha podido subir.', `${pending.error}.`] : null;
+  const [told, setTold] = useState(why?.join(' ')), shown = !!why && told === why.join(' ');
   const box = useRef<HTMLDivElement>(null), tall = useRef(0);
   useLayoutEffect(() => { if (box.current) { box.current.style.minHeight = `${tall.current}px`; tall.current = Math.max(tall.current, box.current.getBoundingClientRect().height); } });
   const v = data.visits.find((x) => x.id === id);
@@ -28,8 +34,10 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
 
   const b = breakdown(v);
   const zone = zoneOf(v.country, v.city);
-  const pending = pendingOf(s, id), alien = !!pending && foreign(s, pending), mine = !!pending && canUpload(s, pending);
-  const claim = () => run(() => claimPending(pending!, clash).catch((e) => { setClash(e instanceof ApiError && e.status === 409); throw e; }));
+  /** Al resolver un aviso desaparece lo pulsado: el teclado y el lector siguen en el aviso, si sigue abierto, o en el título. */
+  const settle = () => void setTimeout(() => { if (document.activeElement === document.body) (box.current?.querySelector<HTMLElement>('.btn') ?? document.querySelector<HTMLElement>('.hero h1'))?.focus({ preventScroll: true }); });
+  const solve = (f: () => Promise<unknown>) => void run(f).then(settle);
+  const claim = () => solve(() => claimPending(pending!, clash).catch((e) => { setClash(e instanceof ApiError && e.status === 409); throw e; }));
   const name = (pid: string) => personIn(data, pid).name;
   const { best, worst } = bestAndWorst([...v.starters, ...v.mains, ...v.desserts].map((p) => plateScore(p, v.diners)).filter((x) => x !== null));
   const tag = (score: number | null) => (score === null ? null : best(score) ? <span className="tag best">El mejor</span> : worst(score) && <span className="tag worst">El peor</span>);
@@ -55,6 +63,7 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
     setConfirm(null);
     if (!s.data[data.group.id]?.visits.some((x) => x.id === id)) go('/', true);
     discardPending(pending!);
+    settle();
   };
   // Lo que se está subiendo puede entrar igual: hasta que se sepa, no se descarta.
   const sending = !!pending && s.uploading === pending.key;
@@ -84,28 +93,28 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       </header>
       <div className="hero">
         <p>{v.category} · {v.city}{zone.name && !v.city.includes(zone.name) && zone.name !== countryName(v.country) ? `, ${zone.name}` : ''}, {countryName(v.country)}</p>
-        <h1>{v.restaurant}</h1>
+        <h1 tabIndex={-1}>{v.restaurant}</h1>
         <div className="hero-score"><Score value={b.final} size="xl" />
           <dl><div><dt>Comida</dt><dd>{fmt(b.base)}</dd></div><div><dt>Servicio</dt><dd>{fmtDelta(b.service)}</dd></div><div><dt>Precio</dt><dd>{fmtDelta(b.price)}</dd></div></dl></div>
         <p>{fmtDate(v.visitedAt)}{v.pricePerPerson !== null && ` · ${fmtEuro(v.pricePerPerson)} por persona`}</p>
         <p>{v.diners.map(name).join(', ')}</p>
       </div>
       </div>
-      {pending && !(told && (alien || pending.error)) && <div className="notice standing" role="status" hidden={!!s.toast}>
-        {alien ? 'Esta visita está sin subir en este móvil y no se guardó con tu cuenta.' : pending.error ? `No se ha podido subir. ${pending.error}.` : s.me?.user ? 'Guardada en este móvil. Se subirá cuando haya conexión.' : 'Guardada en este móvil. Inicia sesión en Cuenta para subirla.'}
-        {(alien || pending.error) && <button className="text-btn" onClick={() => { setTold(true); focusOn('.notice.bad .btn'); setTimeout(() => box.current?.scrollIntoView({ block: 'center' })); }}>Ver qué hacer</button>}</div>}
-      {told && !(pending && (alien || pending.error)) && <div className="solved" ref={box}>{!pending && <p className="hint">No queda nada sin subir.</p>}</div>}
-      {told && pending && (alien || pending.error) && (
+      {pending && !shown && <div className="notice standing" role="status" hidden={!!s.toast}>
+        {alien ? 'Esta visita está sin subir en este móvil y no se guardó con tu cuenta.' : pending.error ? `No se ha podido subir. ${pending.error}.` : `Guardada en este móvil.${!s.me ? '' : !s.me.user ? ' Inicia sesión en Cuenta para subirla.' : s.online ? ' Subiendo…' : ' Se subirá cuando haya conexión.'}`}
+        {why && <button className="text-btn" onClick={() => { setTold(why.join(' ')); focusOn('.notice.bad .btn'); setTimeout(() => box.current?.scrollIntoView({ block: 'center' })); }}>Ver qué hacer</button>}</div>}
+      {told && !shown && <div className="solved" ref={box} />}
+      {pending && shown && (
         <div className="notice bad" role="status" ref={box}>
-          {alien ? <><strong>{pending.by ? `${pending.by.name} dejó ${s.data[data.group.id]?.visits.some((x) => x.id === id) ? 'cambios en esta visita' : 'esta visita'} sin subir en este móvil.` : 'Esta visita se guardó en este móvil y no se sabe con qué cuenta.'}</strong> {pending.by ? `Se subirá cuando vuelva a entrar con su cuenta. ${mine ? 'También puedes subirla con la tuya.' : 'Con la tuya no se puede.'}` : mine ? 'Si es tuya, súbela.' : 'Con la tuya no se puede subir.'}{clash && ' La visita ha cambiado después: si guardas esta, sustituirá a la que hay ahora.'}
+          <strong>{why[0]}</strong> {why[1]}
+          {alien ? <>{clash && ' La visita ha cambiado después: si guardas esta, sustituirá a la que hay ahora.'}
             <div className="actions">{mine && <button className="btn" disabled={busy} onClick={claim}>{clash ? 'Guardar esta' : 'Subir con mi cuenta'}</button>}
               <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, pending.visit.restaurant)}>Descargar copia</button>
               <button className="btn" disabled={sending} onClick={() => setConfirm('discard')}>Descartar</button></div></>
-            : <><strong>No se ha podido subir.</strong> {pending.error}.
-            <div className="actions">{pending.status === 409 ? <button className="btn" disabled={busy} onClick={() => run(() => forcePending(pending))}>Guardar la mía</button> : <button className="btn" disabled={busy} onClick={() => run(() => retryPending(pending))}>Reintentar</button>}
+            : <div className="actions">{pending.status === 409 ? <button className="btn" disabled={busy} onClick={() => solve(() => forcePending(pending))}>Guardar la mía</button> : <button className="btn" disabled={busy} onClick={() => solve(() => retryPending(pending))}>Reintentar</button>}
               <button className="btn" onClick={edit}>Editar</button>
               <button className="btn" onClick={() => download({ people: pending.visit.diners.map((d) => personIn(data, d)), visits: [pending.visit] }, v.restaurant)}>Descargar copia</button>
-              <button className="btn" disabled={sending} onClick={() => setConfirm('discard')}>Descartar mis cambios</button></div></>}
+              <button className="btn" disabled={sending} onClick={() => setConfirm('discard')}>Descartar mis cambios</button></div>}
         </div>
       )}
       {others.length > 0 && <button className="repeat" onClick={() => document.getElementById('otras')?.scrollIntoView({ behavior: 'smooth' })}><span>{others.length + 1} visitas a este sitio<small>Nota media</small></span><Score value={mean([v, ...others].map((x) => x.score).filter((x) => x !== null))} /></button>}
@@ -117,13 +126,13 @@ export function VisitDetail({ data, id }: { data: GroupData; id: string }) {
       {others.length > 0 && <section className="course" id="otras"><header><h2>Otras visitas</h2></header><ul className="rows">{others.map((o) => <li key={o.id}><a className="row" {...link(`/visita/${data.group.id}/${o.id}`)}><span className="row-main"><strong>{fmtDate(o.visitedAt)}</strong><small>{o.diners.map(name).join(', ')}</small></span><Score value={o.score} /></a></li>)}</ul></section>}
       {v.canEdit && <div className="actions end">
         <button className="btn" onClick={edit}>Editar visita</button>
-        {!pending || alien ? <button className="btn danger" onClick={() => setConfirm('delete')}>Borrar</button> : !(told && pending.error) && <button className="btn danger" disabled={sending} onClick={() => setConfirm('discard')}>Descartar</button>}
+        {!pending || alien ? <button className="btn danger" onClick={() => setConfirm('delete')}>Borrar</button> : !shown && <button className="btn danger" disabled={sending} onClick={() => setConfirm('discard')}>Descartar</button>}
       </div>}
       {shareSheet}
       {confirm === 'delete' && <Sheet title="¿Borrar esta visita?" onClose={() => setConfirm(null)}><p>Irá a la papelera del grupo y podrás restaurarla.</p>{draft?.visit.id === id && <p><strong>Perderás los cambios que tienes a medias.</strong></p>}<div className="actions"><button className="btn danger" disabled={busy} onClick={remove}>Borrar visita</button><button className="btn" onClick={() => setConfirm(null)}>Conservar</button></div></Sheet>}
       {/* Si termina de subir con la pregunta abierta, no se quita de debajo del dedo. */}
       {confirm === 'discard' && <Sheet title={alien ? '¿Descartar esta visita sin subir?' : '¿Descartar tus cambios?'} onClose={() => setConfirm(null)}><p>{pending ? `Solo están en este móvil y no se podrán recuperar.${pending.error ? '' : ' Si ya habían llegado a subirse, seguirán en el grupo.'}` : 'Ya se han subido: no queda nada que descartar.'}</p>{pending && draft && draft === draftOn(s, pending) && <p><strong>Perderás también los cambios que tienes a medias.</strong></p>}<div className="actions"><button className="btn danger" disabled={sending || !pending} onClick={discard}>Descartar</button><button className="btn" onClick={() => setConfirm(null)}>{pending ? 'Conservar' : 'Cerrar'}</button></div></Sheet>}
-      {instead && <Sheet title="Tienes un borrador a medias" onClose={() => setInstead(false)}><p>Si editas esta visita, perderás el borrador de {other}.</p><div className="actions"><button className="btn primary" onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={start}>Perderlo y editar esta</button></div></Sheet>}
+      {instead && <Sheet title={draft ? 'Tienes un borrador a medias' : 'Ya no hay nada a medias'} onClose={() => setInstead(false)}><p>{draft ? `Si editas esta visita, perderás el borrador de ${other}.` : 'El borrador se ha terminado o descartado en otra pestaña.'}</p><div className="actions"><button className="btn primary" disabled={!draft} onClick={() => go('/puntuar')}>Seguir con el borrador</button><button className="btn danger" onClick={start}>Perderlo y editar esta</button></div></Sheet>}
     </>
   );
 }

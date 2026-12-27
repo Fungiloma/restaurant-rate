@@ -1,10 +1,10 @@
 import '@fontsource-variable/bricolage-grotesque/index.css';
 import './styles.css';
 import './taps.ts';
-import { Component, StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { GroupSummary } from '../shared/types.ts';
-import { go, link, segments, usePath } from './router.ts';
+import { focusOn, go, link, segments, usePath } from './router.ts';
 import { Account, Join, SignIn } from './screens/Account.tsx';
 import { Group } from './screens/Group.tsx';
 import { Places } from './screens/Places.tsx';
@@ -45,6 +45,9 @@ function Groups({ onClose }: { onClose: () => void }) {
 }
 
 const TABS = [['/', 'Sitios', 'list'], ['/ranking', 'Ranking', 'rank'], ['/grupo', 'Grupo', 'group'], ['/cuenta', 'Cuenta', 'user']] as const;
+
+/** Algo de lo que habla un aviso: una visita, un borrador. */
+interface Item { key: string; text: string; to?: string }
 
 function App() {
   const s = useStore();
@@ -139,19 +142,32 @@ function App() {
     if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
   }, [path, revealing, !title]);
   const alien = s.pending.filter((p) => foreign(s, p)), own = s.pending.filter((p) => !foreign(s, p)), stuck = own.filter((p) => p.error);
-  const open = (ps: typeof own) => <div className="actions">{ps.map((p) => <a className="btn" key={p.key} {...link(`/visita/${p.gid}/${p.visit.id}`)}>{p.visit.restaurant}</a>)}</div>;
   const sending = own.length > 0 && !stuck.length && !!s.me?.user;
   const standing = !s.online ? `Sin conexión. Ves los últimos datos guardados.${sending ? ' Las visitas sin subir se subirán cuando haya conexión.' : ''}` : sending && 'Subiendo visitas guardadas en este móvil…';
-  // Los avisos que van sobre la lista se ponen al entrar en la pantalla. El que llega después va por encima hasta que se pide verlo, y el que se resuelve solo se queda hasta salir: nada se mueve bajo el dedo.
-  const notes = [
-    alien.length > 0 && { is: alien.map((p) => p.key), short: 'En este móvil hay visitas sin subir que no se guardaron con tu cuenta.', node: <div className="notice bad" key="ajenas" role="status">En este móvil hay visitas sin subir que no se guardaron con tu cuenta. Ábrelas para decidir qué hacer.{open(alien)}</div> },
-    stuck.length > 0 && { is: stuck.map((p) => p.key), short: 'Hay visitas que no se han podido subir.', node: <div className="notice bad" key="paradas" role="status">Hay visitas que no se han podido subir. Ábrelas para resolverlo.{open(stuck)}</div> },
-    !stuck.length && own.length > 0 && !s.me?.user && { is: ['sesion'], short: 'Inicia sesión para subir las visitas guardadas en este móvil.', node: <div className="notice" key="sesion" role="status">Inicia sesión para subir las visitas guardadas en este móvil.</div> },
-    path === '/' && draft && { is: [`borrador ${draft.visit.id}`], short: 'Hay un borrador a medias.', node: <button className="notice draft" key="borrador" onClick={() => go('/puntuar')}><span><strong>{isEdit(s, draft) ? `Edición de ${draftName}` : draftName} a medias{foreign(s, draft) && `, ${draft.by ? `de ${draft.by.name}` : 'de otra cuenta'}`}</strong></span>Continuar</button> },
-  ].filter((n) => !!n);
-  const placed = useRef<{ path: string; is: string[]; node: ReactNode }>(undefined), place = () => { placed.current = { path, is: notes.flatMap((n) => n.is), node: tab && notes.map((n) => n.node) }; };
-  if (placed.current?.path !== path) place();
-  const late = tab ? notes.filter((n) => n.is.some((k) => !placed.current!.is.includes(k))) : [];
+  const whose = draft && foreign(s, draft) ? `, ${draft.by ? `de ${draft.by.name}` : 'de otra cuenta'}` : '';
+  const visits = (ps: typeof own): Item[] => ps.map((p) => ({ key: p.key, text: p.visit.restaurant, to: `/visita/${p.gid}/${p.visit.id}` }));
+  /** Lo que hay que decir ahora mismo. */
+  const notes: { kind: string; now: Item[]; short: string; more?: string }[] = [
+    { kind: 'ajenas', now: visits(alien), short: 'En este móvil hay visitas sin subir que no se guardaron con tu cuenta.', more: 'Ábrelas para decidir qué hacer.' },
+    { kind: 'paradas', now: visits(stuck), short: 'Hay visitas que no se han podido subir.', more: 'Ábrelas para resolverlo.' },
+    { kind: 'sesion', now: !stuck.length && own.length > 0 && s.me && !s.me.user ? [{ key: 'sesion', text: '' }] : [], short: 'Inicia sesión para subir las visitas guardadas en este móvil.' },
+    { kind: 'borrador', now: path === '/' && draft ? [{ key: draft.visit.id, text: `${isEdit(s, draft) ? `Edición de ${draftName}` : draftName} a medias${whose}` }] : [], short: `Hay un borrador a medias${whose}.` },
+  ];
+  // Qué avisos tienen sitio en la página: los que había al entrar, o al pedir verlos. El que llega después va por encima. El que deja de ser verdad deja su hueco hasta salir: nada se mueve bajo el dedo.
+  // Aquí solo se guarda el sitio: lo que se lee sale siempre de `notes`. Mientras no se sabe nada de la cuenta, ninguno es definitivo.
+  const placed = useRef<{ path: string; known: boolean; at: Record<string, Item[]> }>(undefined), place = () => { placed.current = { path, known: !!s.me, at: Object.fromEntries(notes.map((n) => [n.kind, n.now])) }; };
+  if (placed.current?.path !== path || !placed.current.known) place();
+  const { at } = placed.current!, late = tab ? notes.filter((n) => n.now.some((x) => !at[n.kind]!.some((w) => w.key === x.key))) : [];
+  // Un borrador cuyo texto de ahora no cabe donde estaba cuenta como nuevo.
+  const fit = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { const was = fit.current?.nextElementSibling as HTMLElement | null | undefined; if (was && fit.current!.offsetHeight > was.offsetHeight) { at.borrador![0]!.key = ''; set({}); } });
+  const hole = (on: unknown) => (on ? undefined : { visibility: 'hidden' } as const);
+  const board = tab && notes.map(({ kind, now, short, more }) => {
+    const was = at[kind]!, live = was.map((w) => now.find((x) => x.key === w.key)), id = `aviso-${kind}`, [first] = was;
+    if (!first) return null;
+    if (kind === 'borrador') return <button className="notice draft" key={kind} id={id} style={hole(live[0])} onClick={() => go('/puntuar')}><span><strong><span ref={fit}>{(live[0] ?? first).text}</span>{live[0] && live[0].text !== first.text && <span style={hole(false)}>{first.text}</span>}</strong></span>Continuar</button>;
+    return <div className={more ? 'notice bad' : 'notice'} key={kind} id={id} role="status" tabIndex={-1} style={hole(live.some(Boolean))}>{short} {more}{more && <div className="actions">{was.map((w, i) => <a className="btn" key={w.key} style={live[i] ? undefined : hole(false)} {...link(w.to!)}>{w.text}</a>)}</div>}</div>;
+  });
   return (
     <div className="app" data-full={full}>
       <main>
@@ -160,8 +176,8 @@ function App() {
           {path !== '/cuenta' && <button className="switcher" onClick={() => setGroups(true)} aria-label={`Cambiar de grupo. Actual: ${data?.group.name ?? ''}`}><span>{data?.group.name ?? 'Grupos'}</span><Icon name="down" /></button>}
         </header>}
         {/* Va y viene solo: por encima, sin empujar la lista que se está tocando. */}
-        {tab && (late.length > 0 || standing) && <div className="notice standing" role="status" hidden={!!s.toast || !!s.working}>{late.length ? <>{late[0]!.short} <button className="text-btn" onClick={() => { place(); set({}); scrollTo(0, 0); }}>Ver</button></> : standing}</div>}
-        {placed.current?.node}
+        {tab && (late.length > 0 || standing) && <div className="notice standing" role="status" hidden={!!s.toast || !!s.working}>{late.length ? <>{late[0]!.short} <button className="text-btn" onClick={() => { place(); set({}); scrollTo(0, 0); focusOn(`#aviso-${late[0]!.kind}`); }}>Ver</button></> : standing}</div>}
+        {board}
         {view}
       </main>
       {!full && <nav className="tabs" aria-label="Principal">
@@ -170,8 +186,9 @@ function App() {
         {TABS.slice(2).map(([p, t, i]) => <a key={p} {...link(p)} aria-current={p === path ? 'page' : undefined}><Icon name={i} />{t}</a>)}
       </nav>}
       {groups && <Groups onClose={() => setGroups(false)} />}
-      {signIn && <Sheet title="Entra para puntuar" onClose={() => setSignIn(false)}><p>Solo la primera vez en este móvil.</p><SignIn /></Sheet>}
-      {other && draft && <Sheet title={`Estás editando ${draftName}`} onClose={() => setOther(false)}><p>Si puntúas otro restaurante, perderás los cambios que no has guardado.</p><div className="actions"><button className="btn primary" onClick={() => { setOther(false); go('/puntuar'); }}>Seguir editando</button><button className="btn danger" onClick={() => void start(true)}>Puntuar otro restaurante</button></div></Sheet>}
+      {signIn && !s.me?.user && <Sheet title="Entra para puntuar" onClose={() => setSignIn(false)}><p>Solo la primera vez en este móvil.</p><SignIn /></Sheet>}
+      {/* Si otra pestaña termina o descarta el borrador con la pregunta abierta, no se quita de debajo del dedo. */}
+      {other && !whose && <Sheet title={draft ? `Estás editando ${draftName}` : 'Ya no hay nada a medias'} onClose={() => setOther(false)}><p>{draft ? 'Si puntúas otro restaurante, perderás los cambios que no has guardado.' : 'El borrador se ha terminado o descartado en otra pestaña.'}</p><div className="actions"><button className="btn primary" disabled={!draft} onClick={() => { setOther(false); go('/puntuar'); }}>Seguir editando</button><button className="btn danger" onClick={() => void start(true)}>Puntuar otro restaurante</button></div></Sheet>}
       <Toast />
     </div>
   );
