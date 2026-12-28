@@ -28,9 +28,11 @@ const has = (r: CityRow, q: string) => { const { own, short, others } = formsOf(
 const starts = (r: CityRow, q: string) => { const { own, short, others } = formsOf(r); return [own, short, ...others].some((k) => k.startsWith(q)); };
 
 /** «Coruña, A» es «A Coruña». Lo que va tras la coma solo se adelanta si es un artículo: «Cruïlles, Monells i Sant Sadurní de l'Heura» se queda como está. */
-export const flip = (s: string) => s.replace(/^(.*), (el|la|los|las|els|les|es|sa|ses|s'|l'|n'|o|a|os|as|illes)$/i, (_, name, art) => (art.endsWith("'") ? art + name : `${art} ${name}`)).replace(/^./, (c) => c.toUpperCase());
+export const flip = (s: string) => s.replace(/’/g, "'").replace(/^(.*?)(?:, *| *\()(el|la|los|las|els|les|es|sa|ses|s'|l'|n'|o|a|os|as|illes)\)?$/i, (_, name, art) => (art.endsWith("'") ? art + name : `${art} ${name}`)).replace(/^./, (c) => c.toUpperCase());
 /** Los dos nombres de «Alicante/Alacant», «Elche (Elx)», «Pamplona - Iruña» o «Maó-Mahón»; si solo hay uno, ese, con el artículo en su sitio. Un guion sin espacios también es de un nombre («Vila-real»): solo separa si es el único. */
 export function namesIn(text: string): string[] {
+  // «Coruña (A)» no son dos nombres.
+  if (/^[^/()]+\([^/()]{1,6}\)$/.test(text.trim()) && !/\($|\)$/.test(flip(text.trim()))) return [flip(text.trim())];
   const split = (by: RegExp) => text.split(by).map((s) => flip(s.trim())).filter((s) => cityKey(s)), names = split(/[/()]|\s[-–—]|[-–—]\s/), halves = names.length > 1 ? names : split(/[-–—]/);
   return halves.length === 2 ? halves : [/,/.test(text) ? flip(text.trim()) : text];
 }

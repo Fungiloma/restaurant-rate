@@ -50,9 +50,16 @@ test('las palabras que no dicen nada y las cantidades no cuentan, salvo que no s
   for (const [q, names] of [['penne arrabbiata', ['Penne all’arrabbiata']], ['penne all arrabbiata', ['Penne all’arrabbiata']], ['media', ['Media ración de callos']], ['ración de', ['Media ración de callos']], ['tres leches', ['Tres leches']], ['3 leches', ['Tres leches']], ['leche', ['Tres leches', 'Leche frita']]] as const) expect([q, find(all, q)]).toEqual([q, names]);
 });
 
-test('otra grafía de varias palabras solo vale entera', () => {
+test('«gong bao» y «chori pan» solo valen enteras', () => {
   const all = menu('Pollo kung pao', 'Bao de cerdo', 'Choripán', 'Pan con tomate', 'Cheeseburger', 'Aguachile', 'Tres leches', 'Gyozas sin chili con carne');
-  for (const [q, names] of [['bao', ['Bao de cerdo']], ['gong bao', ['Pollo kung pao']], ['pollo gong bao', ['Pollo kung pao']], ['gongbao', ['Pollo kung pao']], ['pan', ['Pan con tomate']], ['chori pan', ['Choripán']], ['chori p', ['Choripán']], ['cheese burger', ['Cheeseburger']], ['agua', ['Aguachile']], ['3 leches', ['Tres leches']], ['con chile con carne', []]] as const) expect([q, find(all, q)]).toEqual([q, names]);
+  for (const [q, names] of [['bao', ['Bao de cerdo']], ['gong bao', ['Pollo kung pao']], ['pollo gong bao', ['Pollo kung pao']], ['gongbao', ['Pollo kung pao']], ['pan', ['Pan con tomate']], ['chori pan', ['Choripán']], ['cheese burger', ['Cheeseburger']], ['agua', ['Aguachile']], ['3 leches', ['Tres leches']]] as const) expect([q, find(all, q)]).toEqual([q, names]);
+});
+
+test('una palabra con varias grafías se encuentra con cualquiera, también dentro de otra de varias palabras', () => {
+  const all = menu('Ensalada César de pollo', 'Ensalada Caesar con pollo', 'Smash burger bowl', 'Nachos con chili con carne');
+  for (const q of ['cesar', 'cesar pollo', 'cesar de pollo', 'caesar pollo', 'caesar con pollo', 'pollo caesar', 'ensalada caesar pollo']) expect([q, find(all, q)]).toEqual([q, ['Ensalada César de pollo', 'Ensalada Caesar con pollo']]);
+  expect(find(menu('Tarte tatin de manzana', 'Crème brûlée de coco'), 'tarta manzana')).toEqual(['Tarte tatin de manzana']); expect(find(menu('Crème brûlée de coco'), 'crema coco')).toHaveLength(1);
+  expect(find(all, 'burguer bowl')).toEqual(['Smash burger bowl']); expect(find(all, 'chilli nachos')).toEqual(['Nachos con chili con carne']);
 });
 
 test('una cantidad delante sobra si es una docena o un par y, si es un número, solo cuando con él no sale nada', () => {
