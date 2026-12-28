@@ -84,6 +84,8 @@ let seen = new Map<string, string>();
 const unsaved = new Set<string>();
 /** Lo ya sustituido que sigue en localStorage, por clave, hasta que quepa la visita (su identificador) que lo sustituye. */
 const held = new Map<string, string>();
+/** Se está avisando de que no hay sitio. Dura lo que haga falta, así que si a la vez hay algo que resolver se dicen juntos. */
+export const isFull = (s: State) => s.toast?.text === FULL;
 /** Nada de lo escrito está solo en memoria. */
 export const allSaved = () => ![...unsaved].some((k) => k !== KEY);
 const waits = (id: string) => state.pending.some((p) => p.visit.id === id && unsaved.has(p.key));

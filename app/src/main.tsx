@@ -12,7 +12,7 @@ import { newDraft, Rate } from './screens/Rate.tsx';
 import { Ranking } from './screens/Ranking.tsx';
 import { VisitDetail } from './screens/VisitDetail.tsx';
 import { loadCities } from './cities.ts';
-import { allSaved, api, foreign, get, groupView, isEdit, loadGroup, OFFLINE, openDraft, orphanView, phoneCopy, sameDraft, selectGroup, set, startSync, sync, syncNow, toast, trouble, useAction, useAsk, useStore, viewGroup, writes } from './store.ts';
+import { allSaved, api, foreign, get, groupView, isEdit, isFull, loadGroup, OFFLINE, openDraft, orphanView, phoneCopy, sameDraft, selectGroup, set, startSync, sync, syncNow, toast, trouble, useAction, useAsk, useStore, viewGroup, writes } from './store.ts';
 import { download, Empty, Icon, Sheet, Toast } from './ui.tsx';
 
 const ROLE: Record<GroupSummary['role'], string> = { owner: 'Lo administras', member: 'Eres miembro', founder: 'Lo ves como fundador', guest: 'Pública' };
@@ -178,7 +178,7 @@ function App() {
           {path !== '/cuenta' && <button className="switcher" onClick={() => setGroups(true)} aria-label={`Cambiar de grupo. Actual: ${data?.group.name ?? ''}`}><span>{data?.group.name ?? 'Grupos'}</span><Icon name="down" /></button>}
         </header>}
         {/* Va y viene solo: por encima, sin empujar la lista que se está tocando. */}
-        {tab && (late.length > 0 || standing) && <div className="notice standing" role="status" hidden={!!s.toast || !!s.working}>{late.length ? <>{late[0]!.short} <button className="text-btn" onClick={() => { place(); set({}); scrollTo(0, 0); focusOn(`#aviso-${late[0]!.kind}`); }}>Ver</button></> : standing}</div>}
+        {tab && (late.length > 0 || standing) && <div className="notice standing" role="status" hidden={(!!s.toast && !(late.length && isFull(s))) || !!s.working}>{late.length ? <>{isFull(s) && <>{s.toast!.text}<br /></>}{late[0]!.short} <button className="text-btn" onClick={() => { place(); set({}); scrollTo(0, 0); focusOn(`#aviso-${late[0]!.kind}`); }}>Ver</button></> : standing}</div>}
         {board}
         {view}
       </main>

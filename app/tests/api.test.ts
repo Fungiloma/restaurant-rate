@@ -750,7 +750,11 @@ test('la ciudad se enseña siempre con el nombre de la lista, y guardar una visi
 
 test('una ciudad con sus dos nombres se ve, se agrupa y se busca como la de la lista, sin cambiar lo guardado', async () => {
   // Como en la tabla de verdad: cada prefijo solo trae los nombres que empiezan por él.
-  await cityTable(['elc', [['Elche', 'Alicante', 'España'], ['Elche de la Sierra', 'Albacete', 'España']]], ['elx', [['Elche', 'Alicante', 'España', 'elx']]], ['san', [['San Pedro', 'Murcia', 'España']]]);
+  await cityTable(['elc', [['Elche', 'Alicante', 'España'], ['Elche de la Sierra', 'Albacete', 'España']]], ['elx', [['Elche', 'Alicante', 'España', 'elx']]], ['san', [['San Pedro', 'Murcia', 'España']]], ['a co', [['A Coruña', 'A Coruña', 'España']]]);
+  await db.batch([copied('c1', 'Casa Dos', 'A Coruña'), copied('c2', 'Casa Dos', 'Coruña, A')]);
+  expect((await all()).map((v) => v.city)).toEqual(['A Coruña', 'A Coruña']);
+  expect((await guest('GET', `/api/cities?q=${encodeURIComponent('Coruña, A')}`)).body[0]?.city).toBe('A Coruña');
+  await db.batch([db.prepare("DELETE FROM visits WHERE id IN ('c1', 'c2')")]);
   const forms = ['Elche', 'Elche/Elx', 'Elx / Elche', 'Elche (Elx)', 'Elche - Elx', 'Elx-Elche'];
   await db.batch(forms.map((city, i) => copied(`e${i}`, 'Casa Uno', city)));
   const before = await stored();

@@ -1720,6 +1720,20 @@ await run(async () => {
     await saysUntil(ficha, 'No vale. Reintentar'); assert.equal(await below(), was); await page.context().close();
   });
 
+  await step('con el móvil lleno y una visita que no se puede subir, se ven los dos avisos y el botón', async () => {
+    const { page } = await group('Lorea', 'Sin sitio', [{ id: 'l1', restaurant: 'Casa Llena' }]); let refused = false;
+    await page.route('**/visits/*', (r) => (r.request().method() !== 'PUT' ? r.continue() : refused ? r.fulfill({ status: 400, json: { error: 'No vale' } }) : r.abort()));
+    await page.click('.row >> text=Casa Llena'); await page.click('text=Editar visita'); await page.fill('text=Nombre >> input', 'Casa Rebosada');
+    await page.evaluate(() => { globalThis.put = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('', 'QuotaExceededError'); }; });
+    for (let i = 0; i < 6; i++) await next(page); if (await page.locator('text=Guardar así').count()) await page.click('text=Guardar así');
+    // En la ficha y en la lista, si el rechazo llega estando en ellas.
+    refused = true; await sync(page); await page.waitForSelector('text=Ver qué hacer'); assert.match(await page.innerText('.notice.standing'), /no tiene espacio[^]*No se ha podido subir/); assert.equal(await page.locator('.toast').isVisible(), false); await a11y(page, 'móvil lleno y sin subir');
+    await page.click('text=Ver qué hacer'); refused = false; await page.click('text=Reintentar'); await page.waitForFunction(() => !document.querySelector('.notice.bad'));
+    await page.click('nav >> text=Sitios'); await page.waitForSelector('.row'); refused = true; await sync(page); await page.waitForSelector('.notice.standing .text-btn'); assert.match(await page.innerText('.notice.standing'), /no tiene espacio/); assert.equal(await page.locator('.toast').isVisible(), false); await page.click('.notice.standing .text-btn');
+    await page.evaluate(() => { Storage.prototype.setItem = globalThis.put; });
+    await page.unrouteAll({ behavior: 'wait' }); await page.context().close();
+  });
+
   await step('con el teclado, al ver un aviso o resolverlo el foco sigue en el aviso o pasa al título', async () => {
     const { page } = await group('Leire', 'Con teclado', [{ id: 'l1', restaurant: 'Casa Foco' }, { id: 'l2', restaurant: 'Casa Otra' }]), on = (selector) => page.waitForFunction((s) => document.activeElement?.matches(s), selector);
     let status = 400; await page.route('**/visits/*', (r) => (r.request().method() === 'PUT' && status ? r.fulfill({ status, json: { error: 'No vale' } }) : r.continue()));

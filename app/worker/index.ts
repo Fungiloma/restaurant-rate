@@ -121,7 +121,7 @@ async function cityRows(db: D1Database, text: string): Promise<CityRow[]> {
   const rows = await db.prepare('SELECT rows FROM cities WHERE prefix IN (SELECT value FROM json_each(?)) ORDER BY length(prefix) DESC LIMIT 1').bind(JSON.stringify(prefixes)).first<string>('rows');
   return rows ? JSON.parse(rows) : [];
 }
-/** Tal cual y, si es un nombre doble, cada uno por su lado: «Alicante/Alacant». */
+/** Tal cual y, si es un nombre doble, cada uno por su lado: «Alicante/Alacant». Con el artículo detrás («Coruña, A»), también en su sitio. */
 const spelled = (city: string) => [...new Set([city, ...namesIn(city)])];
 /** Las filas de muchas ciudades con dos consultas: primero qué prefijos existen y después solo el más largo de cada una. */
 async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: string) => CityRow[]> {
@@ -155,8 +155,8 @@ async function present(db: D1Database, rows: VisitRow[], user: User | null, a: A
 app.get('/api/cities', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 80);
   const hits = searchRows(await cityRows(c.env.DB, q), q), names = namesIn(q);
-  // Un nombre doble que no está así se busca por los dos.
-  return c.json(hits.length || !names[1] ? hits : searchRows(joined((await Promise.all(names.map((n) => cityRows(c.env.DB, n)))).flat()), q));
+  // Un nombre doble que no está así se busca por los dos, y uno con el artículo detrás, con él delante.
+  return c.json(hits.length || names[0] === q ? hits : searchRows(joined((await Promise.all(names.map((n) => cityRows(c.env.DB, n)))).flat()), q));
 });
 
 // ── Cuenta ──────────────────────────────────────────────────────────────────

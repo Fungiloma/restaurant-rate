@@ -89,6 +89,11 @@ test('una ciudad con sus dos nombres oficiales es la de la lista, se separen com
   for (const [q, city] of Object.entries({ 'Alicante/Alacant': 'Alicante', 'Alicante (Alacant)': 'Alicante', 'Elche/Elx': 'Elche', 'Pamplona - Iruña': 'Pamplona', 'Maó-Mahón': 'Maó', 'Alcoy/Alcoi': 'Alcoy', 'Vila-real/Villarreal': 'Vila-real', 'Sant Jordi/San Jorge': 'San Jorge', 'Valencia (Valencia)': 'Valencia' })) expect([q, written(q), first(q)]).toEqual([q, city, city]);
   // También a medio escribir.
   for (const q of ['Alicante/', 'Alicante/A', 'Alicante (Ala', 'Maó-Mah']) expect([q, first(q)]).toEqual([q, q[0] === 'A' ? 'Alicante' : 'Maó']);
+  // Con el artículo detrás, como en los listados oficiales.
+  for (const [q, city] of Object.entries({ 'Coruña, A': 'A Coruña', 'Palmas de Gran Canaria, Las': 'Las Palmas de Gran Canaria', "Hospitalet de Llobregat, L'": "L'Hospitalet de Llobregat", 'Vila Joiosa, la': written('la Vila Joiosa')! })) expect([q, written(q), first(q)]).toEqual([q, city, city]);
+  // Entre dos que se llaman de las dos maneras, la que lo tiene como nombre propio.
+  const london: CityRow[] = [['Londres', 'Inglaterra', 'Reino Unido', 'london'], ['City of London', 'Inglaterra', 'Reino Unido', 'londres', 'london']];
+  for (const q of ['Londres (London)', 'London/Londres']) expect(canonical(london, q, 'Reino Unido')?.city).toBe('Londres');
   expect(canonical(rows, 'Alicante/Alacant', 'Italia')).toBeUndefined();
   // Dos sitios distintos, o un pueblo con su provincia, no son una ciudad con dos nombres.
   for (const q of ['Madrid/Barcelona', 'El Palmar (Murcia)', 'Villanueva (Zaragoza)', 'Pueblo Nuevo - Sevilla', 'Palma (Mallorca)', 'Elche/Alicante']) expect([q, written(q)]).toEqual([q, undefined]);

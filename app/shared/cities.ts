@@ -29,10 +29,10 @@ const starts = (r: CityRow, q: string) => { const { own, short, others } = forms
 
 /** «Coruña, A» es «A Coruña». Lo que va tras la coma solo se adelanta si es un artículo: «Cruïlles, Monells i Sant Sadurní de l'Heura» se queda como está. */
 export const flip = (s: string) => s.replace(/^(.*), (el|la|los|las|els|les|es|sa|ses|s'|l'|n'|o|a|os|as|illes)$/i, (_, name, art) => (art.endsWith("'") ? art + name : `${art} ${name}`)).replace(/^./, (c) => c.toUpperCase());
-/** Los dos nombres de «Alicante/Alacant», «Elche (Elx)», «Pamplona - Iruña» o «Maó-Mahón»; si solo hay uno, tal cual. Un guion sin espacios también es de un nombre («Vila-real»): solo separa si es el único. */
+/** Los dos nombres de «Alicante/Alacant», «Elche (Elx)», «Pamplona - Iruña» o «Maó-Mahón»; si solo hay uno, ese, con el artículo en su sitio. Un guion sin espacios también es de un nombre («Vila-real»): solo separa si es el único. */
 export function namesIn(text: string): string[] {
   const split = (by: RegExp) => text.split(by).map((s) => flip(s.trim())).filter((s) => cityKey(s)), names = split(/[/()]|\s[-–—]|[-–—]\s/), halves = names.length > 1 ? names : split(/[-–—]/);
-  return halves.length === 2 ? halves : [text];
+  return halves.length === 2 ? halves : [/,/.test(text) ? flip(text.trim()) : text];
 }
 /** Lo escrito, para comparar. Conserva dónde se separan los dos nombres. */
 export const typedKey = (text: string) => namesIn(text).map(cityKey).join('/');
@@ -47,20 +47,22 @@ export function searchRows(rows: readonly CityRow[], text: string, limit = 6): C
       : !start ? -1 : own.startsWith(q) || short.startsWith(q) ? (spain ? 4 : 6) : others.some((a) => a.startsWith(q)) ? (spain ? 5 : 6) : own.includes(` ${q}`) ? 7 : -1;
     if (rank >= 0) hits.push([rank, r]);
   }
-  // Un nombre doble que no está así: la que se llama de las dos maneras. La segunda puede estar a medias.
+  // Con el artículo detrás: «Coruña, A».
   const [one, two] = namesIn(text).map(cityKey);
+  if (!hits.length && !two && one && one !== q) return searchRows(rows, namesIn(text)[0]!, limit);
+  // Un nombre doble que no está así: la que se llama de las dos maneras. La segunda puede estar a medias.
   if (!hits.length && two) for (const r of rows) if (has(r, one!) && starts(r, two)) hits.push([[one, two].includes(formsOf(r).own) ? 0 : 1, r]);
   return hits.sort((a, b) => a[0] - b[0] || Number(b[1][2] === 'España') - Number(a[1][2] === 'España')).slice(0, limit).map(([, r]) => ({ city: r[0], region: r[1], country: r[2] }));
 }
 
 /**
  * El nombre de la lista para una ciudad escrita de otra forma, o nada si no está o hay duda. El nombre propio manda sobre los alternativos. El país también puede venir de otra forma («Londres, Inglaterra»).
- * Un nombre doble («Alicante/Alacant») solo vale si hay una ciudad, y solo una, que se llama de las dos maneras: «El Palmar (Murcia)» no es Murcia.
+ * Un nombre doble («Alicante/Alacant») solo vale si hay una ciudad, y solo una, que se llama de las dos maneras: «El Palmar (Murcia)» no es Murcia. Entre varias, la que lo tiene como nombre propio: «Londres (London)» no es la City.
  */
 export function canonical(rows: readonly CityRow[], city: string, country: string): City | undefined {
   const c = cityKey(countryName(country)), called = (q: string) => rows.filter((r) => has(r, q) && cityKey(r[2]) === c);
   const named = (q: string) => { const here = called(q); return here.find((x) => formsOf(x).own === q) ?? here.find((x) => !x.includes(`~${q}`)); };
-  const both = (a: string, b: string) => { const all = called(a).filter((r) => has(r, b)); return a === b ? named(a) : all.every((r) => r[0] === all[0]![0]) ? all[0] : undefined; };
-  const [one, two] = namesIn(city).map(cityKey), r = named(cityKey(city)) ?? (two ? both(one!, two) : undefined);
+  const both = (a: string, b: string) => { const both = called(a).filter((r) => has(r, b)), own = both.filter((r) => [a, b].includes(formsOf(r).own)), all = own.length ? own : both; return a === b ? named(a) : all.every((r) => r[0] === all[0]![0]) ? all[0] : undefined; };
+  const [one, two] = namesIn(city).map(cityKey), r = named(cityKey(city)) ?? both(one!, two ?? one!);
   return r && { city: r[0], region: r[1], country: r[2] };
 }
