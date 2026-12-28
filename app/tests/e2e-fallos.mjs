@@ -1666,6 +1666,15 @@ await run(async () => {
     await page.unrouteAll({ behavior: 'wait' }); await net.close();
   });
 
+  await step('con dos ventanas y red lenta, al volver a entrar cada una recupera su grupo', async () => {
+    const { page } = await group('Nerea', 'Ventana lenta', [{ id: 'n1', restaurant: 'Casa Lenta' }]), two = await page.context().newPage(), here = (p, name) => p.waitForSelector(`.switcher >> text=${name}`);
+    // A la segunda, la respuesta de cuando no había sesión le llega después de entrar en la primera.
+    await two.route('**/api/me', async (r) => { const answer = await r.fetch().catch(() => null); await new Promise((ok) => setTimeout(ok, 750)); if (answer) await r.fulfill({ response: answer }).catch(() => {}); });
+    await two.goto(`${BASE}/ranking`); await two.waitForSelector('text=Casa Lenta');
+    await page.click('nav >> text=Cuenta'); await page.click('text=Cerrar sesión'); await page.waitForSelector('text=Constitución'); await here(two, 'Constitución'); await two.waitForSelector('.rank-top');
+    await login(page, 'Nerea'); await here(page, 'Ventana lenta'); await here(two, 'Ventana lenta');
+    await two.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
+  });
   await step('con dos ventanas, cerrar la sesión, borrar la cuenta o salir del grupo en una lleva a la otra al grupo público', async () => {
     const { page, gid } = await group('Rosa', 'Dos ventanas', [{ id: 'r1', restaurant: 'Casa Ventana' }]), { url } = (await call(page, 'POST', `/groups/${gid}/invites`, {})).body, zoe = await device();
     await login(zoe, 'Zoe', new URL(url).pathname); await zoe.click('text=Unirme como Zoe'); await zoe.waitForSelector('text=Casa Ventana');

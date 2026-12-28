@@ -366,7 +366,8 @@ export async function refreshMe(cut?: AbortSignal) {
     // Los datos de un grupo al que ya no se llega se conservan mientras quede algo suyo sin subir: traen los nombres.
     const keep = new Set([...known, ...s.pending.map((p) => p.gid), ...(s.draft ? [s.draft.gid] : [])]);
     const old = s.me?.user?.id, now = me.user?.id;
-    if (old !== now) keepGroup(s);
+    // Si la sesión la acaba de abrir otra ventana, el grupo que hay aquí no es el suyo: una respuesta de antes de entrar borraría el que se recuerda.
+    if (old !== now && account === old) keepGroup(s);
     const gid = [(old !== now || !account) && now && keptGroups()[now], s.gid, me.groups[0]?.id].find((id) => id && known.has(id)) || 'fundadores';
     account = now;
     return { me, data: Object.fromEntries(Object.entries(s.data).filter(([id]) => keep.has(id))), gid };
