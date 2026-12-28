@@ -217,6 +217,8 @@ output { font-weight: 750; font-variant-numeric: tabular-nums; min-width: 3.1em;
 @keyframes buzz-x { from { transform: translateX(-34vw); } to { transform: translateX(26vw); } } @keyframes buzz-y { from { translate: 0 -46px; } 50% { translate: 0 30px; } to { translate: 0 -20px; } } @keyframes out { to { opacity: .06; } }
 @keyframes spark { from { transform: rotate(var(--a)) translateX(60px); opacity: 1; } to { transform: rotate(var(--a)) translateX(var(--d)) scale(.3); opacity: 0; } }
 .toast { position: fixed; inset: auto 16px calc(var(--foot) + 14px); display: grid; justify-items: center; pointer-events: none; z-index: 5; } .toast span { background: var(--ink); color: var(--bg); padding: 11px 18px; border-radius: 12px; font-weight: 600; font-size: .9375rem; max-width: 480px; }
+/* En una hoja, arriba: abajo están sus botones. Tocarlo no pulsa lo de detrás ni la cierra. */
+.sheet .toast { inset: calc(12px + env(safe-area-inset-top)) 16px auto; } .sheet .toast span { pointer-events: auto; }
 @media (min-width: 720px) { .sheet { margin: auto; border-radius: 20px; } }
 @media (prefers-reduced-motion: no-preference) { .sheet { animation: rise .22s ease-out; } .bar i { transition: width .3s; } @keyframes rise { from { transform: translateY(32px); opacity: 0; } } }
 html { background: var(--bg); overflow-x: clip; }

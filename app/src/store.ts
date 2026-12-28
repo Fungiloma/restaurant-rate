@@ -206,6 +206,8 @@ export function set(change: Partial<State> | ((s: State) => Partial<State>)) {
     if (('pending' in patch || 'draft' in patch) && !allSaved()) state = { ...state, toast: { text: FULL, id: Date.now(), over: allSaved } };
   }
   if (state.toast?.over?.(state)) state = { ...state, toast: null };
+  // Lo tapó otro aviso y sigue siendo verdad.
+  if (!state.toast && !allSaved()) state = { ...state, toast: { text: FULL, id: Date.now(), over: allSaved } };
   listeners.forEach((f) => f());
 }
 /** Un aviso largo dura más: hay que poder leerlo. `over`: cuándo deja de ser verdad; se mira con cada cambio, y si ya no lo es no llega a salir. */
@@ -229,14 +231,17 @@ export async function attempt(f: () => Promise<unknown>, done?: (s: State) => bo
   }
 }
 
-/** Como `attempt`, pero de una en una: un segundo toque mientras responde el servidor no repite la acción. Si al repetirla funciona, se quita el aviso de que había fallado. */
+/** El botón o formulario que se está pulsando. */
+const pressed = () => { const t = globalThis.event?.target; return t instanceof Element ? t.closest('button, form') : null; };
+/** Como `attempt`, pero de una en una: un segundo toque mientras responde el servidor no repite la acción. Si al repetirla en el mismo sitio funciona, se quita el aviso de que había fallado; si lo que sale bien es otra cosa, no. */
 export function useAction() {
   const [busy, setBusy] = useState(false);
-  const running = useRef(false), failed = useRef(0);
+  const running = useRef(false), failed = useRef<{ id?: number; from: Element | null }>({ from: null });
   const run = async (f: () => Promise<unknown>, done?: (s: State) => boolean) => {
     if (running.current) return;
+    const from = pressed();
     running.current = true; setBusy(true);
-    try { if (!await attempt(f, done)) failed.current = state.toast?.id ?? 0; else if (state.toast?.id === failed.current) set({ toast: null }); } finally { running.current = false; setBusy(false); }
+    try { if (!await attempt(f, done)) failed.current = { id: state.toast?.id, from }; else if (state.toast && state.toast.id === failed.current.id && from === failed.current.from) set({ toast: null }); } finally { running.current = false; setBusy(false); }
   };
   return [busy, run] as const;
 }

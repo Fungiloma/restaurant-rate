@@ -127,6 +127,9 @@ test('el aviso de que no hay espacio se quita cuando todo queda guardado', async
   down = true; full = true;
   a.saveVisit('g1', visit('v1'), 0);
   expect(a.get().toast?.text).toContain('no tiene espacio');
+  // Otro aviso lo tapa un momento, pero sigue siendo verdad.
+  a.toast('Otro'); expect(a.get().toast?.text).toBe('Otro');
+  a.set({ toast: null }); expect(a.get().toast?.text).toContain('no tiene espacio');
   full = false; a.set((s) => ({ pending: s.pending }));
   expect([a.allSaved(), a.get().toast]).toEqual([true, null]);
 });
