@@ -175,6 +175,9 @@ await run(async () => {
     await ana.unroute('**/api/cities?*');
     // Si el servidor no contesta, no se espera para siempre.
     await ana.route('**/api/cities?*', () => {});
+    // Una errata propone las parecidas. Intro no elige ninguna por su cuenta; tocarla, sí.
+    await ana.fill(input, 'Madird'); await ana.waitForSelector('text=No está: usar «Madird»'); assert.match((await options())[0], /^Madrid/); assert.match(await ana.locator('#cities [aria-selected=true]').innerText(), /No está/);
+    await ana.press(input, 'Enter'); assert.equal((await chosen())[0], 'Madird'); await ana.fill(input, 'Madirdd'); await ana.fill(input, 'Madird'); await ana.click('#cities >> text=/^Madrid$/'); assert.equal((await chosen())[0], 'Madrid');
     await ana.fill(input, 'Ninguna Parte'); await ana.click('text=No está: usar «Ninguna Parte»'); await ana.unroute('**/api/cities?*');
     // Un nombre de una letra también vale.
     await ana.fill(input, 'Y'); await ana.click('text=No está: usar «Y»'); await ana.selectOption('.city select', 'Francia'); assert.deepEqual(await chosen(), ['Y', 'Francia']);

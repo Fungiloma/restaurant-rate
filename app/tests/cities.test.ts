@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { canonical, cityKey, searchRows, type CityRow } from '../shared/cities.ts';
 import { countryName, knownCountry } from '../shared/countries.ts';
 import { APART, DESTINATIONS, LOCALITIES } from '../scripts/datos/correcciones.ts';
-import { extend } from '../src/cities.ts';
+import { extend, guesses } from '../src/cities.ts';
 import { DOBLES } from './dobles.ts';
 import { placeKey } from '../src/lib.ts';
 import { cityZones, zoneOf } from '../src/zones.ts';
@@ -90,7 +90,7 @@ test('una ciudad con sus dos nombres oficiales es la de la lista, se separen com
   // También a medio escribir.
   for (const q of ['Alicante/', 'Alicante/A', 'Alicante (Ala', 'Maó-Mah']) expect([q, first(q)]).toEqual([q, q[0] === 'A' ? 'Alicante' : 'Maó']);
   // Con el artículo detrás, como en los listados oficiales.
-  for (const [q, city] of Object.entries({ 'Coruña, A': 'A Coruña', 'Coruña (A)': 'A Coruña', 'Coruña,A': 'A Coruña', 'Hospitalet de Llobregat, L’': "L'Hospitalet de Llobregat", 'Ejido (El)': 'El Ejido', 'Palmas de Gran Canaria, Las': 'Las Palmas de Gran Canaria', "Hospitalet de Llobregat, L'": "L'Hospitalet de Llobregat", 'Vila Joiosa, la': written('la Vila Joiosa')! })) expect([q, written(q), first(q)]).toEqual([q, city, city]);
+  for (const [q, city] of Object.entries({ 'Coruña, A': 'A Coruña', 'Coruña (A)': 'A Coruña', 'Granada de Río-Tinto, La': 'La Granada de Río-Tinto', 'Zarza-Perrunal, La': 'La Zarza-Perrunal', 'Garganta, La': 'La Garganta', 'Coruña,A': 'A Coruña', 'Hospitalet de Llobregat, L’': "L'Hospitalet de Llobregat", 'Ejido (El)': 'El Ejido', 'Palmas de Gran Canaria, Las': 'Las Palmas de Gran Canaria', "Hospitalet de Llobregat, L'": "L'Hospitalet de Llobregat", 'Vila Joiosa, la': written('la Vila Joiosa')! })) expect([q, written(q), first(q)]).toEqual([q, city, city]);
   // Entre dos que se llaman de las dos maneras, la que lo tiene como nombre propio.
   const london: CityRow[] = [['Londres', 'Inglaterra', 'Reino Unido', 'london'], ['City of London', 'Inglaterra', 'Reino Unido', 'londres', 'london']];
   for (const q of ['Londres (London)', 'London/Londres']) expect(canonical(london, q, 'Reino Unido')?.city).toBe('Londres');
@@ -99,6 +99,12 @@ test('una ciudad con sus dos nombres oficiales es la de la lista, se separen com
   for (const q of ['Madrid/Barcelona', 'El Palmar (Murcia)', 'Villanueva (Zaragoza)', 'Pueblo Nuevo - Sevilla', 'Palma (Mallorca)', 'Elche/Alicante']) expect([q, written(q)]).toEqual([q, undefined]);
   // Las que llevan un guion o un paréntesis en su nombre siguen siendo ellas.
   for (const r of rows.filter((r) => /[-(/]/.test(r[0]))) expect([r[0], canonical(rows, r[0], r[2])?.city]).toEqual([r[0], r[0]]);
+});
+
+test('una errata propone las parecidas, sin cambiar nada', () => {
+  for (const [q, city] of Object.entries({ Madird: 'Madrid', Valencai: 'Valencia', Barclona: 'Barcelona', Sevlla: 'Sevilla', Zaragza: 'Zaragoza' })) expect([q, guesses(rows, q)[0]?.city, written(q)]).toEqual([q, city, undefined]);
+  for (const q of ['Xy', 'Villarejo de la Nada', 'Wxyzabc']) expect(guesses(rows, q)).toEqual([]);
+  expect(first('Bali')).toBe('Bali');
 });
 
 test('una forma que también podría ser otro sitio sirve para buscar, no para renombrar', () => {

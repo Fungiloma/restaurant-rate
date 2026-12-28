@@ -9,7 +9,7 @@ const WORDS = WRITTEN.map(norm);
 /** Dos palabras iguales aquí solo se distinguen en letras dobles, «b» y «v», «ll» e «y» entre vocales, una hache muda o una «u» tras la «q». */
 const sound = (w: string) => w.replace(/^h(?=[aeiou])/, '').replace(/v/g, 'b').replace(/([aeiou])y(?=[aeiou])/g, '$1l').replace(/q(?!u)/g, 'qu').replace(/(.)\1+/g, '$1');
 /** Falta, sobra o baila una letra. Con una cambiada por otra sería fácil acertar en una palabra distinta: «Castilla» no es «costilla». */
-function near(a: string, b: string) {
+export function near(a: string, b: string) {
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0;
   while (i < a.length && a[i] === b[i]) i++;

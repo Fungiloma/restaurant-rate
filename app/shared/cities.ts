@@ -50,8 +50,9 @@ export function searchRows(rows: readonly CityRow[], text: string, limit = 6): C
     if (rank >= 0) hits.push([rank, r]);
   }
   // Con el artículo detrás: «Coruña, A».
+  const turned = flip(text.trim());
+  if (cityKey(turned) !== q) { const found = searchRows(rows, turned, limit); if (found.length) return found; }
   const [one, two] = namesIn(text).map(cityKey);
-  if (!hits.length && !two && one && one !== q) return searchRows(rows, namesIn(text)[0]!, limit);
   // Un nombre doble que no está así: la que se llama de las dos maneras. La segunda puede estar a medias.
   if (!hits.length && two) for (const r of rows) if (has(r, one!) && starts(r, two)) hits.push([[one, two].includes(formsOf(r).own) ? 0 : 1, r]);
   return hits.sort((a, b) => a[0] - b[0] || Number(b[1][2] === 'España') - Number(a[1][2] === 'España')).slice(0, limit).map(([, r]) => ({ city: r[0], region: r[1], country: r[2] }));
@@ -65,6 +66,6 @@ export function canonical(rows: readonly CityRow[], city: string, country: strin
   const c = cityKey(countryName(country)), called = (q: string) => rows.filter((r) => has(r, q) && cityKey(r[2]) === c);
   const named = (q: string) => { const here = called(q); return here.find((x) => formsOf(x).own === q) ?? here.find((x) => !x.includes(`~${q}`)); };
   const both = (a: string, b: string) => { const both = called(a).filter((r) => has(r, b)), own = both.filter((r) => [a, b].includes(formsOf(r).own)), all = own.length ? own : both; return a === b ? named(a) : all.every((r) => r[0] === all[0]![0]) ? all[0] : undefined; };
-  const [one, two] = namesIn(city).map(cityKey), r = named(cityKey(city)) ?? both(one!, two ?? one!);
+  const [one, two] = namesIn(city).map(cityKey), r = named(cityKey(city)) ?? named(cityKey(flip(city.trim()))) ?? both(one!, two ?? one!);
   return r && { city: r[0], region: r[1], country: r[2] };
 }

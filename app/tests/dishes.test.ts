@@ -43,6 +43,12 @@ test('los nombres de cartas reales van a la familia que diría una persona', () 
   for (const name of ['Spaguettis', 'Espaguettis', 'Spaguetti', 'Papardelle']) expect([name, one(name, 'Pizzería')]).toEqual([name, ['Pasta']]);
 });
 
+test('los cortes de carne y el sushi con el pescado delante tienen tipo', () => {
+  for (const n of 'Lomo de vaca a la brasa|Lomo de vaca|Lomo de buey|Vaca vieja a la brasa|Buey a la brasa|Vaca a la brasa con patatas|Ternera a la brasa|Bistec|Bistec con patatas|Steak|Steak frites|Villagodio|Vacío'.split('|')) expect([n, one(n)]).toEqual([n, ['Chuletón y carnes a la brasa']]);
+  for (const n of 'Salmón nigiri|Rollo california|Rollos california'.split('|')) expect([n, one(n)]).toEqual([n, ['Sushi']]);
+  for (const n of 'Steak tartar|Steak sandwich|Ternera guisada|Lomo de cerdo|Lomo de merluza|Envasado al vacío|Rollo de canela|Rollitos de primavera'.split('|')) expect([n, one(n)]).toEqual([n, []]);
+});
+
 test('en ninguna de las listas de prueba cae un plato en una familia ajena', () => {
   const cases = TANDAS.flatMap(([families, names]) => names.split('|').map((n) => ({ n, families, is: one(n)!.join(', ') })));
   expect(cases.length).toBeGreaterThan(8500);
@@ -369,7 +375,7 @@ test('más nombres corrientes que se quedaban sin familia, y los que se les pare
     ['Jamón y embutidos', 'Tabla ibérica|Paleta ibérica|Paleta de bellota|Salchichón de Vic'], ['Chuletón y carnes a la brasa', 'Ojo de bife|Vacío a la parrilla|Carne a la brasa|Parrillada de carne'], ['Calamares y chipirones', 'Chocos fritos|Choco frito'],
     ['Tarta de queso', 'Cheescake|Cheescake de pistacho'], ['Brownie y coulant', 'Browni|Browni con helado'], ['Pad thai', 'Pad tai|Padthai|Pad thai de pollo'], ['Croquetas', '½ ración de croquetas|1/2 ración de croquetas'],
   ] as const) for (const n of names.split('|')) expect([n, one(n)]).toEqual([n, [family]]);
-  for (const n of 'Tabla ibérica de quesos|Paleta de cordero|Paleta ibérica asada|Paleta ibérica a baja temperatura|Paletas de helado|Vacío|Envasado al vacío|Carne vegetal a la brasa|Parrillada de verduras|Chocos de chocolate|Choco crispy'.split('|')) expect([n, one(n)]).toEqual([n, []]);
+  for (const n of 'Tabla ibérica de quesos|Paleta de cordero|Paleta ibérica asada|Paleta ibérica a baja temperatura|Paletas de helado|Envasado al vacío|Carne vegetal a la brasa|Parrillada de verduras|Chocos de chocolate|Choco crispy'.split('|')) expect([n, one(n)]).toEqual([n, []]);
   const all = menu('Pad tai', 'Padthai de gambas', '½ ración de callos', 'Patatas');
   for (const q of ['pad', 'pad t', 'pad ta', 'pad tai', 'pad thai', 'padthai', 'padt', 'padth', 'phad thai']) expect([q, find(all, q)]).toEqual([q, ['Pad tai', 'Padthai de gambas']]);
   for (const q of ['½', '½ ración', '1/2 ración de callos', 'callos']) expect([q, find(all, q)]).toEqual([q, ['½ ración de callos']]);

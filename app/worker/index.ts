@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { canonical, cityKey, joined, MAX_PREFIX, namesIn, searchRows, shortRows, type CityRow } from '../shared/cities.ts';
+import { canonical, cityKey, flip, joined, MAX_PREFIX, namesIn, searchRows, shortRows, type CityRow } from '../shared/cities.ts';
 import { countryName } from '../shared/countries.ts';
 import { convert, type LegacyVisit } from '../shared/legacy.ts';
 import { breakdown } from '../shared/scoring.ts';
@@ -122,7 +122,7 @@ async function cityRows(db: D1Database, text: string): Promise<CityRow[]> {
   return rows ? JSON.parse(rows) : [];
 }
 /** Tal cual y, si es un nombre doble, cada uno por su lado: «Alicante/Alacant». Con el artículo detrás («Coruña, A»), también en su sitio. */
-const spelled = (city: string) => [...new Set([city, ...namesIn(city)])];
+const spelled = (city: string) => [...new Set([city, flip(city.trim()), ...namesIn(city)])];
 /** Las filas de muchas ciudades con dos consultas: primero qué prefijos existen y después solo el más largo de cada una. */
 async function manyCityRows(db: D1Database, cities: string[]): Promise<(city: string) => CityRow[]> {
   const inList = (xs: Iterable<string>) => JSON.stringify([...new Set(xs)]), prefixes = new Map([...new Set(cities.flatMap(spelled))].map((c) => [c, prefixesOf(c)]));
@@ -154,9 +154,9 @@ async function present(db: D1Database, rows: VisitRow[], user: User | null, a: A
 }
 app.get('/api/cities', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 80);
-  const hits = searchRows(await cityRows(c.env.DB, q), q), names = namesIn(q);
-  // Un nombre doble que no está así se busca por los dos, y uno con el artículo detrás, con él delante.
-  return c.json(hits.length || names[0] === q ? hits : searchRows(joined((await Promise.all(names.map((n) => cityRows(c.env.DB, n)))).flat()), q));
+  // Un nombre doble se busca por los dos, y uno con el artículo detrás, con él delante.
+  const ways = [...new Map(spelled(q).map((n) => [cityKey(n), n])).values()];
+  return c.json(searchRows(joined((await Promise.all(ways.map((n) => cityRows(c.env.DB, n)))).flat()), q));
 });
 
 // ── Cuenta ──────────────────────────────────────────────────────────────────

@@ -243,6 +243,7 @@ export const LOCALITIES: Locality[] = [
   { name: 'Caminha', at: [41.833, -8.833], country: 'Portugal', region: 'Viana do Castelo' },
   { name: 'Melides', at: [38.147, -8.729], country: 'Portugal', region: 'Setúbal' },
   { name: 'Merzouga', at: [31.099, -4.012], country: 'Marruecos', region: 'Drâa-Tafilalet' },
+  { name: 'Bali', at: [-8.41, 115.189], country: 'Indonesia', region: 'Bali' },
   { name: 'Seminyak', at: [-8.691, 115.168], country: 'Indonesia', region: 'Bali' },
   { name: 'Canggu', at: [-8.656, 115.134], country: 'Indonesia', region: 'Bali' },
   { name: 'Uluwatu', at: [-8.833, 115.083], country: 'Indonesia', region: 'Bali' },

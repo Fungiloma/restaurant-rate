@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { canonical, cityKey, searchRows, typedKey, type City, type CityRow } from '../shared/cities.ts';
 import { countryName } from '../shared/countries.ts';
+import { near } from './typos.ts';
 import { cityZones } from './zones.ts';
 
 interface File { zones: Record<string, string>; countries: string[]; cities: CityRow[] }
@@ -18,7 +19,15 @@ const same = (a: City, b: City) => cityKey(a.city) === cityKey(b.city) && cityKe
 /** Lo que llega después va detrás: lo que ya se ve no se mueve, para no elegir otra sin querer. */
 export const extend = (shown: City[], more: City[]) => more.reduce((l, c) => (l.some((o) => same(o, c)) ? l : [...l, c]), shown);
 
-/** Opciones para lo escrito. Lo del móvil sale al momento y lo del servidor lo completa. `searching`: aún puede llegar algo. */
+/** Las que solo se distinguen de lo escrito en una letra que falta, sobra o baila: «Madird». Primero España y dentro, las más grandes. */
+export function guesses(rows: readonly CityRow[], text: string, limit = 3): City[] {
+  const q = cityKey(text);
+  if (q.length < 5) return [];
+  const close = rows.filter((r) => { const k = cityKey(r[0]); return k[0] === q[0] && near(k, q); });
+  return [...close.filter((r) => r[2] === 'España'), ...close.filter((r) => r[2] !== 'España')].slice(0, limit).map(([city, region, country]) => ({ city, region, country }));
+}
+
+/** Opciones para lo escrito. Lo del móvil sale al momento y lo del servidor lo completa. `searching`: aún puede llegar algo. `guess`: no hay ninguna que se llame así y se proponen las parecidas. */
 export function useCities(text: string, known: City[]) {
   const [ready, setReady] = useState(core.rows.length > 0);
   const [remote, setRemote] = useState<{ q: string; hits: City[] }>({ q: '', hits: [] });
@@ -43,7 +52,7 @@ export function useCities(text: string, known: City[]) {
     const late = setTimeout(() => { done([]); stop.abort(); }, 4000);
     return () => { clearTimeout(t); clearTimeout(late); stop.abort(); };
   }, [q]);
-  if (!q) return { options: [], countries: core.countries, searching: false };
+  if (!q) return { options: [], countries: core.countries, searching: false, guess: false };
   if (seen.current.q !== q) seen.current = { q, list: [] };
   // Las que ya usa el grupo y no están en la lista también se pueden elegir.
   const own = known.map((k): CityRow => [k.city, k.region, k.country]).filter((r) => searchRows([r], text).length && !canonical(core.rows, r[0], r[2]));
@@ -51,5 +60,6 @@ export function useCities(text: string, known: City[]) {
   const searching = (!ready && gaveUp !== q) || (q.length >= 3 && remote.q !== q);
   // Con «No está» ya a la vista no se añade nada más: se movería bajo el dedo.
   if (!seen.current.closed) seen.current = { q, list: extend(extend(seen.current.list, phone), remote.q === q ? remote.hits : []), closed: !searching };
-  return { options: seen.current.list, countries: core.countries, searching };
+  const guess = !searching && !seen.current.list.length;
+  return { options: guess ? guesses(core.rows, text) : seen.current.list, countries: core.countries, searching, guess };
 }

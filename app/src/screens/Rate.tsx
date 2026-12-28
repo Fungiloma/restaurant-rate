@@ -34,16 +34,16 @@ function lacks(v: VisitInput, step: number, adding: string) {
 
 /** Se elige de la lista para que cada ciudad se escriba siempre igual. Mientras no hay país, no hay ciudad elegida. */
 function CityField({ city, country, known, onChange }: { city: string; country: string; known: City[]; onChange: (p: { city?: string; country?: string }) => void }) {
-  const [free, setFree] = useState(false), [active, setActive] = useState(0);
+  const [free, setFree] = useState(false), [active, setActive] = useState(-1);
   const text = city.trim(), open = !country && !free && !!text;
-  const { options, countries, searching } = useCities(open ? text : '', known);
+  const { options, countries, searching, guess } = useCities(open ? text : '', known);
   const list = useRef<HTMLUListElement>(null), input = useRef<HTMLInputElement>(null), entering = useRef(false);
   // Lo que se escriba al entrar sustituye a la ciudad ya puesta, también si la app la rellena justo entonces. Un segundo toque deja corregir una letra.
   const replace = () => { if (country && entering.current && document.activeElement === input.current) input.current!.select(); };
   useEffect(replace, [city, country]);
   const pick = (c: City) => { setFree(false); onChange({ city: c.city, country: c.country }); };
   // «No está» va la última y solo cuando ya no puede llegar nada: si no, se movería bajo el dedo.
-  const rows = open ? options.length + Number(!searching) : 0, at = Math.min(active, rows - 1);
+  const rows = open ? options.length + Number(!searching) : 0, at = active < 0 ? (guess ? rows - 1 : 0) : Math.min(active, rows - 1); // Intro nunca elige una que solo se parece.
   const choose = (i: number) => { const c = options[i]; if (c) pick(c); else if (!searching) setFree(true); };
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [active]);
   const keys = (e: React.KeyboardEvent) => {
@@ -55,7 +55,7 @@ function CityField({ city, country, known, onChange }: { city: string; country: 
     <div className="city">
       <label>Ciudad<input value={city} maxLength={80} autoComplete="off" enterKeyHint="done" role="combobox" aria-expanded={rows > 0} aria-controls="cities" aria-autocomplete="list" aria-activedescendant={rows ? `city-${at}` : undefined}
         ref={input} onFocus={() => { entering.current = true; replace(); }} onClick={() => { replace(); entering.current = false; }}
-        onKeyDown={keys} onChange={(e) => { entering.current = false; setActive(0); setFree(false); onChange({ city: e.target.value, country: '' }); }} /></label>
+        onKeyDown={keys} onChange={(e) => { entering.current = false; setActive(-1); setFree(false); onChange({ city: e.target.value, country: '' }); }} /></label>
       {country && !free && <p className="hint">{country}</p>}
       {rows > 0 && <ul id="cities" ref={list} role="listbox" aria-label="Ciudades">
         {options.map((c, i) => <li key={`${c.city}|${c.country}`} id={`city-${i}`} role="option" aria-selected={i === at} onClick={() => pick(c)}><strong>{c.city}</strong><small>{[c.region !== c.city && c.region, c.country].filter(Boolean).join(', ')}</small></li>)}
