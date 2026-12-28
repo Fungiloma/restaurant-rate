@@ -50,9 +50,14 @@ test('las palabras que no dicen nada y las cantidades no cuentan, salvo que no s
   for (const [q, names] of [['penne arrabbiata', ['Penne all’arrabbiata']], ['penne all arrabbiata', ['Penne all’arrabbiata']], ['media', ['Media ración de callos']], ['ración de', ['Media ración de callos']], ['tres leches', ['Tres leches']], ['3 leches', ['Tres leches']], ['leche', ['Tres leches', 'Leche frita']]] as const) expect([q, find(all, q)]).toEqual([q, names]);
 });
 
+test('otra grafía de varias palabras solo vale entera', () => {
+  const all = menu('Pollo kung pao', 'Bao de cerdo', 'Choripán', 'Pan con tomate', 'Cheeseburger', 'Aguachile', 'Tres leches', 'Gyozas sin chili con carne');
+  for (const [q, names] of [['bao', ['Bao de cerdo']], ['gong bao', ['Pollo kung pao']], ['pollo gong bao', ['Pollo kung pao']], ['gongbao', ['Pollo kung pao']], ['pan', ['Pan con tomate']], ['chori pan', ['Choripán']], ['chori p', ['Choripán']], ['cheese burger', ['Cheeseburger']], ['agua', ['Aguachile']], ['3 leches', ['Tres leches']], ['con chile con carne', []]] as const) expect([q, find(all, q)]).toEqual([q, names]);
+});
+
 test('una cantidad delante sobra si es una docena o un par y, si es un número, solo cuando con él no sale nada', () => {
   const all = menu('Croquetas de jamón', 'Croquetas de setas', 'Tres leches', 'Leche frita', 'Pizza cuatro quesos', 'Tabla de quesos', 'Cheesecake');
-  for (const q of ['6 croquetas', 'dos croquetas', 'media docena de croquetas', 'docena de croquetas', '2 docenas de croquetas', 'un par de croquetas', 'seis raciones de croquetas', '6 uds de croquetas', '12 croq']) expect([q, find(all, q)]).toEqual([q, ['Croquetas de jamón', 'Croquetas de setas']]);
+  for (const q of ['6 croquetas', 'dos croquetas', 'media docena de croquetas', 'docena de croquetas', '2 docenas de croquetas', 'un par de croquetas', 'seis raciones de croquetas', '6 uds de croquetas', '12 croq', '1kg de croquetas', '2x croquetas', 'ración completa de croquetas', '6 piezas de croquetas', 'tapita de croquetas']) expect([q, find(all, q)]).toEqual([q, ['Croquetas de jamón', 'Croquetas de setas']]);
   for (const [q, names] of [['4 croquetas de jamón', ['Croquetas de jamón']], ['tres leches', ['Tres leches']], ['3 leches', ['Tres leches']], ['4 quesos', ['Pizza cuatro quesos']], ['cuatro quesos', ['Pizza cuatro quesos']], ['6 ostras', []], ['6', []]] as const) expect([q, find(all, q)]).toEqual([q, names]);
   // Si se quita el número, se dice: «cuatro quesos» no son todos los quesos.
   for (const [q, as] of [['6 croquetas', 'croquetas'], ['dos de Jamón', 'Jamón'], ['cinco quesos', 'quesos'], ['4 quesos', undefined], ['un par de croquetas', undefined]] as const) expect([q, searchDishes(all, q).as]).toEqual([q, as]);

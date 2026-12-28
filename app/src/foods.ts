@@ -44,6 +44,9 @@ export const usual = (text: string) => text.replace(WRITINGS, (_, form: string, 
 /** Cada grafía de los nombres de la tabla que hay en el texto y dónde empieza, en caracteres. */
 export const writings = (text: string) => [...text.matchAll(WRITINGS)].flatMap((m) => FORMS.get(m[1]!)!.map((form) => ({ at: m.index, form })));
 
+/** Si la palabra, sola, ya es un alimento o un plato: «bao», de «gong bao», no es un kung pao. */
+export const isFood = (w: string) => FORMS.has(w) || KIND.has(w) || KIND.has(w.replace(/s$/, ''));
+
 export type Kind = 'beast' | 'bird' | 'fish' | 'seafood' | 'veg' | 'root' | 'legume' | 'cheese' | 'grain' | 'fruit' | 'sweet' | 'dessert' | 'fake';
 /** Los alimentos por clases. `fake`: lo que imita a otra cosa, o que ni siquiera se come. */
 const FOODS: Record<Kind, string> = {

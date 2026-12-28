@@ -2,7 +2,7 @@ import type { GroupData, Plate, Visit, VisitInput } from '../shared/types.ts';
 import { plateScore } from '../shared/scoring.ts';
 import { byDate, byScore, mean, norm, placeKey } from './lib.ts';
 import { clean, type Course, CURED, familiesOf, MEASURE, NO_TYPE, NUMBER, plain, RICE, TYPES } from './families.ts';
-import { writings } from './foods.ts';
+import { isFood, writings } from './foods.ts';
 import { accented, proper } from './typos.ts';
 
 export interface Dish { key: string; name: string; score: number; visit: Visit; families: string[]; /** Visitas de las que es la media. */ visits: number }
@@ -75,17 +75,23 @@ const both = once((w) => {
   const one = [w, ...(w.length > 3 ? [w.replace(/ces$/, 'z'), w.replace(/es$/, ''), w.replace(/s$/, '')] : [])];
   return [...one, ...one.flatMap((x) => (/z$/.test(x) ? x.replace(/z$/, 'ces') : /s$/.test(x) ? [] : /[aeiou]$/.test(x) ? `${x}s` : [`${x}s`, `${x}es`]))].join(' ');
 });
-/** Todas las palabras con las que se encuentra un nombre, como está escrito y sin erratas, entre espacios. `real`: sin las que solo están detrás de un «sin». */
+/** Las palabras de los botones. */
+const LABELS = new Set(TYPES.flatMap((l) => clean(l).split(' ').flatMap((w) => both(w).split(' '))));
+/** Todas las palabras con las que se encuentra un nombre, como está escrito y sin erratas, entre espacios. `real`: sin las que solo están detrás de un «sin». `phrases`: otras grafías de varias palabras que, sueltas, serían otra cosa y solo valen enteras: «gong bao» encuentra un «Kung pao», pero «bao» no. */
 const read = once((name) => {
-  const text = clean(name), all = text.split(' '), any = new Set<string>(), real = new Set<string>();
+  const text = clean(name), all = text.split(' '), any = new Set<string>(), real = new Set<string>(), phrases: { words: string[]; without: boolean }[] = [];
   const add = (form: string, without: boolean) => { for (const w of form.split(' ')) if (w) { any.add(both(w)); if (!without) real.add(both(w)); } };
   plain(name).split(' ').forEach((w, i) => { for (const form of [w, all[i]!]) add(form, all[i - 1] === 'sin'); });
-  for (const { at, form } of writings(text)) add(form, / sin $/.test(` ${text.slice(0, at)}`));
-  return { any: ` ${[...any].join(' ')} `, real: ` ${[...real].join(' ')} ` };
+  for (const { at, form } of writings(text)) {
+    const without = / sin $/.test(` ${text.slice(0, at)}`), words = form.split(' ').filter((w) => !EMPTY.includes(w));
+    if (words.length > 1) phrases.push({ words: words.map((w) => ` ${both(w)} `), without });
+    add(words.length > 1 ? words.filter((w) => !isFood(w) && !LABELS.has(w)).join(' ') : form, without);
+  }
+  return { any: ` ${[...any].join(' ')} `, real: ` ${[...real].join(' ')} `, phrases };
 });
 /** Con qué otras palabras se busca una familia, además de las de su botón. Lo más concreto («paella», «solomillo») no está. */
 const ALSO: Record<string, string> = { [CURED]: 'charcuteria', Ensaladilla: 'rusa', Hamburguesas: 'burger', 'Tarta de queso': 'cheesecake', 'Tortilla de patata': 'española', Costillas: 'ribs', Alitas: 'wings' };
-const called = once((family) => read(plain(`${family} ${ALSO[family] ?? ''}`).split(' ').filter((w) => !EMPTY.includes(w)).map(both).join(' ')).any);
+const called = once((family) => read(plain(`${family} ${ALSO[family] ?? ''}`).split(' ').filter((w) => !EMPTY.includes(w)).map(both).join(' ')));
 
 /** Lo que cuenta de lo escrito. La última palabra puede estar a medias: si aún puede acabar en una que no dice nada, tampoco cuenta. Si no queda ninguna, cuentan todas. `having`: va detrás de un «con». */
 function ask(text: string) {
@@ -94,10 +100,14 @@ function ask(text: string) {
   const full = prepare(text.replace(AMOUNT, '').split(' ')).filter((x) => !x.empty);
   return full.length ? full : prepare(text.split(' ')).map((x) => ({ ...x, having: false }));
 }
+/** Si lo escrito dice esas palabras: todas, o acaba en las primeras y falta seguir escribiendo. */
+const says = (asked: { w: string }[], words: string[]) => words.every((x) => asked.some(({ w }) => x.includes(w)))
+  || words.some((_, i) => i < asked.length && asked.slice(-i - 1).every(({ w }, k) => words[k]!.includes(w)));
 function find(all: Dish[], text: string): Dish[] {
   const asked = ask(text);
   return all.filter((d) => {
-    const { any, real } = read(d.name), own = asked.map(({ w, having }) => (having ? real : any).includes(w) || d.families.some((l) => called(l).includes(w)));
+    const { any, real, phrases } = read(d.name), said = [...phrases, ...d.families.flatMap((l) => called(l).phrases)].filter((p) => says(asked, p.words));
+    const own = asked.map(({ w, having }) => (having ? real : any).includes(w) || said.some((p) => !(having && p.without) && p.words.some((x) => x.includes(w))) || d.families.some((l) => called(l).any.includes(w)));
     // Lo que falte puede ser del restaurante, entero, pero algo tiene que ser del plato. «Con cebolla» no lo arregla un restaurante que se llame así.
     return own.some(Boolean) && asked.every(({ whole, having }, i) => own[i] || (!(having && any.includes(whole)) && read(d.visit.restaurant).any.includes(whole)));
   });

@@ -44,7 +44,9 @@ export function places(visits: Visit[]): Place[] {
     return { key, latest: vs[0]!, visits: vs, score: mean(vs.map((v) => v.score).filter((s) => s !== null)) };
   }).sort((a, b) => byDate(a.latest, b.latest));
 }
-export const byScore = <T extends { score: number | null }>(a: T, b: T) => (b.score ?? -99) - (a.score ?? -99);
+/** Dos medias iguales pueden diferir en el último decimal del ordenador: eso no es ir por delante. */
+const exact = (score: number | null) => Math.round((score ?? -99) * 1e9);
+export const byScore = <T extends { score: number | null }>(a: T, b: T) => exact(b.score) - exact(a.score);
 
 /** Puesto del sitio en su grupo, que va por la media de sus visitas. `fresh`: es el número 1 gracias a esta visita. Sin nota no hay puesto. */
 export function standing(visits: Visit[], visit: Visit) {

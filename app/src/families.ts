@@ -180,7 +180,7 @@ function ofHouse(name: string) {
 }
 
 /** Cuántos y cuánto se pide: «dos medias raciones de», «200 g de». También sobra al buscar. */
-export const NUMBER = 'x?\\d+|una?s?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce', MEASURE = 'medi[oa]s?|1 [24]|cuartos?|racion(es)?|porcion(es)?|trozos?|tapas?|docenas?|par|uds?|unidad(es)?|g|grs?|gramos?|kgs?|kilos?';
+export const NUMBER = 'x?\\d+|una?s?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce', MEASURE = 'medi[oa]s?|1 [24]|cuartos?|racion(es)?( (completa|entera|grande|pequena)s?)?|porcion(es)?|trozos?|piezas|tap(it)?as?|\\d+(kgs?|grs?|g|uds?|x)|docenas?|par|uds?|unidad(es)?|g|grs?|gramos?|kgs?|kilos?';
 /** Cantidades, artículos y presentaciones que van delante sin cambiar lo que es: «Media ración de…», «Brocheta de…». */
 const LEAD = new RegExp(`^(((${MEASURE}|platos?|trio|duo|surtido|seleccion|degustacion|variado|combinado|bandeja|barco|cazuel(it)?a|wok(?= (de )?(tallarin|pasta|noodles|fideos|arroz))|pin(ch|tx)os?|bol(it)?as?|tarrinas?|cucuruchos?|vasitos?|patas?|tentaculos?|colas?|anillas|aros|virutas)( de)?|(el|las?|los|${NUMBER}|mini|gran|mejor(es)?|mis?|nuestr[oa]s?|autentic[oa]s?|famos[oa]s?|doble|triple)|(crujientes?|tempura|brochetas?)( de)?(?! (arroz|jamon|queso|pasta)\\b)|tabla de(?! (\\w+ ){0,2}(jamon|cecina|embutido|iberico|queso|pate|ahumado|carne))) )+(?=\\S)`);
 /** Sin tildes, mayúsculas ni signos. Cada emoji es una palabra. */
